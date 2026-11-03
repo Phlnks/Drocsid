@@ -669,6 +669,14 @@
       "MUTE_MEMBERS": {
         "label": "Rendre muet les membres",
         "description": "Permet de rendre muet des membres dans les salons vocaux."
+      },
+      "MANAGE_SOUNDBOARD": {
+        "label": "Gérer le soundboard",
+        "description": "Permet d'ajouter et supprimer des sons au soundboard."
+      },
+      "USE_SOUNDBOARD": {
+        "label": "Utiliser le soundboard",
+        "description": "Permet de jouer des sons du soundboard."
       }
     },
     "soundboard": "Soundboard",
@@ -678,27 +686,17 @@
     "noSounds": "Aucun son dans le soundboard",
     "maxSoundSize": "Taille max: 5 Mo",
     "soundAdded": "Son ajouté au soundboard",
-    "deleteSound": "Supprimer le son",
-    "perms": {
-      "MANAGE_SOUNDBOARD": {
-        "label": "Gérer le soundboard",
-        "description": "Permet d'ajouter et supprimer des sons au soundboard."
-      },
-      "USE_SOUNDBOARD": {
-        "label": "Utiliser le soundboard",
-        "description": "Permet de jouer des sons du soundboard."
-      }
-    }
+    "deleteSound": "Supprimer le son"
   },
   "channelList": {
     "channels": "Salons textuels",
     "voiceChannels": "Salons vocaux",
-    "newChannel": "Nouveau salon",
-    "leaveServerConfirm": "Es-tu sûr de vouloir quitter ce serveur ?",
+    "newChannel": "Créer un salon",
+    "leaveServerConfirm": "Êtes-vous sûr de vouloir quitter ce serveur ?",
     "leaveServer": "Quitter le serveur",
     "serverSettings": "Paramètres du serveur",
-    "invite": "Inviter",
-    "inviteCopied": "Code d'invitation copié dans le presse-papier !",
+    "invite": "Inviter des personnes",
+    "inviteCopied": "Lien d'invitation copié dans le presse-papier !",
     "createChannelSuccess": "Salon créé avec succès",
     "createChannelError": "Erreur lors de la création du salon"
   },
@@ -823,14 +821,6 @@
     "invitedToServer": "Invitation à rejoindre un serveur",
     "joinAfterAuth": "Connectez-vous ou inscrivez-vous pour rejoindre automatiquement ce serveur.",
     "drocsidServer": "Serveur Drocsid"
-  },
-  "channelList": {
-    "invite": "Inviter des personnes",
-    "serverSettings": "Paramètres du serveur",
-    "newChannel": "Créer un salon",
-    "leaveServer": "Quitter le serveur",
-    "leaveServerConfirm": "Êtes-vous sûr de vouloir quitter ce serveur ?",
-    "inviteCopied": "Lien d'invitation copié dans le presse-papier !"
   },
   "download": {
     "title": "Télécharger Drocsid",

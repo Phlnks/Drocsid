@@ -477,14 +477,14 @@
       "join": "Unirse al servidor"
     },
     "createServer": {
-      "title": "Customize your server",
-      "description": "Give your new server a personality with a name and an icon. You can always change it later.",
-      "serverName": "Server Name",
-      "serverNamePlaceholder": "My Awesome Server",
-      "isPublic": "Public Server",
-      "isPublicDescription": "Anyone can join this server",
-      "cancel": "Cancel",
-      "create": "Create"
+      "title": "Personaliza tu servidor",
+      "description": "Dale personalidad a tu nuevo servidor con un nombre y un icono. Siempre puedes cambiarlo más tarde.",
+      "serverName": "Nombre del servidor",
+      "serverNamePlaceholder": "Mi servidor increíble",
+      "isPublic": "Servidor público",
+      "isPublicDescription": "Cualquiera puede unirse a este servidor",
+      "cancel": "Cancelar",
+      "create": "Crear"
     }
   },
   "serverSettings": {
@@ -666,6 +666,14 @@
       "MUTE_MEMBERS": {
         "label": "Silenciar miembros",
         "description": "Permitir silenciar miembros en canales de voz."
+      },
+      "MANAGE_SOUNDBOARD": {
+        "label": "Gestionar tablero de sonido",
+        "description": "Permite añadir y eliminar sonidos del tablero de sonido."
+      },
+      "USE_SOUNDBOARD": {
+        "label": "Usar tablero de sonido",
+        "description": "Permite reproducir sonidos del tablero de sonido."
       }
     },
     "soundboard": "Tablero de sonido",
@@ -675,27 +683,17 @@
     "noSounds": "No hay sonidos en el tablero de sonido",
     "maxSoundSize": "Tamaño máx: 5 MB",
     "soundAdded": "Sonido añadido al tablero de sonido",
-    "deleteSound": "Eliminar sonido",
-    "perms": {
-      "MANAGE_SOUNDBOARD": {
-        "label": "Gestionar tablero de sonido",
-        "description": "Permite añadir y eliminar sonidos del tablero de sonido."
-      },
-      "USE_SOUNDBOARD": {
-        "label": "Usar tablero de sonido",
-        "description": "Permite reproducir sonidos del tablero de sonido."
-      }
-    }
+    "deleteSound": "Eliminar sonido"
   },
   "channelList": {
     "channels": "Canales de texto",
     "voiceChannels": "Canales de voz",
-    "newChannel": "Nuevo canal",
-    "leaveServerConfirm": "¿Estás seguro de que quieres salir de este servidor?",
-    "leaveServer": "Salir del servidor",
+    "newChannel": "Crear canal",
+    "leaveServerConfirm": "¿Estás seguro de que quieres abandonar este servidor?",
+    "leaveServer": "Abandonar servidor",
     "serverSettings": "Ajustes del servidor",
-    "invite": "Invitar",
-    "inviteCopied": "¡Código de invitación copiado al portapapeles!",
+    "invite": "Invitar personas",
+    "inviteCopied": "¡Enlace de invitación copiado al portapapeles!",
     "createChannelSuccess": "Canal creado con éxito",
     "createChannelError": "Error al crear el canal"
   },
@@ -820,14 +818,6 @@
     "invitedToServer": "Invitación de servidor recibida",
     "joinAfterAuth": "Inicia sesión o regístrate para unirte automáticamente a este servidor.",
     "drocsidServer": "Servidor Drocsid"
-  },
-  "channelList": {
-    "invite": "Invitar personas",
-    "serverSettings": "Ajustes del servidor",
-    "newChannel": "Crear canal",
-    "leaveServer": "Abandonar servidor",
-    "leaveServerConfirm": "¿Estás seguro de que quieres abandonar este servidor?",
-    "inviteCopied": "¡Enlace de invitación copiado al portapapeles!"
   },
   "download": {
     "title": "Descargar Drocsid",

@@ -669,6 +669,14 @@
       "MUTE_MEMBERS": {
         "label": "Mute Members",
         "description": "Allows muting members in voice channels."
+      },
+      "MANAGE_SOUNDBOARD": {
+        "label": "Manage Soundboard",
+        "description": "Allows adding and deleting soundboard sounds."
+      },
+      "USE_SOUNDBOARD": {
+        "label": "Use Soundboard",
+        "description": "Allows playing soundboard sounds."
       }
     },
     "soundboard": "Soundboard",
@@ -678,27 +686,17 @@
     "noSounds": "No sounds in the soundboard",
     "maxSoundSize": "Max size: 5 MB",
     "soundAdded": "Sound added to the soundboard",
-    "deleteSound": "Delete sound",
-    "perms": {
-      "MANAGE_SOUNDBOARD": {
-        "label": "Manage Soundboard",
-        "description": "Allows adding and deleting soundboard sounds."
-      },
-      "USE_SOUNDBOARD": {
-        "label": "Use Soundboard",
-        "description": "Allows playing soundboard sounds."
-      }
-    }
+    "deleteSound": "Delete sound"
   },
   "channelList": {
     "channels": "Text Channels",
     "voiceChannels": "Voice Channels",
-    "newChannel": "New Channel",
+    "newChannel": "Create Channel",
     "leaveServerConfirm": "Are you sure you want to leave this server?",
     "leaveServer": "Leave Server",
     "serverSettings": "Server Settings",
-    "invite": "Invite",
-    "inviteCopied": "Invite code copied to clipboard!",
+    "invite": "Invite People",
+    "inviteCopied": "Invite link copied to clipboard!",
     "createChannelSuccess": "Channel created successfully",
     "createChannelError": "Error creating channel"
   },
@@ -823,14 +821,6 @@
     "invitedToServer": "Server Invitation Received",
     "joinAfterAuth": "Sign in or sign up to automatically join this server.",
     "drocsidServer": "Drocsid Server"
-  },
-  "channelList": {
-    "invite": "Invite People",
-    "serverSettings": "Server Settings",
-    "newChannel": "Create Channel",
-    "leaveServer": "Leave Server",
-    "leaveServerConfirm": "Are you sure you want to leave this server?",
-    "inviteCopied": "Invite link copied to clipboard!"
   },
   "download": {
     "title": "Download Drocsid",
