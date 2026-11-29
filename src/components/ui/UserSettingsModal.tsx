@@ -28,6 +28,7 @@ const EmojiPicker = lazy(() => import("emoji-picker-react"));
 import { processImageForSupabase } from "../../lib/imageUtils";
 import { useTranslation } from "react-i18next";
 import { createNoiseFilterPipeline, NoiseFilterPipeline } from "../../lib/audio/noiseFilter";
+import { createVoiceActivityMeter } from "../../lib/audio/voiceActivity";
 import { APP_VERSION } from "../../version";
 import { useEscapeKey } from "../../lib/useEscapeKey";
 
@@ -263,7 +264,8 @@ export default function UserSettingsModal({
       audioContextRef.current = audioContext;
 
       const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 256;
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.2;
       analyserRef.current = analyser;
 
       const source = audioContext.createMediaStreamSource(pipeline.outputStream);
@@ -272,21 +274,11 @@ export default function UserSettingsModal({
       // Connect to destination to hear yourself
       source.connect(audioContext.destination);
 
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      const meter = createVoiceActivityMeter(analyser);
 
       const updateVolume = () => {
         if (!analyserRef.current) return;
-        analyserRef.current.getByteFrequencyData(dataArray);
-
-        // Calculate average volume
-        let sum = 0;
-        for (let i = 0; i < dataArray.length; i++) {
-          sum += dataArray[i];
-        }
-        const average = sum / dataArray.length;
-
-        // Normalize to 0-100
-        const volume = Math.min(100, Math.max(0, (average / 255) * 100 * 2)); // * 2 to make it more sensitive
+        const volume = Math.min(100, Math.max(0, meter.sample()));
         setMicVolume(volume);
 
         animationFrameRef.current = requestAnimationFrame(updateVolume);

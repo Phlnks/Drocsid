@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAppStore } from '../store/appStore';
+import { useAuthStore } from '../store/authStore';
 import { MicOff, MonitorUp } from 'lucide-react';
 import clsx from 'clsx';
 import UserContextMenu from './ui/UserContextMenu';
@@ -10,9 +11,12 @@ interface VoiceParticipantsProps {
 }
 
 export default function VoiceParticipants({ channelId }: VoiceParticipantsProps) {
+  const { user: currentUser } = useAuthStore();
   const {
     selectedChannelId,
     connectedVoiceChannelId,
+    isVoiceMuted,
+    isDeafened,
     remoteScreenShares,
     viewingScreenShares,
     setViewingScreenShares,
@@ -20,6 +24,7 @@ export default function VoiceParticipants({ channelId }: VoiceParticipantsProps)
     setActiveStreamFocus,
     setIsMobileNavOpen,
     voiceParticipants: allVoiceParticipants,
+    speakingUsers,
     globalProfiles
   } = useAppStore();
 
@@ -85,6 +90,14 @@ export default function VoiceParticipants({ channelId }: VoiceParticipantsProps)
   return (
     <div className="bg-zinc-900 border-b border-zinc-700 p-3 shrink-0 flex flex-nowrap md:flex-wrap overflow-x-auto md:overflow-y-auto md:overflow-x-visible gap-3 max-h-32 md:max-h-none custom-scrollbar">
       {participants.map(p => {
+        const isCurrentUser = !!currentUser && p.id === currentUser.id;
+        const isMutedUser = isCurrentUser ? isVoiceMuted : p.isMuted;
+        const isDeafenedUser = isCurrentUser ? isDeafened : !!p.isDeafened;
+        const isSpeaking =
+          isConnectedToThisChannel &&
+          !!speakingUsers[p.id] &&
+          !isMutedUser &&
+          !isDeafenedUser;
         const hasLiveStream = !!remoteScreenShares[p.id];
         const isViewing = viewingScreenShares.has(p.id);
         const userProfile = globalProfiles[p.id];
@@ -99,7 +112,12 @@ export default function VoiceParticipants({ channelId }: VoiceParticipantsProps)
             onClick={() => setSelectedUser(userProfile || p)}
             onContextMenu={(e) => handleContextMenu(e, { ...p, name: displayName, avatarUrl: displayAvatar })}
           >
-            <div className={`w-12 h-12 md:w-16 md:h-16 rounded-full flex items-center justify-center font-bold text-xl overflow-hidden transition-all duration-200 bg-indigo-500 participant-large avatar-user-${p.id} ring-2 ring-transparent`}>
+            <div
+              className={clsx(
+                `w-12 h-12 md:w-16 md:h-16 rounded-full flex items-center justify-center font-bold text-xl overflow-hidden transition-all duration-200 bg-indigo-500 participant-large avatar-user-${p.id} ring-2`,
+                isSpeaking ? 'speaking-ring' : 'ring-transparent'
+              )}
+            >
               {displayAvatar ? (
                 <img src={displayAvatar} alt={displayName} className="w-full h-full object-cover" />
               ) : (
@@ -107,7 +125,12 @@ export default function VoiceParticipants({ channelId }: VoiceParticipantsProps)
               )}
             </div>
 
-            <span className={`text-xs font-medium bg-zinc-800 px-2 py-0.5 rounded-full text-user-${p.id} text-zinc-300`}>
+            <span
+              className={clsx(
+                `text-xs font-medium bg-zinc-800 px-2 py-0.5 rounded-full text-user-${p.id}`,
+                isSpeaking ? 'text-zinc-100' : 'text-zinc-300'
+              )}
+            >
               {displayName}
             </span>
 

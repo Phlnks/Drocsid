@@ -7,6 +7,7 @@ export interface NoiseFilterPipeline {
   audioContext: AudioContext;
   outputStream: MediaStream;
   monitorStream: MediaStream;
+  monitorAnalyser: AnalyserNode;
   outputTrack: MediaStreamTrack;
   setEnabled: (enabled: boolean) => void;
   isEnabled: () => boolean;
@@ -99,6 +100,14 @@ export async function createNoiseFilterPipeline(
     destinationNode.channelCount = 1;
     destinationNode.channelCountMode = 'explicit';
 
+    const monitorGainNode = audioContext.createGain();
+    monitorGainNode.channelCount = 1;
+    monitorGainNode.channelCountMode = 'explicit';
+
+    const monitorAnalyser = audioContext.createAnalyser();
+    monitorAnalyser.fftSize = 1024;
+    monitorAnalyser.smoothingTimeConstant = 0.2;
+
     const monitorDestination = audioContext.createMediaStreamDestination();
     monitorDestination.channelCount = 1;
     monitorDestination.channelCountMode = 'explicit';
@@ -112,11 +121,14 @@ export async function createNoiseFilterPipeline(
     sourceNode.connect(rnnoiseNode);
     rnnoiseNode.connect(wetGainNode);
     wetGainNode.connect(destinationNode);
-    wetGainNode.connect(monitorDestination);
+    wetGainNode.connect(monitorGainNode);
 
     sourceNode.connect(dryGainNode);
     dryGainNode.connect(destinationNode);
-    dryGainNode.connect(monitorDestination);
+    dryGainNode.connect(monitorGainNode);
+
+    monitorGainNode.connect(monitorAnalyser);
+    monitorGainNode.connect(monitorDestination);
 
     const outputStream = destinationNode.stream;
     const monitorStream = monitorDestination.stream;
@@ -158,6 +170,8 @@ export async function createNoiseFilterPipeline(
         wetGainNode.disconnect();
         dryGainNode.disconnect();
         destinationNode.disconnect();
+        monitorGainNode.disconnect();
+        monitorAnalyser.disconnect();
         monitorDestination.disconnect();
         if (audioContext.state !== 'closed') {
           audioContext.close().catch(() => {});
@@ -171,6 +185,7 @@ export async function createNoiseFilterPipeline(
       audioContext,
       outputStream,
       monitorStream,
+      monitorAnalyser,
       outputTrack,
       setEnabled,
       isEnabled: () => isEnabled,
@@ -185,17 +200,31 @@ export async function createNoiseFilterPipeline(
 function createPassthroughPipeline(inputStream: MediaStream): NoiseFilterPipeline {
   let isEnabled = false;
   const dummyCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+  if (dummyCtx.state === 'suspended') {
+    dummyCtx.resume().catch(() => {});
+  }
   const monitorStream = inputStream.clone();
+  const sourceNode = dummyCtx.createMediaStreamSource(monitorStream);
+  const monitorAnalyser = dummyCtx.createAnalyser();
+  monitorAnalyser.fftSize = 1024;
+  monitorAnalyser.smoothingTimeConstant = 0.2;
+  sourceNode.connect(monitorAnalyser);
+
   return {
     audioContext: dummyCtx,
     outputStream: inputStream,
     monitorStream,
+    monitorAnalyser,
     outputTrack: inputStream.getAudioTracks()[0],
     setEnabled: (enabled: boolean) => {
       isEnabled = enabled;
     },
     isEnabled: () => isEnabled,
     destroy: () => {
+      try {
+        sourceNode.disconnect();
+        monitorAnalyser.disconnect();
+      } catch {}
       monitorStream.getTracks().forEach((t) => t.stop());
       if (dummyCtx.state !== 'closed') {
         dummyCtx.close().catch(() => {});

@@ -583,6 +583,10 @@ export default function App() {
 	};
   }, []);
 
+  const isLocalSpeaking = useAppStore((state) =>
+    user?.id ? !!state.speakingUsers[user.id] : false
+  );
+
   useEffect(() => {
     if (!(window as any).electron?.updateTray) return;
 
@@ -590,9 +594,13 @@ export default function App() {
       inVoice: !!connectedVoiceChannelId,
       isMuted: isVoiceMuted,
       isDeafened,
-      isSpeaking: false,
+      isSpeaking:
+        !!connectedVoiceChannelId &&
+        !isVoiceMuted &&
+        !isDeafened &&
+        isLocalSpeaking,
     });
-  }, [connectedVoiceChannelId, isVoiceMuted, isDeafened]);
+  }, [connectedVoiceChannelId, isVoiceMuted, isDeafened, isLocalSpeaking]);
 
   useEffect(() => {
     if (!user) return;

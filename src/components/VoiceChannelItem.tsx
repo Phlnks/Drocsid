@@ -53,12 +53,15 @@ export default function VoiceChannelItem({
 
   const {
     connectedVoiceChannelId,
+    isVoiceMuted,
+    isDeafened,
     remoteScreenShares,
     localScreenShareStream,
     viewingScreenShares,
     setViewingScreenShares,
     selectedServerId,
     voiceParticipants: allVoiceParticipants,
+    speakingUsers,
     globalProfiles,
   } = useAppStore();
 
@@ -228,11 +231,16 @@ export default function VoiceChannelItem({
             const displayAvatar = userProfile?.avatar_url || p.avatarUrl;
 
             const isMutedUser = isCurrentUser
-              ? useAppStore.getState().isVoiceMuted
+              ? isVoiceMuted
               : p.isMuted;
             const isDeafenedUser = isCurrentUser
-              ? useAppStore.getState().isDeafened
+              ? isDeafened
               : p.isDeafened;
+            const isSpeaking =
+              isConnectedToThisChannel &&
+              !!speakingUsers[p.id] &&
+              !isMutedUser &&
+              !isDeafenedUser;
 
             const canWatchThisStream =
               isStreamingIndicator && isConnectedToThisChannel;
@@ -249,7 +257,10 @@ export default function VoiceChannelItem({
                 )}
               >
                 <div
-                  className={`w-8 h-8 md:w-6 md:h-6 rounded-full flex items-center justify-center overflow-hidden shrink-0 transition-all duration-200 bg-indigo-500 participant-small avatar-user-${p.id} ring-2 ring-transparent`}
+                  className={clsx(
+                    `w-8 h-8 md:w-6 md:h-6 rounded-full flex items-center justify-center overflow-hidden shrink-0 transition-all duration-200 bg-indigo-500 participant-small avatar-user-${p.id} ring-2`,
+                    isSpeaking ? 'speaking-ring' : 'ring-transparent'
+                  )}
                 >
                   {displayAvatar ? (
                     <img
@@ -265,7 +276,12 @@ export default function VoiceChannelItem({
                 </div>
 
                 <span
-                  className={`text-base md:text-sm truncate transition-colors text-user-${p.id} text-zinc-400 group-hover:text-zinc-300`}
+                  className={clsx(
+                    `text-base md:text-sm truncate transition-colors text-user-${p.id}`,
+                    isSpeaking
+                      ? 'text-zinc-100'
+                      : 'text-zinc-400 group-hover:text-zinc-300'
+                  )}
                 >
                   {displayName}
                 </span>

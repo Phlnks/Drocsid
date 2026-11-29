@@ -121,6 +121,7 @@ interface AppState {
   onlineUserIds: string[];
   voiceParticipants: Record<string, VoiceParticipant[]>;
   livekitParticipantIdentities: Set<string>; // ✅ Truth from LiveKit
+  speakingUsers: Record<string, boolean>;
   globalProfiles: Record<string, any>;
   highlightedMessageId: string | null;
   notifications: Notification[];
@@ -187,6 +188,9 @@ interface AppState {
   setGlobalProfile: (profile: any) => void;
   setGlobalProfiles: (profiles: any[]) => void;
   syncVoiceParticipantsWithLiveKit: (channelId: string, identities: string[]) => void;
+  setUserSpeaking: (userId: string, isSpeaking: boolean) => void;
+  setRemoteSpeakers: (speakerIds: string[], localUserId?: string) => void;
+  clearSpeakingUsers: () => void;
   setHighlightedMessageId: (id: string | null) => void;
   setDraft: (id: string, content: string) => void;
   addNotification: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -237,6 +241,7 @@ export const useAppStore = create<AppState>((set) => ({
   onlineUserIds: [],
   voiceParticipants: {},
   livekitParticipantIdentities: new Set(),
+  speakingUsers: {},
   globalProfiles: {},
   highlightedMessageId: null,
   notifications: [],
@@ -277,12 +282,12 @@ export const useAppStore = create<AppState>((set) => ({
   setSelectedDmId: (id) => set({ selectedDmId: id, selectedServerId: null, selectedChannelId: null, activeStreamFocus: null, isMobileNavOpen: false }),
   setConnectedVoiceChannelId: (id, serverId = null) => {
     const state = useAppStore.getState();
-    // Reset call joined sound flag when joining or leaving
+    // Reset call joined sound flag and speaking indicators when joining or leaving
     if (id !== state.connectedVoiceChannelId) {
-      set({ callJoinedSoundPlayed: false });
+      set({ callJoinedSoundPlayed: false, speakingUsers: {} });
     }
     if (!id) {
-      set({ livekitParticipantIdentities: new Set(), isMutedMicAlertVisible: false });
+      set({ livekitParticipantIdentities: new Set(), isMutedMicAlertVisible: false, speakingUsers: {} });
     }
     set({ connectedVoiceChannelId: id, connectedVoiceServerId: serverId });
   },
@@ -513,6 +518,41 @@ export const useAppStore = create<AppState>((set) => ({
         [channelId]: next
       }
     };
+  }),
+  setUserSpeaking: (userId, isSpeaking) => set((state) => {
+    if (!userId) return state;
+    const currentlySpeaking = !!state.speakingUsers[userId];
+    if (currentlySpeaking === isSpeaking) return state;
+    const next = { ...state.speakingUsers };
+    if (isSpeaking) {
+      next[userId] = true;
+    } else {
+      delete next[userId];
+    }
+    return { speakingUsers: next };
+  }),
+  setRemoteSpeakers: (speakerIds, localUserId) => set((state) => {
+    const next: Record<string, boolean> = {};
+    if (localUserId && state.speakingUsers[localUserId]) {
+      next[localUserId] = true;
+    }
+    for (const id of speakerIds) {
+      if (!id || id === localUserId || isTechnicalParticipant(id)) continue;
+      next[id] = true;
+    }
+    const prevKeys = Object.keys(state.speakingUsers);
+    const nextKeys = Object.keys(next);
+    if (
+      prevKeys.length === nextKeys.length &&
+      nextKeys.every((k) => state.speakingUsers[k] === next[k])
+    ) {
+      return state;
+    }
+    return { speakingUsers: next };
+  }),
+  clearSpeakingUsers: () => set((state) => {
+    if (Object.keys(state.speakingUsers).length === 0) return state;
+    return { speakingUsers: {} };
   }),
   setHighlightedMessageId: (id) => set({ highlightedMessageId: id }),
   setDraft: (id, content) => set((state) => {

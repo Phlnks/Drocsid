@@ -7,6 +7,7 @@ import { playConnectSound, playDisconnectSound, playScreenShareStartSound, playM
 import socket from '../lib/socket';
 import { Room, RoomEvent, Participant, RemoteTrackPublication, RemoteTrack, Track, LocalTrack, LocalVideoTrack, LocalAudioTrack } from 'livekit-client';
 import { createNoiseFilterPipeline, NoiseFilterPipeline } from '../lib/audio/noiseFilter';
+import { createVoiceActivityMeter } from '../lib/audio/voiceActivity';
 
 
 import { RemoteAudioTrack } from 'livekit-client';
@@ -117,7 +118,7 @@ export default function WebRTCManager() {
   const rawMicStreamRef = useRef<MediaStream | null>(null);
   const noiseFilterPipelineRef = useRef<NoiseFilterPipeline | null>(null);
   const localAnalyserRef = useRef<AnalyserNode | null>(null);
-  const rafIdRef = useRef<number | null>(null);
+  const analysisTimerRef = useRef<number | null>(null);
   const smoothedLevelRef = useRef(0);
   const lastTriggeredRef = useRef(0);
   const mutedSpeechAccumMsRef = useRef(0);
@@ -137,64 +138,63 @@ export default function WebRTCManager() {
     autoGainControl: voiceSettings.autoGainControl,
   });
 
-  const prevTrayStateRef = useRef({ isSpeaking: false });
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+  const stopLocalSpeakingAnalysis = () => {
+    if (analysisTimerRef.current !== null) {
+      window.clearInterval(analysisTimerRef.current);
+      analysisTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopLocalSpeakingAnalysis();
+    };
+  }, []);
+
   const startLocalSpeakingAnalysis = () => {
-    if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+    stopLocalSpeakingAnalysis();
     if (!localAnalyserRef.current || !currentUser?.id) return;
 
     const analyser = localAnalyserRef.current;
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
-    
+    const meter = createVoiceActivityMeter(analyser);
+
+    smoothedLevelRef.current = 0;
+    lastTriggeredRef.current = 0;
+
     const checkVolume = () => {
-      if (!localAnalyserRef.current) return;
-      
-      const appState = useAppStore.getState();
-      const isMuted = appState.isVoiceMuted || appState.isDeafened;
+      const activeAnalyser = localAnalyserRef.current;
+      if (!activeAnalyser) return;
 
-      analyser.getByteFrequencyData(dataArray);
-
-      let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-        sum += dataArray[i];
+      const ctx = activeAnalyser.context as AudioContext | undefined;
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
       }
-      const average = sum / dataArray.length;
 
-      // Use micSensitivity from settings (0-100)
-      // We normalize the average to 0-200 to match the visual scale in settings
-      const currentLevel = (average / 255) * 200;
+      const appState = useAppStore.getState();
+      if (!appState.connectedVoiceChannelId) {
+        appState.setUserSpeaking(currentUser.id, false);
+        return;
+      }
+
+      const isPttBlocking =
+        appState.voiceSettings.inputMode === 'push_to_talk' &&
+        !!appState.keybinds?.pushToTalk &&
+        !appState.isPTTActive;
+      const isMicBlocked = appState.isVoiceMuted || appState.isDeafened || isPttBlocking;
+
+      const currentLevel = meter.sample();
       const sensitivity = appState.voiceSettings.micSensitivity ?? 25;
 
-      // 1. Exponential Moving Average to smooth out spikes (clicks)
-      // Alpha = 0.2 means it takes about 5-8 frames (~100ms) to fully transition
-      smoothedLevelRef.current = (currentLevel * 0.2) + (smoothedLevelRef.current * 0.8);
+      // Fast attack (0.6) so words light up immediately, smoother release (0.25)
+      const alpha = currentLevel > smoothedLevelRef.current ? 0.6 : 0.25;
+      smoothedLevelRef.current =
+        currentLevel * alpha + smoothedLevelRef.current * (1 - alpha);
 
-      if (isMuted) {
-        const userId = currentUser.id;
-        document.querySelectorAll(`.avatar-user-${userId}`).forEach(el => {
-          el.classList.remove('speaking-ring');
-          el.classList.add('ring-transparent');
-        });
-        document.querySelectorAll(`.text-user-${userId}`).forEach(el => {
-          el.classList.remove('text-zinc-100');
-          if (el.classList.contains('text-base')) {
-            el.classList.add('text-zinc-400');
-          } else {
-            el.classList.add('text-zinc-300');
-          }
-        });
-
-        // Reset speaking dans le tray quand muted
-        if (prevTrayStateRef.current.isSpeaking) {
-          prevTrayStateRef.current.isSpeaking = false;
-          (window as any).electron?.updateTray?.({
-            inVoice: true,
-            isMuted: appState.isVoiceMuted,
-            isDeafened: appState.isDeafened,
-            isSpeaking: false,
-          });
-        }
+      if (isMicBlocked) {
+        appState.setUserSpeaking(currentUser.id, false);
+        lastTriggeredRef.current = 0;
 
         // Alerte "Micro coupé" : détecter une parole soutenue uniquement si micro coupé manuellement (et non sourdine)
         if (
@@ -207,7 +207,7 @@ export default function WebRTCManager() {
           const dt =
             lastMutedFrameTimeRef.current > 0
               ? Math.min(now - lastMutedFrameTimeRef.current, 100)
-              : 16;
+              : 50;
           lastMutedFrameTimeRef.current = now;
 
           if (smoothedLevelRef.current > alertThreshold) {
@@ -237,7 +237,6 @@ export default function WebRTCManager() {
           lastMutedFrameTimeRef.current = 0;
         }
 
-        rafIdRef.current = requestAnimationFrame(checkVolume);
         return;
       }
 
@@ -253,70 +252,51 @@ export default function WebRTCManager() {
         lastTriggeredRef.current = now;
       }
 
-      // 2. Hangover logic: Stay "speaking" for 400ms after the last trigger
-      // This prevents the UI from flickering and avoids cutting off sentence endings.
+      // Hangover logic: stay "speaking" for 400ms after the last trigger to avoid chopping syllables
       const isSpeaking = isCurrentlyTriggered || (now - lastTriggeredRef.current < 400);
-      
-      const userId = currentUser.id;
-      const avatarElements = document.querySelectorAll(`.avatar-user-${userId}`);
-      const textElements = document.querySelectorAll(`.text-user-${userId}`);
-
-      if (isSpeaking) {
-        avatarElements.forEach(el => {
-          el.classList.remove('ring-transparent');
-          el.classList.add('speaking-ring');
-        });
-        textElements.forEach(el => {
-          el.classList.remove('text-zinc-400', 'text-zinc-300');
-          el.classList.add('text-zinc-100');
-        });
-      } else {
-        // We only remove if LiveKit didn't also say we're speaking (to avoid flickering)
-        // But local rAF is much faster, so it's better to just manage it here for local
-        avatarElements.forEach(el => {
-          el.classList.remove('speaking-ring');
-          el.classList.add('ring-transparent');
-        });
-        textElements.forEach(el => {
-          el.classList.remove('text-zinc-100');
-          if (el.classList.contains('text-base')) {
-            el.classList.add('text-zinc-400');
-          } else {
-             el.classList.add('text-zinc-300');
-          }
-        });
-      }
-
-      if (isSpeaking !== prevTrayStateRef.current.isSpeaking) {
-        prevTrayStateRef.current.isSpeaking = isSpeaking;
-        const s = useAppStore.getState();
-        (window as any).electron?.updateTray?.({
-          inVoice: true,
-          isMuted: s.isVoiceMuted,
-          isDeafened: s.isDeafened,
-          isSpeaking,
-        });
-      }
-      rafIdRef.current = requestAnimationFrame(checkVolume);
+      appState.setUserSpeaking(currentUser.id, isSpeaking);
     };
 
-    rafIdRef.current = requestAnimationFrame(checkVolume);
+    checkVolume();
+    // 50ms fixed interval keeps running reliably even when minimized/hidden in Windows tray
+    analysisTimerRef.current = window.setInterval(checkVolume, 50);
   };
 
-  const setupLocalAnalyser = async (stream: MediaStream) => {
-    if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
-    
-    // Toujours créer un nouveau contexte s'il n'existe pas ou est fermé
-    if (!noiseGateCtxRef.current || noiseGateCtxRef.current.state === 'closed') {
-      noiseGateCtxRef.current = new AudioContext();
+  const setupLocalAnalyser = async (pipelineOrStream: NoiseFilterPipeline | MediaStream) => {
+    stopLocalSpeakingAnalysis();
+
+    const isPipeline =
+      pipelineOrStream &&
+      typeof (pipelineOrStream as NoiseFilterPipeline).monitorAnalyser !== 'undefined';
+
+    let ctx: AudioContext;
+    let analyser: AnalyserNode;
+
+    if (isPipeline) {
+      const pipeline = pipelineOrStream as NoiseFilterPipeline;
+      if (noiseGateCtxRef.current && noiseGateCtxRef.current.state !== 'closed') {
+        noiseGateCtxRef.current.close().catch(() => {});
+        noiseGateCtxRef.current = null;
+      }
+      ctx = pipeline.audioContext;
+      analyser = pipeline.monitorAnalyser;
+    } else {
+      if (!noiseGateCtxRef.current || noiseGateCtxRef.current.state === 'closed') {
+        noiseGateCtxRef.current = new AudioContext();
+      }
+      ctx = noiseGateCtxRef.current;
+      const source = ctx.createMediaStreamSource(pipelineOrStream as MediaStream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.2;
+      source.connect(analyser);
     }
-    const ctx = noiseGateCtxRef.current;
-    
-    // Resume si suspendu
+
     if (ctx.state === 'suspended') {
-      await ctx.resume();
+      await ctx.resume().catch(() => {});
     }
-    // ✅ FIX : écouter les suspensions futures pour les rattraper
+
+    // ✅ Écouter les suspensions futures pour rattraper sans bloquer le micro ou la détection
     ctx.onstatechange = () => {
       const s = useAppStore.getState();
       const shouldKeepActive =
@@ -329,14 +309,8 @@ export default function WebRTCManager() {
       }
     };
 
-    
     console.warn('[CTX] AudioContext state:', ctx.state);
-    
-    const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.4;
-    source.connect(analyser);
+
     localAnalyserRef.current = analyser;
     startLocalSpeakingAnalysis();
   };
@@ -734,12 +708,12 @@ export default function WebRTCManager() {
           }
         }
 
-        // 3. Réattacher l'analyseur audio local avec le flux filtré
+        // 3. Réattacher l'analyseur audio local avec le flux filtré intégré
         const oldStream = rawMicStreamRef.current;
         rawMicStreamRef.current = newStream;
 
         try {
-          await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
+          await setupLocalAnalyser(pipeline);
         } catch (analyserErr) {
           console.warn('[WebRTC] Error updating local analyser on mic switch:', analyserErr);
         }
@@ -1225,6 +1199,9 @@ export default function WebRTCManager() {
 		  }
 
 		  console.warn('[LK 7] Participant parti:', p.identity);
+		  if (p.identity) {
+		    useAppStore.getState().setUserSpeaking(p.identity, false);
+		  }
 		});
 
         room.on(RoomEvent.ConnectionStateChanged, (state) => {
@@ -1236,32 +1213,12 @@ export default function WebRTCManager() {
         });
 
         room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
-          // Reset classes for everyone
-          document.querySelectorAll('[class*="avatar-user-"]').forEach(el => {
-            el.classList.remove('speaking-ring');
-            el.classList.add('ring-transparent');
-          });
-          document.querySelectorAll('[class*="text-user-"]').forEach(el => {
-            el.classList.remove('text-zinc-100');
-            if (el.classList.contains('text-base')) { // the small one in right sidebar uses text-base
-               el.classList.add('text-zinc-400');
-            } else { // Large one is text-xs in VoiceParticipants, we used text-zinc-300 by default there
-               el.classList.add('text-zinc-300');
-            }
-          });
-
-          // Add speaking classes
-          speakers.forEach(speaker => {
-            document.querySelectorAll(`.avatar-user-${speaker.identity}`).forEach(el => {
-              el.classList.remove('ring-transparent');
-              el.classList.add('speaking-ring');
-            });
-            document.querySelectorAll(`.text-user-${speaker.identity}`).forEach(el => {
-              // we don't know the exact base class here, but adding text-zinc-100 is enough to override if it's placed after or with !important. Actually Tailwind utilities replace each other if added together?
-              el.classList.remove('text-zinc-400', 'text-zinc-300');
-              el.classList.add('text-zinc-100');
-            });
-          });
+          useAppStore
+            .getState()
+            .setRemoteSpeakers(
+              speakers.map((speaker) => speaker.identity),
+              currentUser?.id
+            );
         });
 
         // 🔄 Re-publier le micro silencieusement lors d'une reconnexion LiveKit
@@ -1311,7 +1268,7 @@ export default function WebRTCManager() {
             const pipeline = await createNoiseFilterPipeline(newStream, currentSettings.rnnoiseEnabled !== false);
             noiseFilterPipelineRef.current = pipeline;
 
-            await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
+            await setupLocalAnalyser(pipeline);
             const audioTrack = pipeline.outputTrack;
             console.warn('[LK DEBUG] audioTrack:', audioTrack, '| stream tracks:', newStream?.getTracks().length);
             if (audioTrack) {
@@ -1444,17 +1401,15 @@ export default function WebRTCManager() {
             const pipeline = await createNoiseFilterPipeline(rawMicStream, voiceSettings.rnnoiseEnabled !== false);
             noiseFilterPipelineRef.current = pipeline;
 
-            await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
+            await setupLocalAnalyser(pipeline);
           } else {
             console.log("Reusing existing microphone stream for seamless channel switch.");
             if (noiseFilterPipelineRef.current) {
-              await setupLocalAnalyser(
-                noiseFilterPipelineRef.current.monitorStream || noiseFilterPipelineRef.current.outputStream
-              );
+              await setupLocalAnalyser(noiseFilterPipelineRef.current);
             } else if (rawMicStreamRef.current) {
               const pipeline = await createNoiseFilterPipeline(rawMicStreamRef.current, voiceSettings.rnnoiseEnabled !== false);
               noiseFilterPipelineRef.current = pipeline;
-              await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
+              await setupLocalAnalyser(pipeline);
             }
           }
 
@@ -1523,8 +1478,9 @@ export default function WebRTCManager() {
 
       // ✅ Nettoyer le noise gate et le micro seulement si on quitte complètement
       if (isCompletelyDisconnecting || isLoggedOut) {
-        if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+        stopLocalSpeakingAnalysis();
         localAnalyserRef.current = null;
+        useAppStore.getState().clearSpeakingUsers();
         useAppStore.getState().setIsMutedMicAlertVisible(false);
 
         if (noiseFilterPipelineRef.current) {
@@ -1537,7 +1493,7 @@ export default function WebRTCManager() {
           rawMicStreamRef.current = null;
         }
         if (noiseGateCtxRef.current) {
-          noiseGateCtxRef.current.close();
+          noiseGateCtxRef.current.close().catch(() => {});
           noiseGateCtxRef.current = null;
         }
       }

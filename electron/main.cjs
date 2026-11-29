@@ -398,59 +398,74 @@ function loadTrayIcons() {
 }
 
 let trayIcons = null;
+let lastTrayVisualKey = null;
+let lastTrayMenuKey = null;
 
 // ─── IPC — mise à jour de l'icône tray ────────────────────────────────────
 ipcMain.on('tray-update', (_event, state) => {
   if (!tray) return;
   if (!trayIcons) trayIcons = loadTrayIcons();
 
-  const { inVoice, isMuted, isDeafened, isSpeaking } = state;
+  const inVoice = !!state?.inVoice;
+  const isMuted = !!state?.isMuted;
+  const isDeafened = !!state?.isDeafened;
+  const isSpeaking = !!state?.isSpeaking;
 
-  if (!inVoice) {
-    tray.setImage(trayIcons.default);
-    tray.setToolTip('Drocsid');
-  } else if (isDeafened) {
-    tray.setImage(trayIcons.deafened);
-    tray.setToolTip('Drocsid — Sourdine active');
-  } else if (isMuted) {
-    tray.setImage(trayIcons.muted);
-    tray.setToolTip('Drocsid — Micro coupé');
-  } else {
-    tray.setImage(isSpeaking ? trayIcons.speaking : trayIcons.silent);
-    tray.setToolTip(isSpeaking ? 'Drocsid — En train de parler' : 'Drocsid — En communication');
-  }
+  const visualKey = `${inVoice}|${isDeafened}|${isMuted}|${isSpeaking}`;
+  if (visualKey !== lastTrayVisualKey) {
+    lastTrayVisualKey = visualKey;
 
-  // Build context menu based on state
-  const menuTemplate = [
-    { label: 'Ouvrir Drocsid', click: () => { if (mainWindow) mainWindow.show(); } },
-    { type: 'separator' }
-  ];
-
-  if (inVoice) {
-    menuTemplate.push({
-      label: isMuted ? 'Activer le micro' : 'Rendre muet',
-      click: () => { if (mainWindow) mainWindow.webContents.send('toggle-mute-global'); }
-    });
-    menuTemplate.push({
-      label: isDeafened ? 'Désactiver la sourdine' : 'Mettre en sourdine',
-      click: () => { if (mainWindow) mainWindow.webContents.send('toggle-deafen-global'); }
-    });
-    menuTemplate.push({
-      label: 'Déconnexion',
-      click: () => { if (mainWindow) mainWindow.webContents.send('disconnect-voice-global'); }
-    });
-    menuTemplate.push({ type: 'separator' });
-  }
-
-  menuTemplate.push({
-    label: 'Quitter',
-    click: () => {
-      isQuitting = true;
-      app.quit();
+    if (!inVoice) {
+      tray.setImage(trayIcons.default);
+      tray.setToolTip('Drocsid');
+    } else if (isDeafened) {
+      tray.setImage(trayIcons.deafened);
+      tray.setToolTip('Drocsid — Sourdine active');
+    } else if (isMuted) {
+      tray.setImage(trayIcons.muted);
+      tray.setToolTip('Drocsid — Micro coupé');
+    } else {
+      tray.setImage(isSpeaking ? trayIcons.speaking : trayIcons.silent);
+      tray.setToolTip(isSpeaking ? 'Drocsid — En train de parler' : 'Drocsid — En communication');
     }
-  });
+  }
 
-  tray.setContextMenu(Menu.buildFromTemplate(menuTemplate));
+  const menuKey = `${inVoice}|${isDeafened}|${isMuted}`;
+  if (menuKey !== lastTrayMenuKey) {
+    lastTrayMenuKey = menuKey;
+
+    // Build context menu based on state (never rebuilt on speaking transitions)
+    const menuTemplate = [
+      { label: 'Ouvrir Drocsid', click: () => { if (mainWindow) mainWindow.show(); } },
+      { type: 'separator' }
+    ];
+
+    if (inVoice) {
+      menuTemplate.push({
+        label: isMuted ? 'Activer le micro' : 'Rendre muet',
+        click: () => { if (mainWindow) mainWindow.webContents.send('toggle-mute-global'); }
+      });
+      menuTemplate.push({
+        label: isDeafened ? 'Désactiver la sourdine' : 'Mettre en sourdine',
+        click: () => { if (mainWindow) mainWindow.webContents.send('toggle-deafen-global'); }
+      });
+      menuTemplate.push({
+        label: 'Déconnexion',
+        click: () => { if (mainWindow) mainWindow.webContents.send('disconnect-voice-global'); }
+      });
+      menuTemplate.push({ type: 'separator' });
+    }
+
+    menuTemplate.push({
+      label: 'Quitter',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    });
+
+    tray.setContextMenu(Menu.buildFromTemplate(menuTemplate));
+  }
 });
 
 let uiohookAvailable = true;
