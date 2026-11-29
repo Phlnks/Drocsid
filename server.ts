@@ -1086,8 +1086,22 @@ async function startServer() {
   io.on("connection", (socket) => {
     console.log("User connected", socket.id);
     let currentUserId: string | null = null;
+    const pendingJoins = new Set<string>();
 
-    socket.on("identify", (userId) => {
+    const joinAuthorizedChannel = async (channelId: string) => {
+      if (!currentUserId || typeof channelId !== "string" || !channelId) return;
+
+      if (channelId.length === 36) {
+        const { data: dm } = await supabaseAdmin.from("dms").select("participants").eq("id", channelId).maybeSingle();
+        if (dm?.participants && !dm.participants.includes(currentUserId)) {
+          return;
+        }
+      }
+
+      socket.join(channelId);
+    };
+
+    socket.on("identify", async (userId) => {
       if (!userId) return;
       currentUserId = userId;
       if (!onlineUsers.has(userId)) onlineUsers.set(userId, new Set());
@@ -1102,6 +1116,14 @@ async function startServer() {
           participants: Array.from(participantsMap.values()),
         });
       });
+
+      if (pendingJoins.size > 0) {
+        const toJoin = Array.from(pendingJoins);
+        pendingJoins.clear();
+        for (const channelId of toJoin) {
+          await joinAuthorizedChannel(channelId);
+        }
+      }
     });
 
     const cleanupVoiceRoom = async (channelId: string) => {
@@ -1193,20 +1215,21 @@ async function startServer() {
     });
 
     socket.on("join-channel", async (channelId) => {
-      if (!currentUserId) return;
+      if (typeof channelId !== "string" || !channelId) return;
 
-      if (typeof channelId === "string" && channelId.length === 36) {
-        const { data: dm } = await supabaseAdmin.from("dms").select("participants").eq("id", channelId).maybeSingle();
-        if (dm?.participants && !dm.participants.includes(currentUserId)) {
-          return;
-        }
+      if (!currentUserId) {
+        pendingJoins.add(channelId);
+        return;
       }
 
-      socket.join(channelId);
+      await joinAuthorizedChannel(channelId);
     });
 
     socket.on("leave-channel", (channelId) => {
-      socket.leave(channelId);
+      if (typeof channelId === "string" && channelId) {
+        pendingJoins.delete(channelId);
+        socket.leave(channelId);
+      }
     });
 
     socket.on("signal", (data) => {

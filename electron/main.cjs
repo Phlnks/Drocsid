@@ -116,6 +116,7 @@ function createWindow() {
       spellcheck: true,
     },
     autoHideMenuBar: true,
+    fullscreenable: true,
     title: "Drocsid",
   });
 
@@ -245,7 +246,8 @@ function createWindow() {
     'camera',
     'notifications',
     'clipboard-read',
-    'clipboard-sanitized-write'
+    'clipboard-sanitized-write',
+    'fullscreen'
   ];
 
   mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => {

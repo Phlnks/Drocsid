@@ -299,50 +299,53 @@ export default function DMChatArea() {
     };
   }, [updateLastRead]);
 
-  const lastDmIdRef = useRef<string | null>(null);
+  const userId = user?.id;
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const localMessageHandlerRef = useRef<((msg: any) => void) | null>(null);
+
+  const handleLocalMessageSent = useCallback((message: any) => {
+    localMessageHandlerRef.current?.(message);
+  }, []);
 
   useEffect(() => {
-    if (!selectedDmId || !user) return;
+    if (!selectedDmId || !userId) return;
 
-    // Only reset state if DM actually changed
-    if (lastDmIdRef.current === selectedDmId) {
-      return;
-    }
-    lastDmIdRef.current = selectedDmId;
+    let isCancelled = false;
+    seenMessageIdsRef.current = new Set();
 
-    // Reset state immediately to prevent flickering
+    // Reset state immediately to prevent flickering when switching DMs
     setMessageLimit(100);
     setHasMore(true);
     setIsFetchingMore(false);
     setIsInitialLoading(true);
-    setMessages([]); 
+    setMessages([]);
     setReplyingTo(null);
     setShowPins(false);
     setTypingUsers([]);
 
-    // Removed nested updateLastRead definition
-
     const fetchInitialData = async () => {
       // Fetch DM info
-      const { data: dmData } = await supabase.from('dms').select('*').eq('id', selectedDmId).maybeSingle();
-      if (dmData) {
-        setDmData(dmData);
-        dmDataRef.current = dmData;
-        participantsRef.current = dmData.participants || [];
-        const otherIds = dmData.participants.filter((id: string) => id !== user.id);
-        
-        if (otherIds.length === 0 && dmData.participants.includes(user.id)) {
+      const { data: dmRow } = await supabase.from('dms').select('*').eq('id', selectedDmId).maybeSingle();
+      if (isCancelled) return;
+      if (dmRow) {
+        setDmData(dmRow);
+        dmDataRef.current = dmRow;
+        participantsRef.current = dmRow.participants || [];
+        const otherIds = dmRow.participants.filter((id: string) => id !== userId);
+
+        if (otherIds.length === 0 && dmRow.participants.includes(userId)) {
           // Self DM / Saved Messages
           setOtherUsers([]);
-          setOtherUser({ 
-            id: user.id,
-            username: t('friends.savedMessages'), 
+          setOtherUser({
+            id: userId,
+            username: t('friends.savedMessages'),
             avatar_url: 'SAVED_MESSAGES_ICON',
             status: 'online',
             is_saved_messages: true
           });
         } else {
           const { data: fetchedUsers } = await supabase.from('profiles').select('*').in('id', otherIds);
+          if (isCancelled) return;
           if (fetchedUsers) {
             setOtherUsers(fetchedUsers);
             if (fetchedUsers.length > 0) {
@@ -353,17 +356,18 @@ export default function DMChatArea() {
       }
 
       // Fetch Users - Only fetch profiles for participants of this DM
-      if (dmData && dmData.participants && dmData.participants.length > 0) {
-        const { data: usersData } = await supabase.from('profiles').select('*').in('id', dmData.participants);
+      if (dmRow && dmRow.participants && dmRow.participants.length > 0) {
+        const { data: usersData } = await supabase.from('profiles').select('*').in('id', dmRow.participants);
+        if (isCancelled) return;
         if (usersData) {
           const uMap: Record<string, any> = {};
           usersData.forEach(u => uMap[u.id] = u);
           setUsersMap(uMap);
 
           // Get last read for this DM
-          const currentUserProfile = usersData.find(u => u.id === user.id);
-          if (currentUserProfile?.last_read?.[selectedDmId]) {
-            setLastReadTimestamp(currentUserProfile.last_read[selectedDmId]);
+          const myProfile = usersData.find(u => u.id === userId);
+          if (myProfile?.last_read?.[selectedDmId]) {
+            setLastReadTimestamp(myProfile.last_read[selectedDmId]);
           }
         }
       }
@@ -375,75 +379,123 @@ export default function DMChatArea() {
         .eq('dm_id', selectedDmId)
         .order('created_at', { ascending: false })
         .limit(50);
-      
+
+      if (isCancelled) return;
+
       if (messagesData) {
         const sortedMessages = [...messagesData].reverse();
-        setMessages(sortedMessages);
+        sortedMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        setMessages((prev) => {
+          if (prev.length === 0) return sortedMessages;
+          const merged = new Map(sortedMessages.map((m) => [m.id, m]));
+          prev.forEach((m) => merged.set(m.id, m));
+          return Array.from(merged.values()).sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+        });
         if (messagesData.length < 50) setHasMore(false);
 
-        if (isInitialLoading) {
-          if (messagesData.length > 0) {
-            setTimeout(() => {
-              virtuosoRef.current?.scrollToIndex({ 
-                index: sortedMessages.length - 1, 
-                align: 'end',
-                behavior: 'auto'
-              });
-              setIsInitialLoading(false);
-            }, 100);
-          } else {
+        if (messagesData.length > 0) {
+          setTimeout(() => {
+            if (isCancelled) return;
+            virtuosoRef.current?.scrollToIndex({
+              index: sortedMessages.length - 1,
+              align: 'end',
+              behavior: 'auto'
+            });
             setIsInitialLoading(false);
-          }
+          }, 100);
+        } else {
+          setIsInitialLoading(false);
         }
-      } else if (isInitialLoading) {
+      } else {
         setIsInitialLoading(false);
       }
-      
+
       setIsFetchingMore(false);
       // Update lastRead after fetching messages
       updateLastRead();
     };
 
-    fetchInitialData();
+    const syncMissedMessages = async () => {
+      try {
+        const { data: latestMessages } = await supabase
+          .from('dm_messages')
+          .select('*')
+          .eq('dm_id', selectedDmId)
+          .order('created_at', { ascending: false })
+          .limit(30);
 
-    const handleNewMessage = (message: any) => {
-      if (message.dm_id === selectedDmId) {
-        setMessages(prev => {
-          if (prev.find(m => m.id === message.id)) return prev;
-          return [...prev, message];
+        if (isCancelled || !latestMessages || latestMessages.length === 0) return;
+
+        latestMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        setMessages((prev) => {
+          const map = new Map(prev.map((m) => [m.id, m]));
+          let added = false;
+          for (const m of latestMessages) {
+            if (!map.has(m.id)) added = true;
+            map.set(m.id, { ...(map.get(m.id) || {}), ...m });
+          }
+          if (!added) return prev;
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
         });
-
-        if (showScrollButtonRef.current && message.author_id !== user?.id) {
-          setUnreadCount(c => c + 1);
-        }
-        
-        // Update lastRead for any new message in the active chat
-        updateLastRead();
-
-        if (message.author_id !== user.id) {
-          playMessageSound();
-        } else {
-          setTimeout(() => {
-            virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
-          }, 100);
-        }
+      } catch (err) {
+        console.warn('[DMChatArea] syncMissedMessages failed:', err);
       }
     };
 
+    fetchInitialData();
+
+    const handleNewMessage = (message: any) => {
+      if (!message?.id || message.dm_id !== selectedDmId || isCancelled) return;
+
+      const isFirstTimeSeen = !seenMessageIdsRef.current.has(message.id);
+      seenMessageIdsRef.current.add(message.id);
+
+      setMessages(prev => {
+        if (prev.some(m => m.id === message.id)) {
+          return prev;
+        }
+        return [...prev, message];
+      });
+
+      if (!isFirstTimeSeen) return;
+
+      if (showScrollButtonRef.current && message.author_id !== userId) {
+        setUnreadCount(c => c + 1);
+      }
+
+      // Update lastRead for any new message in the active chat
+      updateLastRead();
+
+      if (message.author_id !== userId) {
+        playMessageSound();
+      } else {
+        setTimeout(() => {
+          virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
+        }, 100);
+      }
+    };
+
+    localMessageHandlerRef.current = handleNewMessage;
+
     const handleUpdateMessage = (message: any) => {
-      if (message.dm_id === selectedDmId) {
+      if (message?.id && message.dm_id === selectedDmId) {
         setMessages(prev => prev.map(m => m.id === message.id ? { ...m, ...message } : m));
       }
     };
 
     const handleDeleteMessage = (messageId: string) => {
+      if (!messageId) return;
       setMessages(prev => prev.filter(m => m.id !== messageId));
     };
 
     const typingTimeouts: { [key: string]: NodeJS.Timeout } = {};
 
     const handleTyping = (data: any) => {
-      if (data.channelId === selectedDmId && data.userId !== user.id) {
+      if (data.channelId === selectedDmId && data.userId !== userId) {
         setTypingUsers(prev => {
           const filtered = prev.filter(u => u.id !== data.userId);
 
@@ -479,23 +531,44 @@ export default function DMChatArea() {
             }
           };
         });
-        
+
         // Force a re-render of messages if they depend on this
-        setOtherUsers(prev => prev.map(u => 
-          u.id === data.userId 
+        setOtherUsers(prev => prev.map(u =>
+          u.id === data.userId
             ? { ...u, last_read: { ...(u.last_read || {}), [data.dmId]: data.timestamp } }
             : u
         ));
       }
     };
 
-    const channelName = `dm_chat_${selectedDmId}_${user.id}`;
+    const handleSocketConnect = () => {
+      socket.emit('join-channel', selectedDmId);
+      syncMissedMessages();
+    };
+
+    const channelName = `dm_chat_${selectedDmId}_${userId}`;
     supabase.getChannels().forEach(c => {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
     const dmSub = supabase.channel(channelName)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dms', filter: `id=eq.${selectedDmId}` }, () => {
-        fetchInitialData();
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${selectedDmId}` }, (payload: any) => {
+        if (payload.new) handleNewMessage(payload.new);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${selectedDmId}` }, (payload: any) => {
+        if (payload.new) handleUpdateMessage(payload.new);
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'dm_messages', filter: `dm_id=eq.${selectedDmId}` }, (payload: any) => {
+        if (payload.old?.id) handleDeleteMessage(payload.old.id);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dms', filter: `id=eq.${selectedDmId}` }, (payload: any) => {
+        if (!payload.new) return;
+        const prevParticipants = JSON.stringify(participantsRef.current || []);
+        const nextParticipants = JSON.stringify(payload.new.participants || []);
+        setDmData(payload.new);
+        dmDataRef.current = payload.new;
+        if (prevParticipants !== nextParticipants) {
+          fetchInitialData();
+        }
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload: any) => {
         if (participantsRef.current.includes(payload.new.id)) {
@@ -510,24 +583,31 @@ export default function DMChatArea() {
     socket.on('dm-message-deleted', handleDeleteMessage);
     socket.on('dm-read', handleDmRead);
     socket.on('typing', handleTyping);
+    socket.on('connect', handleSocketConnect);
     socket.emit('join-channel', selectedDmId);
 
     return () => {
+      isCancelled = true;
+      localMessageHandlerRef.current = null;
       Object.values(typingTimeouts).forEach(clearTimeout);
       socket.off('dm-message', handleNewMessage);
       socket.off('dm-message-updated', handleUpdateMessage);
       socket.off('dm-message-deleted', handleDeleteMessage);
       socket.off('dm-read', handleDmRead);
       socket.off('typing', handleTyping);
+      socket.off('connect', handleSocketConnect);
       socket.emit('leave-channel', selectedDmId);
       supabase.removeChannel(dmSub);
     };
-  }, [selectedDmId, user]);
+  }, [selectedDmId, userId]);
 
   const handleDelete = async (msgId: string) => {
     try {
-      await supabase.from('dm_messages').delete().eq('id', msgId);
-      socket.emit('delete-message', { id: msgId, dmId: selectedDmId, isDM: true });
+      const { error } = await supabase.from('dm_messages').delete().eq('id', msgId);
+      if (!error) {
+        setMessages(prev => prev.filter(m => m.id !== msgId));
+        socket.emit('delete-message', { id: msgId, dmId: selectedDmId, isDM: true });
+      }
     } catch (error) {
       console.error("Error deleting message:", error);
     }
@@ -546,8 +626,9 @@ export default function DMChatArea() {
         content: trimmedContent,
         is_edited: true
       }).eq('id', msgId).select().single();
-      
+
       if (data) {
+        setMessages(prev => prev.map(m => m.id === data.id ? { ...m, ...data } : m));
         socket.emit('update-message', data);
       }
       setEditingMessageId(null);
@@ -561,8 +642,9 @@ export default function DMChatArea() {
       const { data } = await supabase.from('dm_messages').update({
         is_pinned: !isPinned
       }).eq('id', msgId).select().maybeSingle();
-      
+
       if (data) {
+        setMessages(prev => prev.map(m => m.id === data.id ? { ...m, ...data } : m));
         socket.emit('update-message', data);
       }
     } catch (error) {
@@ -1357,6 +1439,7 @@ export default function DMChatArea() {
           replyingTo={replyingTo}
           onCancelReply={() => setReplyingTo(null)}
           onEditLastMessage={handleEditLastMessage}
+          onMessageSent={handleLocalMessageSent}
         />
       </div>
     </div>

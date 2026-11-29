@@ -602,11 +602,13 @@ export default function App() {
     });
   }, [connectedVoiceChannelId, isVoiceMuted, isDeafened, isLocalSpeaking]);
 
+  const userId = user?.id;
+
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
 
     const handleConnect = () => {
-      socket.emit('identify', user.id);
+      socket.emit('identify', userId);
     };
 
     socket.on('connect', handleConnect);
@@ -618,7 +620,7 @@ export default function App() {
     }
 
     import('./lib/usePushNotifications').then(({ subscribeToPush }) => {
-      subscribeToPush(user.id);
+      subscribeToPush(userId);
     });
 
     const handleOnlineUsers = (userIds: string[]) => {
@@ -637,7 +639,8 @@ export default function App() {
     const pendingInvite = getPendingInvite();
     if (pendingInvite) {
       clearPendingInvite();
-      joinServerWithInvite(pendingInvite, user);
+      const latestUser = useAuthStore.getState().user;
+      if (latestUser) joinServerWithInvite(pendingInvite, latestUser);
     }
 
     return () => {
@@ -645,7 +648,7 @@ export default function App() {
       socket.off('online-users', handleOnlineUsers);
       socket.off('voice-participants-update', handleVoiceParticipantsUpdate);
     };
-  }, [user, setOnlineUserIds, addNotification, t, joinServerWithInvite]);
+  }, [userId, setOnlineUserIds, addNotification, t, joinServerWithInvite]);
 
   useEffect(() => {
     if (!user) return;
@@ -759,7 +762,7 @@ export default function App() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user, setCurrentUserProfile]);
+  }, [userId, setCurrentUserProfile]);
 
   useEffect(() => {
     // Check current session immediately on mount

@@ -136,6 +136,7 @@ interface MessageInputProps {
   replyingTo?: any;
   onCancelReply?: () => void;
   onEditLastMessage?: () => void;
+  onMessageSent?: (message: any) => void;
 }
 
 export default function MessageInput({
@@ -145,6 +146,7 @@ export default function MessageInput({
   replyingTo,
   onCancelReply,
   onEditLastMessage,
+  onMessageSent,
 }: MessageInputProps) {
   const { t } = useTranslation();
   const { user, currentUserProfile } = useAuthStore();
@@ -719,6 +721,22 @@ export default function MessageInput({
         throw insertError || new Error("Failed to send message");
       }
 
+      const currentProfile = users?.find((u) => u.id === user.id);
+      const authorName =
+        currentUserProfile?.username ||
+        currentUserProfile?.display_name ||
+        currentProfile?.username ||
+        currentProfile?.display_name ||
+        user?.user_metadata?.username ||
+        user?.user_metadata?.display_name ||
+        user?.email?.split("@")[0] ||
+        "Utilisateur";
+
+      const enrichedMessage = { ...newMessage, author_name: authorName };
+
+      // 1b. Update active chat UI immediately (do not wait solely on socket roundtrip)
+      onMessageSent?.(enrichedMessage);
+
       // 2. Update last_message_at for unread tracking
       const timestamp = new Date().toISOString();
       if (isDM) {
@@ -735,16 +753,7 @@ export default function MessageInput({
 
       // Explicitly tell socket
       const eventName = isDM ? "new-dm-message" : "new-message";
-      const currentProfile = users?.find((u) => u.id === user.id);
-      const authorName =
-        currentProfile?.username ||
-        currentProfile?.display_name ||
-        user?.user_metadata?.username ||
-        user?.user_metadata?.display_name ||
-        user?.email?.split("@")[0] ||
-        "Utilisateur";
-
-      socket.emit(eventName, { ...newMessage, author_name: authorName });
+      socket.emit(eventName, enrichedMessage);
 
       // --- MENTION & NOTIFICATION LOGIC ---
       try {

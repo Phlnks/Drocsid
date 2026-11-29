@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, lazy, Suspense } from 'react';
+import React, { useEffect, useState, useRef, lazy, Suspense, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import clsx from 'clsx';
 import { supabase } from '../supabase';
@@ -261,23 +261,26 @@ export default function ChatArea() {
   useEscapeKey(!!editingMessageId, () => setEditingMessageId(null), 10);
   useEscapeKey(!!replyingTo, () => setReplyingTo(null), 5);
 
-  const lastChannelIdRef = useRef<string | null>(null);
+  const userId = user?.id;
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const localMessageHandlerRef = useRef<((msg: any) => void) | null>(null);
+
+  const handleLocalMessageSent = useCallback((message: any) => {
+    localMessageHandlerRef.current?.(message);
+  }, []);
 
   useEffect(() => {
-    if (!selectedChannelId || !selectedServerId || !user) return;
+    if (!selectedChannelId || !selectedServerId || !userId) return;
 
-    // Only reset state if channel or server actually changed
-    if (lastChannelIdRef.current === selectedChannelId) {
-      return;
-    }
-    lastChannelIdRef.current = selectedChannelId;
+    let isCancelled = false;
+    seenMessageIdsRef.current = new Set();
 
-    // Reset state immediately to prevent flickering
+    // Reset state immediately to prevent flickering when changing channels
     setMessageLimit(100);
     setHasMore(true);
     setIsFetchingMore(false);
     setIsInitialLoading(true);
-    setMessages([]); 
+    setMessages([]);
     setReplyingTo(null);
     setShowPins(false);
     setTypingUsers([]);
@@ -285,35 +288,41 @@ export default function ChatArea() {
     const fetchInitialData = async () => {
       // Fetch Channel
       const { data: channelData } = await supabase.from('channels').select('*').eq('id', selectedChannelId).maybeSingle();
+      if (isCancelled) return;
       if (channelData) setChannel(channelData);
 
       // Fetch Server
       const { data: serverData } = await supabase.from('servers').select('*').eq('id', selectedServerId).maybeSingle();
+      if (isCancelled) return;
       if (serverData) setServer(serverData);
 
       // Fetch Member
-      const { data: memberData } = await supabase.from('server_members').select('*').eq('server_id', selectedServerId).eq('user_id', user.id).maybeSingle();
+      const { data: memberData } = await supabase.from('server_members').select('*').eq('server_id', selectedServerId).eq('user_id', userId).maybeSingle();
+      if (isCancelled) return;
       if (memberData) setCurrentUserMember(memberData);
 
       // Fetch Roles
       const { data: rolesData } = await supabase.from('roles').select('*').eq('server_id', selectedServerId);
+      if (isCancelled) return;
       if (rolesData) setServerRoles(rolesData);
 
       // Fetch Members
       const { data: membersData } = await supabase.from('server_members').select('*').eq('server_id', selectedServerId);
+      if (isCancelled) return;
       if (membersData) setServerMembers(membersData);
 
       // Fetch Users - Only fetch profiles for members of this server
       if (membersData && membersData.length > 0) {
         const memberIds = membersData.map(m => m.user_id);
         const { data: usersData } = await supabase.from('profiles').select('*').in('id', memberIds);
+        if (isCancelled) return;
         if (usersData) {
           const uMap: Record<string, any> = {};
           usersData.forEach(u => uMap[u.id] = u);
           setUsersMap(uMap);
-          
+
           // Get last read for this channel
-          const myProfile = usersData.find(u => u.id === user.id);
+          const myProfile = usersData.find(u => u.id === userId);
           if (myProfile?.last_read?.[selectedChannelId]) {
             setLastReadTimestamp(myProfile.last_read[selectedChannelId]);
           }
@@ -327,17 +336,27 @@ export default function ChatArea() {
         .eq('channel_id', selectedChannelId)
         .order('created_at', { ascending: false })
         .limit(50);
-      
+
+      if (isCancelled) return;
+
       if (messagesData) {
         const sortedMessages = [...messagesData].reverse();
-        setMessages(sortedMessages);
+        sortedMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        setMessages((prev) => {
+          if (prev.length === 0) return sortedMessages;
+          const merged = new Map(sortedMessages.map((m) => [m.id, m]));
+          prev.forEach((m) => merged.set(m.id, m));
+          return Array.from(merged.values()).sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+        });
         if (messagesData.length < 50) setHasMore(false);
 
         if (messagesData.length > 0) {
-          // Increase delay to ensure DOM is ready
           setTimeout(() => {
-            virtuosoRef.current?.scrollToIndex({ 
-              index: sortedMessages.length - 1, 
+            if (isCancelled) return;
+            virtuosoRef.current?.scrollToIndex({
+              index: sortedMessages.length - 1,
               align: 'end',
               behavior: 'auto'
             });
@@ -346,25 +365,56 @@ export default function ChatArea() {
         } else {
           setIsInitialLoading(false);
         }
+      } else {
+        setIsInitialLoading(false);
       }
 
       setIsFetchingMore(false);
     };
 
+    const syncMissedMessages = async () => {
+      try {
+        const { data: latestMessages } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('channel_id', selectedChannelId)
+          .order('created_at', { ascending: false })
+          .limit(30);
+
+        if (isCancelled || !latestMessages || latestMessages.length === 0) return;
+
+        latestMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        setMessages((prev) => {
+          const map = new Map(prev.map((m) => [m.id, m]));
+          let added = false;
+          for (const m of latestMessages) {
+            if (!map.has(m.id)) added = true;
+            map.set(m.id, { ...(map.get(m.id) || {}), ...m });
+          }
+          if (!added) return prev;
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+        });
+      } catch (err) {
+        console.warn('[ChatArea] syncMissedMessages failed:', err);
+      }
+    };
+
     fetchInitialData();
 
     const updateLastRead = async () => {
-      if (!user || !selectedChannelId) return;
+      if (!userId || !selectedChannelId) return;
       const now = Date.now();
       try {
-        const { data: profile } = await supabase.from('profiles').select('last_read').eq('id', user.id).single();
+        const { data: profile } = await supabase.from('profiles').select('last_read').eq('id', userId).single();
         const currentLastRead = profile?.last_read || {};
         const newLastRead = { ...currentLastRead, [selectedChannelId]: now };
-        
+
         await supabase.from('profiles').update({
           last_read: newLastRead
-        }).eq('id', user.id);
-        
+        }).eq('id', userId);
+
         // Update local store immediately for UI responsiveness
         setLocalProfile((prev: any) => ({ ...prev, last_read: newLastRead }));
 
@@ -372,7 +422,7 @@ export default function ChatArea() {
         await supabase
            .from('notifications')
            .update({ read: true })
-           .eq('user_id', user.id)
+           .eq('user_id', userId)
            .eq('read', false)
            .contains('data', { channel_id: selectedChannelId });
 
@@ -393,44 +443,54 @@ export default function ChatArea() {
     document.addEventListener('visibilitychange', handleFocus);
 
     const handleNewMessage = (message: any) => {
-      if (message.channel_id === selectedChannelId) {
-        setMessages(prev => {
-          if (prev.find(m => m.id === message.id)) return prev;
-          return [...prev, message];
-        });
+      if (!message?.id || message.channel_id !== selectedChannelId || isCancelled) return;
 
-        if (showScrollButtonRef.current && message.author_id !== user?.id) {
-          setUnreadCount(c => c + 1);
-        }
+      const isFirstTimeSeen = !seenMessageIdsRef.current.has(message.id);
+      seenMessageIdsRef.current.add(message.id);
 
-        updateLastRead();
-        if (message.author_id !== user.id) {
-          playMessageSound();
-        } else {
-          setTimeout(() => {
-            virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
-          }, 100);
+      setMessages(prev => {
+        if (prev.some(m => m.id === message.id)) {
+          return prev;
         }
+        return [...prev, message];
+      });
+
+      if (!isFirstTimeSeen) return;
+
+      if (showScrollButtonRef.current && message.author_id !== userId) {
+        setUnreadCount(c => c + 1);
+      }
+
+      updateLastRead();
+      if (message.author_id !== userId) {
+        playMessageSound();
+      } else {
+        setTimeout(() => {
+          virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
+        }, 100);
       }
     };
 
+    localMessageHandlerRef.current = handleNewMessage;
+
     const handleUpdateMessage = (message: any) => {
-      if (message.channel_id === selectedChannelId) {
+      if (message?.id && message.channel_id === selectedChannelId) {
         setMessages(prev => prev.map(m => m.id === message.id ? { ...m, ...message } : m));
       }
     };
 
     const handleDeleteMessage = (messageId: string) => {
+      if (!messageId) return;
       setMessages(prev => prev.filter(m => m.id !== messageId));
     };
 
     const typingTimeouts: { [key: string]: NodeJS.Timeout } = {};
 
     const handleTyping = (data: any) => {
-      if (data.channelId === selectedChannelId && data.userId !== user.id) {
+      if (data.channelId === selectedChannelId && data.userId !== userId) {
         setTypingUsers(prev => {
           const filtered = prev.filter(u => u.id !== data.userId);
-          
+
           if (typingTimeouts[data.userId]) {
             clearTimeout(typingTimeouts[data.userId]);
           }
@@ -446,18 +506,31 @@ export default function ChatArea() {
       }
     };
 
-    // ✅ FIX: nom déterministe — Math.random() créait des channels Supabase zombies sans les fermer
-    const channelName = `server_chat_${selectedServerId}_${user.id}`;
+    const handleSocketConnect = () => {
+      socket.emit('join-channel', selectedChannelId);
+      syncMissedMessages();
+    };
+
+    const channelName = `server_chat_${selectedServerId}_${selectedChannelId}_${userId}`;
     supabase.getChannels().forEach(c => {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
     const serverSub = supabase.channel(channelName)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `channel_id=eq.${selectedChannelId}` }, (payload: any) => {
+        if (payload.new) handleNewMessage(payload.new);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `channel_id=eq.${selectedChannelId}` }, (payload: any) => {
+        if (payload.new) handleUpdateMessage(payload.new);
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages', filter: `channel_id=eq.${selectedChannelId}` }, (payload: any) => {
+        if (payload.old?.id) handleDeleteMessage(payload.old.id);
+      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'servers', filter: `id=eq.${selectedServerId}` }, (payload) => {
         setServer(payload.new);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'roles', filter: `server_id=eq.${selectedServerId}` }, () => {
          supabase.from('roles').select('*').eq('server_id', selectedServerId).then(({data}) => {
-           if(data) setServerRoles(data);
+           if (!isCancelled && data) setServerRoles(data);
          });
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'channels', filter: `id=eq.${selectedChannelId}` }, (payload) => {
@@ -465,16 +538,16 @@ export default function ChatArea() {
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'server_members', filter: `server_id=eq.${selectedServerId}` }, () => {
          supabase.from('server_members').select('*').eq('server_id', selectedServerId).then(({data}) => {
-           if(data) {
+           if (!isCancelled && data) {
              setServerMembers(data);
-             const cu = data.find(m => m.user_id === user.id);
+             const cu = data.find(m => m.user_id === userId);
              if (cu) setCurrentUserMember(cu);
            }
          });
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload: any) => {
         setUsersMap(prev => {
-          if (prev[payload.new.id] || serverMembers.some(sm => sm.user_id === payload.new.id)) {
+          if (prev[payload.new.id]) {
             return { ...prev, [payload.new.id]: payload.new };
           }
           return prev;
@@ -486,9 +559,12 @@ export default function ChatArea() {
     socket.on('message-updated', handleUpdateMessage);
     socket.on('message-deleted', handleDeleteMessage);
     socket.on('typing', handleTyping);
+    socket.on('connect', handleSocketConnect);
     socket.emit('join-channel', selectedChannelId);
 
     return () => {
+      isCancelled = true;
+      localMessageHandlerRef.current = null;
       Object.values(typingTimeouts).forEach(clearTimeout);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleFocus);
@@ -496,15 +572,19 @@ export default function ChatArea() {
       socket.off('message-updated', handleUpdateMessage);
       socket.off('message-deleted', handleDeleteMessage);
       socket.off('typing', handleTyping);
+      socket.off('connect', handleSocketConnect);
       socket.emit('leave-channel', selectedChannelId);
       supabase.removeChannel(serverSub);
     };
-  }, [selectedChannelId, selectedServerId, user]);
+  }, [selectedChannelId, selectedServerId, userId]);
 
   const handleDelete = async (msgId: string) => {
     try {
-      await supabase.from('messages').delete().eq('id', msgId);
-      socket.emit('delete-message', { id: msgId, channelId: selectedChannelId });
+      const { error } = await supabase.from('messages').delete().eq('id', msgId);
+      if (!error) {
+        setMessages(prev => prev.filter(m => m.id !== msgId));
+        socket.emit('delete-message', { id: msgId, channelId: selectedChannelId });
+      }
     } catch (error) {
       console.error("Error deleting message:", error);
     }
@@ -523,8 +603,9 @@ export default function ChatArea() {
         content: trimmedContent,
         is_edited: true
       }).eq('id', msgId).select().single();
-      
+
       if (data) {
+        setMessages(prev => prev.map(m => m.id === data.id ? { ...m, ...data } : m));
         socket.emit('update-message', data);
       }
       setEditingMessageId(null);
@@ -538,8 +619,9 @@ export default function ChatArea() {
       const { data } = await supabase.from('messages').update({
         is_pinned: !isPinned
       }).eq('id', msgId).select().maybeSingle();
-      
+
       if (data) {
+        setMessages(prev => prev.map(m => m.id === data.id ? { ...m, ...data } : m));
         socket.emit('update-message', data);
       }
     } catch (error) {
@@ -1438,6 +1520,7 @@ export default function ChatArea() {
             replyingTo={replyingTo}
             onCancelReply={() => setReplyingTo(null)}
             onEditLastMessage={handleEditLastMessage}
+            onMessageSent={handleLocalMessageSent}
           />
         ) : (
           <div className="h-14 mb-4 mx-4 flex items-center justify-center bg-zinc-800 rounded text-zinc-500 font-medium">

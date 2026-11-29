@@ -424,4 +424,15 @@ html, body {
   font-style: italic;
 }
 
+video:fullscreen,
+video:-webkit-full-screen {
+  max-width: none !important;
+  max-height: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  background-color: #000 !important;
+  border-radius: 0 !important;
+}
+
 
