@@ -760,6 +760,9 @@ export default function App() {
         setUser(session.user);
       }
       setAuthReady(true);
+    }).catch((err) => {
+      console.error('Failed to get initial auth session:', err);
+      setAuthReady(true);
     });
 
     const {

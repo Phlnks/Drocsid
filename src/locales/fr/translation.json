@@ -766,7 +766,8 @@
     "uploadPermissionDenied": "Permission refusée ou session expirée lors de l'envoi. Essayez de vous reconnecter ou vérifiez les règles RLS du bucket.",
     "uploadConflict": "Un fichier portant ce nom existe déjà sur le serveur.",
     "uploadGenericDetail": "Échec de l'envoi du fichier : {{detail}}",
-    "tooManyFiles": "Vous ne pouvez joindre que {{max}} fichiers maximum par message."
+    "tooManyFiles": "Vous ne pouvez joindre que {{max}} fichiers maximum par message.",
+    "directoryNotAllowed": "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers."
   },
   "logs": {
     "channelCreate": "Salon {{type}} \"{{name}}\" créé",

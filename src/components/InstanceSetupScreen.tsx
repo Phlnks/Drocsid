@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { Database, Plus, ChevronRight, Upload, ClipboardPaste, Check, AlertTriangle, FileCode } from 'lucide-react';
 import { useInstanceStore, parseInstanceConfig } from '../store/instanceStore';
 import { readFromClipboard } from '../lib/utils';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 export const InstanceSetupScreen: React.FC = () => {
   const { t } = useTranslation();
@@ -12,6 +13,11 @@ export const InstanceSetupScreen: React.FC = () => {
   const [showImport, setShowImport] = useState(false);
   const [importText, setImportText] = useState('');
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+
+  useEscapeKey(showForm || showImport, () => {
+    setShowForm(false);
+    setShowImport(false);
+  }, 50);
   
   const [formData, setFormData] = useState({
     name: '',

@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/authStore';
 import { supabase } from '../supabase';
 import VideoPlayer from './VideoPlayer';
 import { Minimize2, X } from 'lucide-react';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 export default function FocusedScreenShare() {
   const { user: currentUser } = useAuthStore();
@@ -53,15 +54,15 @@ export default function FocusedScreenShare() {
     }
   }, [activeStreamFocus, currentUser]);
 
-  if (!stream || !activeStreamFocus) return null;
-
   const handleClose = () => {
     setActiveStreamFocus(null);
-    setViewingScreenShares(prev => {
-      const next = new Set(prev);
-      next.delete(activeStreamFocus);
-      return next;
-    });
+    if (activeStreamFocus) {
+      setViewingScreenShares(prev => {
+        const next = new Set(prev);
+        next.delete(activeStreamFocus);
+        return next;
+      });
+    }
 
     if (window.innerWidth < 768) {
       useAppStore.getState().setIsMobileNavOpen(true);
@@ -71,6 +72,16 @@ export default function FocusedScreenShare() {
   const handleMinimize = () => {
     setActiveStreamFocus(null);
   };
+
+  useEscapeKey(Boolean(stream && activeStreamFocus), () => {
+    if (window.innerWidth < 768) {
+      handleClose();
+    } else {
+      handleMinimize();
+    }
+  }, 10);
+
+  if (!stream || !activeStreamFocus) return null;
 
   return (
     <div className="flex-1 bg-black flex flex-col min-w-0 relative">

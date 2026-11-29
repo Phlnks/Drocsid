@@ -9,6 +9,7 @@ import { copyToClipboard } from '../../lib/utils';
 import { buildInviteUrl } from '../../lib/inviteUtils';
 import clsx from 'clsx';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 function formatBytes(bytes: number, decimals = 2) {
   if (!+bytes) return '0 Bytes';
@@ -69,6 +70,8 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     
     return { session, baseUrl };
   };
+
+  useEscapeKey(isOpen && !!currentUserProfile?.is_super_admin, onClose, 50);
 
   useEffect(() => {
     if (isOpen && currentUserProfile?.is_super_admin) {

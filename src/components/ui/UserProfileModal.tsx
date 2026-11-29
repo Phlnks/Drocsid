@@ -7,6 +7,7 @@ import UserAvatar from './UserAvatar';
 import StatusContent from '../StatusContent';
 import socket from '../../lib/socket';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -53,15 +54,7 @@ export default function UserProfileModal({ isOpen, onClose, user }: UserProfileM
     };
   }, [isOpen, user, currentUser]);
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleEsc);
-    }
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, onClose]);
+  useEscapeKey(isOpen && !!user, onClose, 60);
 
   if (!isOpen || !user) return null;
 

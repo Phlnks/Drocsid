@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { X, ChevronLeft, ChevronRight, Download, Copy, Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface ImageInfo {
   url: string;
@@ -107,11 +108,11 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
     }
   }, [currentImage]);
 
+  useEscapeKey(!!currentImage, onClose, 100);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      } else if (e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowLeft') {
         handlePrev();
       } else if (e.key === 'ArrowRight') {
         handleNext();
@@ -121,7 +122,7 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, handlePrev, handleNext, handleCopyImage]);
+  }, [handlePrev, handleNext, handleCopyImage]);
 
   const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();

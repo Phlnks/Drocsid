@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface PollModalProps {
   isOpen: boolean;
@@ -38,6 +39,8 @@ export default function PollModal({ isOpen, onClose, onSubmit, initialData }: Po
       setResetVotes(false);
     }
   }, [isOpen, initialData]);
+
+  useEscapeKey(isOpen, onClose, 60);
 
   if (!isOpen) return null;
 

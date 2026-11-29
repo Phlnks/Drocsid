@@ -766,7 +766,8 @@
     "uploadPermissionDenied": "Upload permission denied or session expired. Try refreshing or checking bucket RLS policies.",
     "uploadConflict": "A file with this name already exists on the server.",
     "uploadGenericDetail": "File upload failed: {{detail}}",
-    "tooManyFiles": "You can only attach up to {{max}} files per message."
+    "tooManyFiles": "You can only attach up to {{max}} files per message.",
+    "directoryNotAllowed": "Folders cannot be uploaded. Please select files instead."
   },
   "logs": {
     "channelCreate": "{{type}} channel \"{{name}}\" created",

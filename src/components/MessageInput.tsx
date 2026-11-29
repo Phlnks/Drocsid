@@ -26,6 +26,7 @@ import socket from "../lib/socket";
 import PollModal from "./PollModal";
 import { useTranslation } from "react-i18next";
 import { formatStorageUploadError } from "../lib/uploadUtils";
+import { useEscapeKey } from "../lib/useEscapeKey";
 
 const MAX_PENDING_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
@@ -207,9 +208,43 @@ export default function MessageInput({
     };
   }, []);
 
-  const stageFiles = (incoming: FileList | File[]) => {
+  const isReadableFile = async (file: File): Promise<boolean> => {
+    if (file.type) return true;
+    try {
+      await file.slice(0, 1).arrayBuffer();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const stageFiles = async (incoming: FileList | File[]) => {
     const fileArray = Array.from(incoming || []);
     if (fileArray.length === 0) return;
+
+    const validFiles: File[] = [];
+    let rejectedDirectory = false;
+
+    for (const file of fileArray) {
+      const readable = await isReadableFile(file);
+      if (!readable) {
+        rejectedDirectory = true;
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    if (rejectedDirectory) {
+      addNotification(
+        t(
+          "errors.directoryNotAllowed",
+          "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers."
+        ),
+        "error"
+      );
+    }
+
+    if (validFiles.length === 0) return;
 
     setPendingFiles((prev) => {
       const remainingSlots = MAX_PENDING_FILES - prev.length;
@@ -224,8 +259,8 @@ export default function MessageInput({
         return prev;
       }
 
-      let filesToProcess = fileArray;
-      if (fileArray.length > remainingSlots) {
+      let filesToProcess = validFiles;
+      if (validFiles.length > remainingSlots) {
         addNotification(
           t("errors.tooManyFiles", {
             max: MAX_PENDING_FILES,
@@ -233,7 +268,7 @@ export default function MessageInput({
           }),
           "error"
         );
-        filesToProcess = fileArray.slice(0, remainingSlots);
+        filesToProcess = validFiles.slice(0, remainingSlots);
       }
 
       const newlyStaged: PendingAttachment[] = [];
@@ -448,6 +483,14 @@ export default function MessageInput({
         )
       : [];
 
+  useEscapeKey(showAddMenu, () => setShowAddMenu(false), 40);
+  useEscapeKey(showEmojiPicker, () => setShowEmojiPicker(false), 40);
+  useEscapeKey(
+    mentionQuery !== null && filteredUsers.length > 0,
+    () => setMentionQuery(null),
+    35
+  );
+
   const insertMention = (username: string) => {
     if (!inputRef.current) return;
     const cursorPosition = inputRef.current.selectionStart || 0;
@@ -514,8 +557,6 @@ export default function MessageInput({
       } else if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         insertMention(filteredUsers[mentionIndex].username);
-      } else if (e.key === "Escape") {
-        setMentionQuery(null);
       }
       return;
     }
@@ -523,12 +564,6 @@ export default function MessageInput({
     if (e.key === "ArrowUp" && !content && onEditLastMessage) {
       e.preventDefault();
       onEditLastMessage();
-    }
-
-    if (e.key === "Escape") {
-      if (replyingTo && onCancelReply) {
-        onCancelReply();
-      }
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1010,8 +1045,18 @@ export default function MessageInput({
     if (!items) return;
 
     const pastedFiles: File[] = [];
+    let hasDirectory = false;
+
     for (let i = 0; i < items.length; i++) {
       if (items[i].kind === "file") {
+        const entry =
+          typeof items[i].webkitGetAsEntry === "function"
+            ? items[i].webkitGetAsEntry()
+            : null;
+        if (entry && (entry.isDirectory || !entry.isFile)) {
+          hasDirectory = true;
+          continue;
+        }
         const file = items[i].getAsFile();
         if (file) {
           pastedFiles.push(file);
@@ -1019,9 +1064,20 @@ export default function MessageInput({
       }
     }
 
+    if (hasDirectory) {
+      e.preventDefault();
+      addNotification(
+        t(
+          "errors.directoryNotAllowed",
+          "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers."
+        ),
+        "error"
+      );
+    }
+
     if (pastedFiles.length > 0) {
       e.preventDefault();
-      stageFiles(pastedFiles);
+      void stageFiles(pastedFiles);
     }
   };
 
@@ -1050,9 +1106,50 @@ export default function MessageInput({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
+
+    const items = e.dataTransfer.items;
+    if (items && items.length > 0) {
+      const droppedFiles: File[] = [];
+      let hasDirectory = false;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind !== "file") continue;
+
+        const entry =
+          typeof item.webkitGetAsEntry === "function"
+            ? item.webkitGetAsEntry()
+            : null;
+        if (entry && (entry.isDirectory || !entry.isFile)) {
+          hasDirectory = true;
+          continue;
+        }
+
+        const file = item.getAsFile();
+        if (file) {
+          droppedFiles.push(file);
+        }
+      }
+
+      if (hasDirectory) {
+        addNotification(
+          t(
+            "errors.directoryNotAllowed",
+            "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers."
+          ),
+          "error"
+        );
+      }
+
+      if (droppedFiles.length > 0) {
+        void stageFiles(droppedFiles);
+      }
+      return;
+    }
+
     const files = e.dataTransfer.files;
     if (files && files.length > 0) {
-      stageFiles(files);
+      void stageFiles(files);
     }
   };
 

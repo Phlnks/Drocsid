@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { X, Hash, Volume2, Moon } from 'lucide-react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface Props {
   isOpen: boolean;
@@ -24,6 +25,8 @@ export default function CreateChannelModal({ isOpen, onClose, onSubmit, categori
       setCategoryId(initialCategoryId);
     }
   }, [isOpen, initialCategoryId]);
+
+  useEscapeKey(isOpen, onClose, 50);
 
   if (!isOpen) return null;
 

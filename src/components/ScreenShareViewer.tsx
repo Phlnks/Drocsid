@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import VideoPlayer from './VideoPlayer';
 import type { RemoteAudioTrack } from 'livekit-client';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 function StreamAudioPlayer({
   ownerId,
@@ -174,6 +175,9 @@ export default function ScreenShareViewer() {
       )
     : [];
 
+  const hasFallbackModal = Array.from(poppedOutStreams).filter(uid => !('documentPictureInPicture' in window)).length > 0;
+  useEscapeKey(!!connectedVoiceChannelId && hasFallbackModal, () => setPoppedOutStreams(new Set()), 90);
+
   if (!connectedVoiceChannelId) return null;
   if (allStreams.length === 0 && audibleStreamIds.length === 0) return null;
 
@@ -267,7 +271,7 @@ export default function ScreenShareViewer() {
         })}
       </div>
 
-      {Array.from(poppedOutStreams).filter(uid => !('documentPictureInPicture' in window)).length > 0 && (
+      {hasFallbackModal && (
         <div className="fixed inset-4 z-[100] bg-zinc-900 rounded-lg shadow-2xl overflow-hidden pointer-events-auto border border-zinc-700 flex flex-col">
           <div className="bg-zinc-800 px-4 py-3 flex items-center justify-between shrink-0">
             <span className="text-sm font-medium text-zinc-200">

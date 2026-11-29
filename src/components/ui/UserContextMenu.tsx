@@ -9,6 +9,7 @@ import socket from '../../lib/socket';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import PromptModal from './PromptModal';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface UserContextMenuProps {
   userId: string;
@@ -87,6 +88,8 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
 
     fetchData();
   }, [userId, serverId, user?.id]);
+
+  useEscapeKey(!showUsernamePrompt, onClose, 70);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {

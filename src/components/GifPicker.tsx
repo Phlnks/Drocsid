@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, Loader2, Sparkles } from 'lucide-react';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface GifPickerProps {
   onSelect: (url: string) => void;
@@ -11,6 +12,8 @@ export default function GifPicker({ onSelect, onClose }: GifPickerProps) {
   const [gifs, setGifs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEscapeKey(true, onClose, 40);
 
   // GIPHY public beta API key
   const GIPHY_API_KEY = 'GlVGYHkr3WSBnllca54iNt0yFbjz7L65';

@@ -3,6 +3,7 @@ import { X, Monitor, Layout as WindowIcon, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { type DesktopSourceInfo } from '../../vite-env';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface ScreenSharePickerModalProps {
   isOpen: boolean;
@@ -23,6 +24,8 @@ export default function ScreenSharePickerModal({ isOpen, onClose, onSelect }: Sc
       setSelectedSourceId(null);
     }
   }, [isOpen]);
+
+  useEscapeKey(isOpen, onClose, 80);
 
   const fetchSources = async () => {
     setLoading(true);

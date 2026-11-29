@@ -25,6 +25,7 @@ import ImageModal from './ui/ImageModal';
 import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound, playConnectSound } from '../lib/sounds';
 import socket from '../lib/socket';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 export default function DMChatArea() {
   const { t, i18n } = useTranslation();
@@ -238,16 +239,13 @@ export default function DMChatArea() {
     }
   };
 
-  useEffect(() => {
-    const handleGlobalEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setEditingMessageId(null);
-        setReplyingTo(null);
-      }
-    };
-    window.addEventListener('keydown', handleGlobalEsc);
-    return () => window.removeEventListener('keydown', handleGlobalEsc);
-  }, []);
+  useEscapeKey(!!(showEmojiPicker || showFullEmojiPicker), () => {
+    setShowEmojiPicker(null);
+    setShowFullEmojiPicker(null);
+  }, 40);
+  useEscapeKey(!!mobileActionMessageId, () => setMobileActionMessageId(null), 20);
+  useEscapeKey(!!editingMessageId, () => setEditingMessageId(null), 10);
+  useEscapeKey(!!replyingTo, () => setReplyingTo(null), 5);
 
   const updateLastRead = useCallback(async () => {
     if (!user || !selectedDmId) return;
@@ -1059,7 +1057,11 @@ export default function DMChatArea() {
                             e.preventDefault();
                             handleEditSave(msg.id);
                           }
-                          if (e.key === 'Escape') setEditingMessageId(null);
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditingMessageId(null);
+                          }
                         }}
                       />
                       <div className="text-xs text-zinc-400 mt-1">

@@ -27,6 +27,7 @@ import UserAvatar from "./ui/UserAvatar";
 import { playConnectSound, playMoveSound } from "../lib/sounds";
 import { useInstanceStore } from "../store/instanceStore";
 import { useTranslation } from "react-i18next";
+import { useEscapeKey } from "../lib/useEscapeKey";
 
 export default function ChannelList() {
   const { t } = useTranslation();
@@ -65,6 +66,8 @@ export default function ChannelList() {
   const [channelMentions, setChannelMentions] = useState<
     Record<string, number>
   >({});
+
+  useEscapeKey(isServerMenuOpen, () => setIsServerMenuOpen(false), 40);
 
   useEffect(() => {
     if (!selectedServerId || !user) return;

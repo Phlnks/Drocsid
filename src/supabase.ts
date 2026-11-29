@@ -59,12 +59,41 @@ if (!supabaseUrl || !supabaseAnonKey) {
 const DUMMY_URL = 'https://dummy.supabase.co';
 const DUMMY_KEY = 'dummy-key';
 
+const authLockQueues = new Map<string, Promise<void>>();
+
+const inProcessAuthLock = async <R>(
+  name: string,
+  _acquireTimeout: number,
+  fn: () => Promise<R>
+): Promise<R> => {
+  const prev = authLockQueues.get(name) ?? Promise.resolve();
+
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const nextTail = prev.then(() => current, () => current);
+  authLockQueues.set(name, nextTail);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (authLockQueues.get(name) === nextTail) {
+      authLockQueues.delete(name);
+    }
+  }
+};
+
 export const supabase = createClient(supabaseUrl || DUMMY_URL, supabaseAnonKey || DUMMY_KEY, {
   auth: {
     storageKey: storageKey,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: true,
-    storage: window.localStorage
+    storage: window.localStorage,
+    lock: inProcessAuthLock
   }
 });

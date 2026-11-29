@@ -5,6 +5,7 @@ import { Pin, X, MessageSquare, ExternalLink } from 'lucide-react';
 import { format } from 'date-fns';
 import UserAvatar from './ui/UserAvatar';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface PinnedMessagesPopoverProps {
   channelId: string;
@@ -18,6 +19,8 @@ export default function PinnedMessagesPopover({ channelId, isDM = false, onClose
   const { t } = useTranslation();
   const [pinnedMessages, setPinnedMessages] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  useEscapeKey(true, onClose, 40);
 
   useEffect(() => {
     const tableName = isDM ? 'dm_messages' : 'messages';

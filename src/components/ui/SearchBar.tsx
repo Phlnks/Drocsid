@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import UserAvatar from './UserAvatar';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface SearchBarProps {
   channelId: string;
@@ -23,6 +24,15 @@ export default function SearchBar({ channelId, serverId, isDM = false, onJumpToM
   const [hasSearched, setHasSearched] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEscapeKey(
+    isOpen,
+    () => {
+      setIsOpen(false);
+      inputRef.current?.blur();
+    },
+    30
+  );
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {

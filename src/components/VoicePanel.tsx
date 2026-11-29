@@ -11,6 +11,7 @@ import socket from '../lib/socket';
 import { useTranslation } from 'react-i18next';
 import { type DesktopSourceInfo } from '../vite-env';
 import { useInstanceStore } from '../store/instanceStore';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 export default function VoicePanel() {
   const { t } = useTranslation();
@@ -492,6 +493,8 @@ export default function VoicePanel() {
   };
 
   const stopWatchingAll = () => { setViewingScreenShares(new Set()); setActiveStreamFocus(null); };
+
+  useEscapeKey(showQualityMenu && !isScreenSharing && !showPicker && !showSoundboard, () => setShowQualityMenu(false), 40);
 
   if (!connectedVoiceChannelId) return null;
 

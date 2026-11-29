@@ -13,6 +13,7 @@ import { buildInviteUrl } from '../../lib/inviteUtils';
 import { formatStorageUploadError } from '../../lib/uploadUtils';
 import { useTranslation } from 'react-i18next';
 import socket from '../../lib/socket';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface ServerSettingsModalProps {
   isOpen: boolean;
@@ -189,13 +190,19 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
     };
   }, [isOpen, server, user]);
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  useEscapeKey(
+    isOpen && !!server && !promptConfig.isOpen && !confirmConfig.isOpen,
+    () => {
+      if (activeRoleMenu) {
+        setActiveRoleMenu(null);
+      } else if (isLogFilterOpen) {
+        setIsLogFilterOpen(false);
+      } else {
+        onClose();
+      }
+    },
+    50
+  );
 
   if (!isOpen || !server) return null;
 

@@ -6,6 +6,7 @@ import { X, Search } from 'lucide-react';
 import UserAvatar from './UserAvatar';
 import { useTranslation } from 'react-i18next';
 import socket from '../../lib/socket';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface Props {
   isOpen: boolean;
@@ -131,13 +132,7 @@ export default function AddFriendsToDMModal({ isOpen, onClose, dmId, currentPart
     }
   };
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  useEscapeKey(isOpen, onClose, 60);
 
   if (!isOpen) return null;
 

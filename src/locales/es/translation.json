@@ -763,7 +763,8 @@
     "uploadPermissionDenied": "Permiso denegado o sesión caducada al subir. Intenta volver a iniciar sesión o revisa las políticas RLS.",
     "uploadConflict": "Ya existe un archivo con ese nombre en el servidor.",
     "uploadGenericDetail": "Error al subir el archivo: {{detail}}",
-    "tooManyFiles": "Solo puedes adjuntar un máximo de {{max}} archivos por mensaje."
+    "tooManyFiles": "Solo puedes adjuntar un máximo de {{max}} archivos por mensaje.",
+    "directoryNotAllowed": "No se pueden subir carpetas. Por favor, selecciona archivos."
   },
   "logs": {
     "channelCreate": "Canal {{type}} \"{{name}}\" creado",

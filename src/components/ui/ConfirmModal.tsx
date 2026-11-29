@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface Props {
   isOpen: boolean;
@@ -27,15 +27,7 @@ export default function ConfirmModal({
   const cText = confirmText || t('modals.confirm.confirm', 'Confirmer');
   const xText = cancelText || t('modals.confirm.cancel', 'Annuler');
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleEsc);
-    }
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, onClose]);
+  useEscapeKey(isOpen, onClose, 80);
 
   if (!isOpen) return null;
 

@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 
 import { getAudioUrl } from '../lib/audioCache';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface SoundboardPickerProps {
   isOpen: boolean;
@@ -38,6 +39,14 @@ export default function SoundboardPicker({ isOpen, onClose, channelId, serverId 
     if (!isOpen) return;
     setShowVolumeSlider(false); // Reset when reopening
   }, [isOpen]);
+
+  useEscapeKey(isOpen, () => {
+    if (showVolumeSlider) {
+      setShowVolumeSlider(false);
+    } else {
+      onClose();
+    }
+  }, 40);
 
   const playSound = (sound: any) => {
     console.log("Soundboard: playSound called", { 

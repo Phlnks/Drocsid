@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface RenameChannelModalProps {
   isOpen: boolean;
@@ -16,6 +17,8 @@ export default function RenameChannelModal({ isOpen, onClose, onSubmit, initialN
   useEffect(() => {
     setName(initialName.replace(' [AFK]', ''));
   }, [initialName, isOpen]);
+
+  useEscapeKey(isOpen, onClose, 50);
 
   if (!isOpen) return null;
 

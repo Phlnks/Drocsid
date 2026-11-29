@@ -25,6 +25,7 @@ import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound } from '../lib/sounds';
 import socket from '../lib/socket';
 import { useTranslation } from 'react-i18next';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 export default function ChatArea() {
   const { t, i18n } = useTranslation();
@@ -251,16 +252,14 @@ export default function ChatArea() {
     }
   };
 
-  useEffect(() => {
-    const handleGlobalEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setEditingMessageId(null);
-        setReplyingTo(null);
-      }
-    };
-    window.addEventListener('keydown', handleGlobalEsc);
-    return () => window.removeEventListener('keydown', handleGlobalEsc);
-  }, []);
+  useEscapeKey(showVolumeSlider, () => setShowVolumeSlider(false), 40);
+  useEscapeKey(!!(showEmojiPicker || showFullEmojiPicker), () => {
+    setShowEmojiPicker(null);
+    setShowFullEmojiPicker(null);
+  }, 40);
+  useEscapeKey(!!mobileActionMessageId, () => setMobileActionMessageId(null), 20);
+  useEscapeKey(!!editingMessageId, () => setEditingMessageId(null), 10);
+  useEscapeKey(!!replyingTo, () => setReplyingTo(null), 5);
 
   const lastChannelIdRef = useRef<string | null>(null);
 
@@ -1111,7 +1110,11 @@ export default function ChatArea() {
                             e.preventDefault();
                             handleEditSave(msg.id);
                           }
-                          if (e.key === 'Escape') setEditingMessageId(null);
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditingMessageId(null);
+                          }
                         }}
                       />
                       <div className="text-xs text-zinc-400 mt-1">

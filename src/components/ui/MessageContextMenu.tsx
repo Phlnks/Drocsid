@@ -16,6 +16,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { copyToClipboard } from '../../lib/utils';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 export interface MessageContextMenuProps {
   message: {
@@ -96,15 +97,11 @@ export default function MessageContextMenu({
     setCoords({ x: targetX, y: targetY });
   }, [position.x, position.y]);
 
+  useEscapeKey(true, onClose, 70);
+
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
         onClose();
       }
     };
@@ -114,12 +111,10 @@ export default function MessageContextMenu({
     };
 
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('scroll', handleScroll, true);
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('scroll', handleScroll, true);
     };
   }, [onClose]);

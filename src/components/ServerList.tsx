@@ -9,6 +9,7 @@ import clsx from "clsx";
 import AddServerModal from "./ui/AddServerModal";
 import { extractInviteCode } from "../lib/inviteUtils";
 import { useTranslation } from "react-i18next";
+import { useEscapeKey } from "../lib/useEscapeKey";
 
 export default function ServerList() {
   const { t } = useTranslation();
@@ -39,6 +40,8 @@ export default function ServerList() {
     y: number;
     serverId: string;
   } | null>(null);
+
+  useEscapeKey(!!contextMenu, () => setContextMenu(null), 70);
 
   useEffect(() => {
     if (!user) return;

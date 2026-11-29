@@ -6,6 +6,7 @@ import { processImageForSupabase } from '../../lib/imageUtils';
 import { extractInviteCode } from '../../lib/inviteUtils';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
+import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface Props {
   isOpen: boolean;
@@ -33,6 +34,8 @@ export default function AddServerModal({ isOpen, onClose, onCreate, onJoin, canC
       setLoading(false);
     }
   }, [isOpen]);
+
+  useEscapeKey(isOpen && !loading, onClose, 50);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();

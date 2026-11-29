@@ -29,6 +29,7 @@ import { processImageForSupabase } from "../../lib/imageUtils";
 import { useTranslation } from "react-i18next";
 import { createNoiseFilterPipeline, NoiseFilterPipeline } from "../../lib/audio/noiseFilter";
 import { APP_VERSION } from "../../version";
+import { useEscapeKey } from "../../lib/useEscapeKey";
 
 interface UserSettingsModalProps {
   isOpen: boolean;
@@ -344,25 +345,17 @@ export default function UserSettingsModal({
     setTheme("custom");
   };
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.code === "Escape") {
-        if (showEmojiPicker) {
-          setShowEmojiPicker(false);
-          return;
-        }
-        if (isPromptOpen) {
-          setIsPromptOpen(false);
-          return;
-        }
-        onClose();
+  useEscapeKey(
+    isOpen && !isPromptOpen,
+    () => {
+      if (showEmojiPicker) {
+        setShowEmojiPicker(false);
+        return;
       }
-    };
-    if (isOpen) {
-      window.addEventListener("keydown", handleEsc);
-    }
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [isOpen, onClose, showEmojiPicker, isPromptOpen]);
+      onClose();
+    },
+    50
+  );
 
   if (!isOpen) return null;
 
@@ -757,6 +750,7 @@ export default function UserSettingsModal({
                             onKeyDown={(e) => {
                               e.preventDefault();
                               if (e.key === 'Escape' || e.key === 'Backspace') {
+                                if (e.key === 'Escape') e.stopPropagation();
                                 setKeybinds({ pushToTalk: "" });
                                 return;
                               }
@@ -2286,6 +2280,7 @@ export default function UserSettingsModal({
                         onKeyDown={(e) => {
                           e.preventDefault();
                           if (e.key === "Escape" || e.key === "Backspace") {
+                            if (e.key === "Escape") e.stopPropagation();
                             setKeybinds({ mute: "" });
                             return;
                           }
@@ -2333,6 +2328,7 @@ export default function UserSettingsModal({
                         onKeyDown={(e) => {
                           e.preventDefault();
                           if (e.key === "Escape" || e.key === "Backspace") {
+                            if (e.key === "Escape") e.stopPropagation();
                             setKeybinds({ deafen: "" });
                             return;
                           }
@@ -2379,6 +2375,7 @@ export default function UserSettingsModal({
                         onKeyDown={(e) => {
                           e.preventDefault();
                           if (e.key === 'Escape' || e.key === 'Backspace') {
+                            if (e.key === 'Escape') e.stopPropagation();
                             setKeybinds({ pushToTalk: "" });
                             return;
                           }

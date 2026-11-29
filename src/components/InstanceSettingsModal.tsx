@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, Plus, Star, Trash2, Edit2, Check, AlertTriangle, Database, Globe, Key, Copy, ClipboardPaste, Upload, FileCode } from 'lucide-react';
 import { useInstanceStore, Instance, exportInstanceToJSON, parseInstanceConfig } from '../store/instanceStore';
 import { copyToClipboard, readFromClipboard } from '../lib/utils';
+import { useEscapeKey } from '../lib/useEscapeKey';
 
 interface InstanceSettingsModalProps {
   isOpen: boolean;
@@ -138,6 +139,18 @@ export const InstanceSettingsModal: React.FC<InstanceSettingsModalProps> = ({ is
       console.error('Failed to read clipboard:', err);
     }
   };
+
+  useEscapeKey(isOpen, () => {
+    if (isImporting) {
+      setIsImporting(false);
+      setImportText('');
+    } else if (isAdding) {
+      setIsAdding(false);
+      setEditingId(null);
+    } else {
+      onClose();
+    }
+  }, 50);
 
   const favorites = instances.filter(i => i.isFavorite);
   const others = instances.filter(i => !i.isFavorite);
