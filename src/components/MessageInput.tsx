@@ -14,12 +14,47 @@ import {
   StopCircle,
   FileUp,
   BarChart3,
+  FileIcon,
+  Film,
+  Music,
+  Trash2,
+  Plus,
 } from "lucide-react";
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 import PromptModal from "./ui/PromptModal";
 import socket from "../lib/socket";
 import PollModal from "./PollModal";
 import { useTranslation } from "react-i18next";
+import { formatStorageUploadError } from "../lib/uploadUtils";
+
+const MAX_PENDING_FILES = 10;
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+
+type AttachmentKind = "image" | "video" | "audio" | "file";
+
+interface PendingAttachment {
+  id: string;
+  file: File;
+  kind: AttachmentKind;
+  previewUrl: string | null;
+}
+
+const detectAttachmentKind = (file: File): AttachmentKind => {
+  const isAudioExt = /\.(m4a|mp3|wav|ogg|aac|flac|opus)$/i.test(file.name);
+  const isVideoExt = /\.(mp4|webm|mov|mkv|avi|3gp|m4v)$/i.test(file.name);
+  const isImageExt = /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)$/i.test(file.name);
+
+  if (file.type.startsWith("image/") || isImageExt) return "image";
+  if (file.type.startsWith("video/") || isVideoExt) return "video";
+  if (file.type.startsWith("audio/") || isAudioExt) return "audio";
+  return "file";
+};
+
+const formatFileSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 const formatTime = (seconds: number) => {
   const mins = Math.floor(seconds / 60);
@@ -142,11 +177,108 @@ export default function MessageInput({
   );
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [isPollModalOpen, setIsPollModalOpen] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recordingIntervalRef = useRef<any>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
+  const pendingFilesRef = useRef<PendingAttachment[]>([]);
+
+  useEffect(() => {
+    pendingFilesRef.current = pendingFiles;
+  }, [pendingFiles]);
+
+  const revokePreviewUrls = (items: PendingAttachment[]) => {
+    items.forEach((item) => {
+      if (item.previewUrl) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      revokePreviewUrls(pendingFilesRef.current);
+    };
+  }, []);
+
+  const stageFiles = (incoming: FileList | File[]) => {
+    const fileArray = Array.from(incoming || []);
+    if (fileArray.length === 0) return;
+
+    setPendingFiles((prev) => {
+      const remainingSlots = MAX_PENDING_FILES - prev.length;
+      if (remainingSlots <= 0) {
+        addNotification(
+          t("errors.tooManyFiles", {
+            max: MAX_PENDING_FILES,
+            defaultValue: `Vous ne pouvez joindre que ${MAX_PENDING_FILES} fichiers maximum par message.`,
+          }),
+          "error"
+        );
+        return prev;
+      }
+
+      let filesToProcess = fileArray;
+      if (fileArray.length > remainingSlots) {
+        addNotification(
+          t("errors.tooManyFiles", {
+            max: MAX_PENDING_FILES,
+            defaultValue: `Vous ne pouvez joindre que ${MAX_PENDING_FILES} fichiers maximum par message.`,
+          }),
+          "error"
+        );
+        filesToProcess = fileArray.slice(0, remainingSlots);
+      }
+
+      const newlyStaged: PendingAttachment[] = [];
+      for (const file of filesToProcess) {
+        if (file.size > MAX_FILE_SIZE_BYTES) {
+          addNotification(t("errors.fileTooLarge", { max: 20 }), "error");
+          continue;
+        }
+        const kind = detectAttachmentKind(file);
+        const previewUrl =
+          kind === "image" || kind === "video"
+            ? URL.createObjectURL(file)
+            : null;
+        newlyStaged.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          file,
+          kind,
+          previewUrl,
+        });
+      }
+
+      return [...prev, ...newlyStaged];
+    });
+
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 30);
+  };
+
+  const removePendingFile = (id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const clearPendingFiles = () => {
+    setPendingFiles((prev) => {
+      revokePreviewUrls(prev);
+      return [];
+    });
+  };
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -208,6 +340,7 @@ export default function MessageInput({
 
   useEffect(() => {
     setContent(drafts[channelId] || "");
+    clearPendingFiles();
   }, [channelId]);
 
   React.useLayoutEffect(() => {
@@ -406,27 +539,37 @@ export default function MessageInput({
 
   const sendPayload = async (
     textToSend: string,
-    fileToSend: File | null,
+    fileOrFiles: File | File[] | null,
     gifUrl: string | null = null,
     forcedType?: string,
     pollData?: any
   ) => {
+    const filesToSend = Array.isArray(fileOrFiles)
+      ? fileOrFiles
+      : fileOrFiles
+      ? [fileOrFiles]
+      : [];
+
     if (
-      (!textToSend.trim() && !fileToSend && !gifUrl && !pollData) ||
+      (!textToSend.trim() &&
+        filesToSend.length === 0 &&
+        !gifUrl &&
+        !pollData) ||
       !user ||
       isUploading
     )
       return;
 
-    if (fileToSend && fileToSend.size > 20 * 1024 * 1024) {
+    const oversized = filesToSend.find((f) => f.size > MAX_FILE_SIZE_BYTES);
+    if (oversized) {
       addNotification(t("errors.fileTooLarge", { max: 20 }), "error");
       return;
     }
 
-    // Optimistically clear the input UI
+    // Optimistically clear text-only input UI
     const previousContent = textToSend;
-    const previousReply = replyingTo;
-    if (!fileToSend && !gifUrl && !pollData) {
+    const isMediaOrPoll = filesToSend.length > 0 || !!gifUrl || !!pollData;
+    if (!isMediaOrPoll) {
       setDraft(channelId, "");
       setContent("");
       setMentionQuery(null);
@@ -435,74 +578,73 @@ export default function MessageInput({
     }
 
     setIsUploading(true);
-    let imageUrl = gifUrl;
+    setUploadProgress(
+      filesToSend.length > 0 ? { current: 0, total: filesToSend.length } : null
+    );
 
     try {
-      if (fileToSend) {
-        const fileExt = fileToSend.name.split(".").pop();
-        const fileName = `${Math.random()}.${fileExt}`;
-        const filePath = `${channelId}/${fileName}`;
+      const attachmentsArray: any[] = [];
 
-        const { error: uploadError } = await supabase.storage
-          .from("chat-attachments")
-          .upload(filePath, fileToSend);
+      if (filesToSend.length > 0) {
+        for (let i = 0; i < filesToSend.length; i++) {
+          const currentFile = filesToSend[i];
+          setUploadProgress({ current: i + 1, total: filesToSend.length });
 
-        if (uploadError) {
-          if (fileToSend.type.startsWith("image/")) {
-            console.warn(
-              "Storage upload failed, falling back to base64 compression",
-              uploadError
-            );
-            imageUrl = await processImageForSupabase(fileToSend);
-          } else {
-            console.error(
-              "Storage upload failed for non-image file",
-              uploadError
-            );
-            if (uploadError.message === "Failed to fetch") {
-              throw new Error(
-                "L'envoi a échoué (CORS / Failed to fetch). Si vous utilisez Nginx, assurez-vous d'avoir ajouté 'client_max_body_size 50M;' dans votre bloc 'listen 443 ssl' (HTTPS), et non pas seulement dans le bloc HTTP."
+          const hasExt = currentFile.name.includes(".");
+          const fileExt = hasExt ? currentFile.name.split(".").pop() : "bin";
+          const fileName = `${Math.random().toString(36).slice(2)}.${fileExt}`;
+          const filePath = `${channelId}/${fileName}`;
+
+          let uploadedUrl = "";
+
+          const { error: uploadError } = await supabase.storage
+            .from("chat-attachments")
+            .upload(filePath, currentFile, {
+              contentType: currentFile.type || undefined,
+            });
+
+          if (uploadError) {
+            if (currentFile.type.startsWith("image/")) {
+              console.warn(
+                "Storage upload failed, falling back to base64 compression",
+                uploadError
               );
+              uploadedUrl = await processImageForSupabase(currentFile);
+            } else {
+              console.error(
+                "Storage upload failed for non-image file",
+                uploadError
+              );
+              const friendlyMsg = formatStorageUploadError(uploadError, t, {
+                file: currentFile,
+                bucket: "chat-attachments",
+                maxMb: 20,
+              });
+              throw new Error(`UPLOAD_ERROR:${friendlyMsg}`);
             }
-            throw new Error(
-              `Erreur lors de l'envoi du fichier: ${
-                uploadError?.message ||
-                (uploadError as any)?.error ||
-                "Erreur inconnue"
-              }`
-            );
+          } else {
+            const {
+              data: { publicUrl },
+            } = supabase.storage.from("chat-attachments").getPublicUrl(filePath);
+            uploadedUrl = publicUrl;
           }
-        } else {
-          const {
-            data: { publicUrl },
-          } = supabase.storage.from("chat-attachments").getPublicUrl(filePath);
-          imageUrl = publicUrl;
-        }
-      }
 
-      let attachmentType = forcedType || "file";
-      if (!forcedType) {
-        const isAudioExt = fileToSend && /\.(m4a|mp3|wav|ogg|aac|flac)$/i.test(fileToSend.name);
-        
-        if (gifUrl || (fileToSend && fileToSend.type.startsWith("image/"))) {
-          attachmentType = "image";
-        } else if (isAudioExt || (fileToSend && fileToSend.type.startsWith("audio/"))) {
-          attachmentType = "audio";
-        } else if (fileToSend && fileToSend.type.startsWith("video/")) {
-          attachmentType = "video";
+          const attachmentType = forcedType || detectAttachmentKind(currentFile);
+          attachmentsArray.push({
+            url: uploadedUrl,
+            type: attachmentType,
+            name: currentFile.name || "file",
+            size: currentFile.size || 0,
+          });
         }
+      } else if (gifUrl) {
+        attachmentsArray.push({
+          url: gifUrl,
+          type: forcedType || "image",
+          name: "gif",
+          size: 0,
+        });
       }
-
-      const attachmentsArray: any[] = imageUrl
-        ? [
-            {
-              url: imageUrl,
-              type: attachmentType,
-              name: fileToSend?.name || (gifUrl ? "gif" : "file"),
-              size: fileToSend?.size || 0,
-            },
-          ]
-        : [];
 
       if (pollData) {
         attachmentsArray.push({
@@ -716,7 +858,7 @@ export default function MessageInput({
               author_name: currentUsername,
               content:
                 textToSend.slice(0, 200) ||
-                (fileToSend ? "📎 Fichier" : "Message"),
+                (filesToSend.length > 0 ? "📎 Fichier" : "Message"),
               server_id: isDM ? undefined : serverId,
               server_name: serverName,
               channel_id: channelId,
@@ -768,7 +910,7 @@ export default function MessageInput({
                     author_name: currentUsername,
                     content:
                       textToSend.slice(0, 200) ||
-                      (fileToSend ? "📎 Fichier" : "Message"),
+                      (filesToSend.length > 0 ? "📎 Fichier" : "Message"),
                     channel_id: channelId, // for DM, we use dm_id as channel_id in notifications
                     message_id: newMessage.id,
                     is_dm: true,
@@ -791,12 +933,15 @@ export default function MessageInput({
       }
       // ------------------------------------
 
-      // Clear draft after successful send if it was not optimistically cleared
-      if (fileToSend || gifUrl) {
+      // Clear draft & staged files after successful send if not optimistically cleared
+      if (isMediaOrPoll) {
         setDraft(channelId, "");
         setContent("");
         setMentionQuery(null);
         if (onCancelReply) onCancelReply();
+        if (filesToSend.length > 0 && !forcedType) {
+          clearPendingFiles();
+        }
       }
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -823,11 +968,17 @@ export default function MessageInput({
         addNotification(t("errors.gifTooLarge"), "error");
       } else if (error.message === "IMAGE_STILL_TOO_LARGE") {
         addNotification(t("errors.imageTooComplex"), "error");
+      } else if (typeof error.message === "string" && error.message.startsWith("UPLOAD_ERROR:")) {
+        addNotification(error.message.replace("UPLOAD_ERROR:", "").trim(), "error");
       } else {
         addNotification(t("errors.messageSendFailed"), "error");
       }
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       setTimeout(() => {
         if (inputRef.current) {
           inputRef.current.focus();
@@ -836,10 +987,10 @@ export default function MessageInput({
     }
   };
 
-  const handleFileSelect = async (e: any) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      await sendPayload(content, file);
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      stageFiles(e.target.files);
+      e.target.value = "";
     }
   };
 
@@ -850,22 +1001,27 @@ export default function MessageInput({
       insertMention(filteredUsers[mentionIndex].username);
       return;
     }
-    await sendPayload(content, null);
+    const stagedFiles = pendingFiles.map((item) => item.file);
+    await sendPayload(content, stagedFiles.length > 0 ? stagedFiles : null);
   };
 
-  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
 
+    const pastedFiles: File[] = [];
     for (let i = 0; i < items.length; i++) {
       if (items[i].kind === "file") {
         const file = items[i].getAsFile();
         if (file) {
-          e.preventDefault();
-          await sendPayload(content, file);
-          break;
+          pastedFiles.push(file);
         }
       }
+    }
+
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      stageFiles(pastedFiles);
     }
   };
 
@@ -891,13 +1047,12 @@ export default function MessageInput({
     await sendPayload(content, null, url);
   };
 
-  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
     const files = e.dataTransfer.files;
     if (files && files.length > 0) {
-      const file = files[0];
-      await sendPayload(content, file);
+      stageFiles(files);
     }
   };
 
@@ -930,7 +1085,7 @@ export default function MessageInput({
         <div className="absolute inset-2 -top-4 rounded-xl border-2 border-dashed border-indigo-500 bg-indigo-500/10 z-50 flex items-center justify-center backdrop-blur-sm pointer-events-none transition-all">
           <div className="bg-indigo-500/90 text-white px-6 py-3 justify-center rounded-full font-medium shadow-lg flex items-center gap-2">
             <PlusCircle className="w-5 h-5" />
-            Déposer le fichier pour l'envoyer
+            {t("messageInput.dropFiles", "Déposer les fichiers pour les joindre")}
           </div>
         </div>
       )}
@@ -974,6 +1129,122 @@ export default function MessageInput({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+      )}
+
+      {pendingFiles.length > 0 && (
+        <div className="bg-zinc-800/90 border border-zinc-700/80 rounded-lg p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-zinc-300 font-medium flex-wrap">
+              <span>
+                {t("messageInput.attachedFilesCount", {
+                  count: pendingFiles.length,
+                  defaultValue:
+                    pendingFiles.length > 1
+                      ? `${pendingFiles.length} fichiers joints`
+                      : "1 fichier joint",
+                })}
+              </span>
+              <span className="text-zinc-500">
+                ({pendingFiles.length}/{MAX_PENDING_FILES})
+              </span>
+              {uploadProgress && (
+                <span className="inline-flex items-center gap-1.5 text-indigo-400 font-medium ml-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {t("messageInput.uploadingProgress", {
+                    current: uploadProgress.current,
+                    total: uploadProgress.total,
+                    defaultValue: `Envoi ${uploadProgress.current}/${uploadProgress.total}...`,
+                  })}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {pendingFiles.length < MAX_PENDING_FILES && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-700/70 hover:bg-zinc-700 text-zinc-200 transition-colors disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t("messageInput.addMoreFiles", "Ajouter")}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearPendingFiles}
+                disabled={isUploading}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t("messageInput.clearAllFiles", "Tout retirer")}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-stretch gap-2.5 overflow-x-auto custom-scrollbar pt-2 pr-2 pb-1">
+            {pendingFiles.map((item) => (
+              <div
+                key={item.id}
+                className="relative shrink-0 w-36 bg-zinc-900/90 border border-zinc-700/80 rounded-lg p-2 flex flex-col gap-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => removePendingFile(item.id)}
+                  disabled={isUploading}
+                  title={t("messageInput.removeFile", "Retirer ce fichier")}
+                  aria-label={t("messageInput.removeFile", "Retirer ce fichier")}
+                  className="absolute -top-1.5 -right-1.5 z-10 w-5 h-5 rounded-full bg-zinc-800 hover:bg-red-500 text-zinc-300 hover:text-white border border-zinc-600 flex items-center justify-center shadow transition-colors disabled:opacity-50"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+
+                <div className="relative w-full h-24 rounded-md bg-zinc-800/90 overflow-hidden flex items-center justify-center">
+                  {item.kind === "image" && item.previewUrl ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : item.kind === "video" && item.previewUrl ? (
+                    <>
+                      <video
+                        src={item.previewUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute bottom-1 right-1 bg-black/75 text-white rounded px-1 py-0.5 flex items-center gap-1 text-[10px]">
+                        <Film className="w-3 h-3" />
+                      </div>
+                    </>
+                  ) : item.kind === "audio" ? (
+                    <div className="flex flex-col items-center justify-center text-indigo-400">
+                      <Music className="w-8 h-8" />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-zinc-400">
+                      <FileIcon className="w-8 h-8" />
+                    </div>
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <p
+                    className="text-xs font-medium text-zinc-200 truncate"
+                    title={item.file.name}
+                  >
+                    {item.file.name}
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {formatFileSize(item.file.size)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1024,6 +1295,7 @@ export default function MessageInput({
 
         <input
           type="file"
+          multiple
           ref={fileInputRef}
           onChange={handleFileSelect}
           className="hidden"
@@ -1062,6 +1334,11 @@ export default function MessageInput({
             placeholder={
               replyingTo
                 ? `Répondre à @${replyingTo.author_name}...`
+                : pendingFiles.length > 0
+                ? t(
+                    "messageInput.addCaptionPlaceholder",
+                    "Ajouter un message (optionnel)..."
+                  )
                 : "Message..."
             }
             className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-zinc-100 placeholder-zinc-400 resize-none custom-scrollbar py-1 leading-snug"
@@ -1073,7 +1350,7 @@ export default function MessageInput({
         )}
 
         <div className="flex items-center gap-1 md:gap-2 relative shrink-0">
-          {!isRecording && !content.trim() && (
+          {!isRecording && !content.trim() && pendingFiles.length === 0 && (
             <button
               type="button"
               onClick={startRecording}
@@ -1154,10 +1431,11 @@ export default function MessageInput({
             </>
           )}
 
-          {content.trim() && !isUploading && (
+          {(content.trim() || pendingFiles.length > 0) && !isUploading && (
             <button
               type="submit"
               className="text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center p-1 ml-1"
+              title={t("messageInput.send")}
             >
               <Send className="w-5 h-5" />
             </button>

@@ -6,6 +6,7 @@ import rnnoiseSimdWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wa
 export interface NoiseFilterPipeline {
   audioContext: AudioContext;
   outputStream: MediaStream;
+  monitorStream: MediaStream;
   outputTrack: MediaStreamTrack;
   setEnabled: (enabled: boolean) => void;
   isEnabled: () => boolean;
@@ -78,8 +79,8 @@ export async function createNoiseFilterPipeline(
 
     // Audio graph:
     // inputStream -> sourceNode
-    //    ├──> rnnoiseNode -> wetGainNode ──┐
-    //    └──> dryGainNode ─────────────────┴──> destinationNode -> outputStream
+    //    ├──> rnnoiseNode -> wetGainNode ──┬──> destinationNode -> outputStream (to LiveKit, muted when mic off)
+    //    └──> dryGainNode ─────────────────┴──> monitorDestination -> monitorStream (always enabled for local analysis)
     const sourceNode = audioContext.createMediaStreamSource(inputStream);
     const rnnoiseNode = new RnnoiseWorkletNode(audioContext, {
       maxChannels: 1,
@@ -98,6 +99,10 @@ export async function createNoiseFilterPipeline(
     destinationNode.channelCount = 1;
     destinationNode.channelCountMode = 'explicit';
 
+    const monitorDestination = audioContext.createMediaStreamDestination();
+    monitorDestination.channelCount = 1;
+    monitorDestination.channelCountMode = 'explicit';
+
     // Setup initial gains
     let isEnabled = initiallyEnabled;
     wetGainNode.gain.value = isEnabled ? 1.0 : 0.0;
@@ -107,11 +112,14 @@ export async function createNoiseFilterPipeline(
     sourceNode.connect(rnnoiseNode);
     rnnoiseNode.connect(wetGainNode);
     wetGainNode.connect(destinationNode);
+    wetGainNode.connect(monitorDestination);
 
     sourceNode.connect(dryGainNode);
     dryGainNode.connect(destinationNode);
+    dryGainNode.connect(monitorDestination);
 
     const outputStream = destinationNode.stream;
+    const monitorStream = monitorDestination.stream;
     const outputTrack = outputStream.getAudioTracks()[0];
 
     const setEnabled = (enabled: boolean) => {
@@ -150,6 +158,7 @@ export async function createNoiseFilterPipeline(
         wetGainNode.disconnect();
         dryGainNode.disconnect();
         destinationNode.disconnect();
+        monitorDestination.disconnect();
         if (audioContext.state !== 'closed') {
           audioContext.close().catch(() => {});
         }
@@ -161,6 +170,7 @@ export async function createNoiseFilterPipeline(
     return {
       audioContext,
       outputStream,
+      monitorStream,
       outputTrack,
       setEnabled,
       isEnabled: () => isEnabled,
@@ -175,15 +185,18 @@ export async function createNoiseFilterPipeline(
 function createPassthroughPipeline(inputStream: MediaStream): NoiseFilterPipeline {
   let isEnabled = false;
   const dummyCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+  const monitorStream = inputStream.clone();
   return {
     audioContext: dummyCtx,
     outputStream: inputStream,
+    monitorStream,
     outputTrack: inputStream.getAudioTracks()[0],
     setEnabled: (enabled: boolean) => {
       isEnabled = enabled;
     },
     isEnabled: () => isEnabled,
     destroy: () => {
+      monitorStream.getTracks().forEach((t) => t.stop());
       if (dummyCtx.state !== 'closed') {
         dummyCtx.close().catch(() => {});
       }

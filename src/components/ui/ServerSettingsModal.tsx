@@ -10,6 +10,7 @@ import UserAvatar from './UserAvatar';
 import { processImageForSupabase } from '../../lib/imageUtils';
 import { copyToClipboard } from '../../lib/utils';
 import { buildInviteUrl } from '../../lib/inviteUtils';
+import { formatStorageUploadError } from '../../lib/uploadUtils';
 import { useTranslation } from 'react-i18next';
 import socket from '../../lib/socket';
 
@@ -413,9 +414,11 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
 
       const { error: uploadError } = await supabase.storage
         .from('soundboard')
-        .upload(filePath, file);
+        .upload(filePath, file, { contentType: file.type || undefined });
 
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        throw new Error(`UPLOAD_ERROR:${formatStorageUploadError(uploadError, t, { file, bucket: 'soundboard', maxMb: 5 })}`);
+      }
 
       const { data: { publicUrl } } = supabase.storage
         .from('soundboard')
@@ -428,9 +431,13 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
       
       addNotification(t('serverSettings.soundAdded', 'Son ajouté au soundboard'), "success");
       logAction('sound_add', t('serverSettings.soundAddedLog', { name: soundName }));
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error uploading sound:", error);
-      addNotification(t('errors.soundUploadFailed', 'Échec de l\'upload du son'), "error");
+      if (typeof error?.message === 'string' && error.message.startsWith('UPLOAD_ERROR:')) {
+        addNotification(error.message.replace('UPLOAD_ERROR:', '').trim(), "error");
+      } else {
+        addNotification(t('errors.soundUploadFailed', 'Échec de l\'upload du son'), "error");
+      }
     }
     
     if (e.target) e.target.value = '';

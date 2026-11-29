@@ -1000,6 +1000,44 @@ export default function UserSettingsModal({
 
                       <div className="h-px bg-zinc-700/50" />
 
+                      <label className="flex items-center justify-between cursor-pointer group">
+                        <div className="pr-4">
+                          <div className="text-zinc-200 font-medium group-hover:text-zinc-100">
+                            {t("settings.voiceVideo.mutedMicAlertTitle")}
+                          </div>
+                          <div className="text-xs text-zinc-400">
+                            {t("settings.voiceVideo.mutedMicAlertDesc")}
+                          </div>
+                        </div>
+                        <div
+                          className={`w-10 h-6 shrink-0 rounded-full transition-colors relative ${
+                            voiceSettings.mutedMicAlertEnabled !== false
+                              ? "bg-emerald-500"
+                              : "bg-zinc-600"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="sr-only"
+                            checked={voiceSettings.mutedMicAlertEnabled !== false}
+                            onChange={(e) =>
+                              setVoiceSettings({
+                                mutedMicAlertEnabled: e.target.checked,
+                              })
+                            }
+                          />
+                          <div
+                            className={`absolute top-1 left-1 w-4 h-4 bg-white rounded-full transition-transform ${
+                              voiceSettings.mutedMicAlertEnabled !== false
+                                ? "translate-x-4"
+                                : ""
+                            }`}
+                          />
+                        </div>
+                      </label>
+
+                      <div className="h-px bg-zinc-700/50" />
+
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <div className="text-zinc-200 font-medium">

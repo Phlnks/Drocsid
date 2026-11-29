@@ -201,7 +201,9 @@
       "pushToTalkDesc": "El micrófono se activa solo cuando se mantiene presionada la tecla definida en los accesos directos.",
       "voiceActivityDesc": "El micrófono se abre automáticamente cuando hablas (o siempre está abierto).",
       "pushToTalkShortcut": "Atajo de teclado PTT",
-      "pushToTalkPlaceholder": "Haz clic aquí y presiona una tecla..."
+      "pushToTalkPlaceholder": "Haz clic aquí y presiona una tecla...",
+      "mutedMicAlertTitle": "Alerta de micrófono silenciado",
+      "mutedMicAlertDesc": "Muestra una alerta si empiezas a hablar mientras tu micrófono está silenciado."
     },
     "appearanceSettings": {
       "activeTheme": "TEMA",
@@ -705,7 +707,15 @@
     "typeMessage": "Escribe un mensaje",
     "send": "Enviar",
     "reactions": "Reacciones",
-    "uploadFile": "Enviar un archivo"
+    "uploadFile": "Subir archivos",
+    "attachedFilesCount_one": "{{count}} archivo adjunto",
+    "attachedFilesCount_other": "{{count}} archivos adjuntos",
+    "addMoreFiles": "Añadir",
+    "clearAllFiles": "Quitar todo",
+    "removeFile": "Quitar este archivo",
+    "dropFiles": "Suelta los archivos para adjuntarlos",
+    "uploadingProgress": "Subiendo {{current}}/{{total}}...",
+    "addCaptionPlaceholder": "Añadir un mensaje (opcional)..."
   },
   "app": {
     "loading": "Cargando...",
@@ -742,7 +752,18 @@
     "imageTooComplex": "Esta imagen es demasiado compleja para comprimirse adecuadamente. Por favor elige otra más ligera.",
     "messageSendFailed": "Error al enviar el mensaje",
     "cannotCreateServer": "No tienes permiso para crear servidores.",
-    "maxServersReached": "Has alcanzado el límite de servidores ({{limit}})."
+    "maxServersReached": "Has alcanzado el límite de servidores ({{limit}}).",
+    "uploadUnknownType": "desconocido",
+    "uploadTimeoutOrUnavailable": "El servidor de almacenamiento tardó demasiado en responder o no está disponible (HTTP {{status}}).",
+    "uploadNetworkSizeOrCors": "Subida bloqueada por el servidor para este archivo ({{size}} MB). Revisa client_max_body_size en el vhost HTTPS (443) de Nginx de Supabase, los timeouts o las cabeceras CORS.",
+    "uploadNetworkError": "No se puede conectar con el servidor de almacenamiento (error de red, CORS o servicio detenido).",
+    "uploadServerSizeLimit": "El archivo ({{size}} MB) supera el límite de tamaño permitido por Supabase Storage o el bucket.",
+    "uploadUnsupportedMime": "El formato del archivo ({{type}}) no está permitido por la configuración del bucket \"{{bucket}}\".",
+    "uploadBucketNotFound": "No se encontró el bucket de almacenamiento \"{{bucket}}\" en la instancia de Supabase.",
+    "uploadPermissionDenied": "Permiso denegado o sesión caducada al subir. Intenta volver a iniciar sesión o revisa las políticas RLS.",
+    "uploadConflict": "Ya existe un archivo con ese nombre en el servidor.",
+    "uploadGenericDetail": "Error al subir el archivo: {{detail}}",
+    "tooManyFiles": "Solo puedes adjuntar un máximo de {{max}} archivos por mensaje."
   },
   "logs": {
     "channelCreate": "Canal {{type}} \"{{name}}\" creado",
@@ -796,7 +817,10 @@
     "openInNewWindow": "Abrir en nueva ventana",
     "fullscreenShares": "Pantallas compartidas a pantalla completa",
     "you": "Tú",
-    "participant": "Participante"
+    "participant": "Participante",
+    "mutedMicAlertTitle": "¡Tu micrófono está silenciado!",
+    "mutedMicAlertDesc": "Estás hablando mientras tu micrófono está silenciado.",
+    "unmuteMic": "Activar"
   },
   "auth": {
     "welcome": "Bienvenido a Drocsid",

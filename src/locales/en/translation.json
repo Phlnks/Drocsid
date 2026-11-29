@@ -201,7 +201,9 @@
       "pushToTalkDesc": "The microphone activates only when the key defined in keybinds is held down.",
       "voiceActivityDesc": "The microphone opens automatically when you speak (or is always open).",
       "pushToTalkShortcut": "PTT Shortcut",
-      "pushToTalkPlaceholder": "Click here and press a key..."
+      "pushToTalkPlaceholder": "Click here and press a key...",
+      "mutedMicAlertTitle": "Muted mic alert",
+      "mutedMicAlertDesc": "Shows an alert if you start speaking while your microphone is muted."
     },
     "appearanceSettings": {
       "activeTheme": "THEME",
@@ -708,7 +710,15 @@
     "typeMessage": "Type a message",
     "send": "Send",
     "reactions": "Reactions",
-    "uploadFile": "Upload a file"
+    "uploadFile": "Upload files",
+    "attachedFilesCount_one": "{{count}} attached file",
+    "attachedFilesCount_other": "{{count}} attached files",
+    "addMoreFiles": "Add",
+    "clearAllFiles": "Remove all",
+    "removeFile": "Remove this file",
+    "dropFiles": "Drop files to attach them",
+    "uploadingProgress": "Uploading {{current}}/{{total}}...",
+    "addCaptionPlaceholder": "Add a message (optional)..."
   },
   "app": {
     "loading": "Loading...",
@@ -745,7 +755,18 @@
     "imageTooComplex": "This image is too complex to be sufficiently compressed. Please choose a lighter image.",
     "messageSendFailed": "Error sending message.",
     "cannotCreateServer": "You do not have permission to create servers.",
-    "maxServersReached": "You have reached the server limit ({{limit}})."
+    "maxServersReached": "You have reached the server limit ({{limit}}).",
+    "uploadUnknownType": "unknown",
+    "uploadTimeoutOrUnavailable": "The storage server timed out or is unavailable (HTTP {{status}}).",
+    "uploadNetworkSizeOrCors": "Upload blocked by the server for this {{size}} MB file. Check Nginx client_max_body_size on your Supabase HTTPS (443) vhost, proxy timeouts, or CORS headers.",
+    "uploadNetworkError": "Unable to reach storage server (network error, CORS block, or Supabase Storage service is down).",
+    "uploadServerSizeLimit": "This file ({{size}} MB) exceeds the maximum size allowed by Supabase Storage or the bucket.",
+    "uploadUnsupportedMime": "File format ({{type}}) is not allowed by the \"{{bucket}}\" bucket settings.",
+    "uploadBucketNotFound": "Storage bucket \"{{bucket}}\" was not found on this Supabase instance.",
+    "uploadPermissionDenied": "Upload permission denied or session expired. Try refreshing or checking bucket RLS policies.",
+    "uploadConflict": "A file with this name already exists on the server.",
+    "uploadGenericDetail": "File upload failed: {{detail}}",
+    "tooManyFiles": "You can only attach up to {{max}} files per message."
   },
   "logs": {
     "channelCreate": "{{type}} channel \"{{name}}\" created",
@@ -799,7 +820,10 @@
     "openInNewWindow": "Open in new window",
     "fullscreenShares": "Full screen shares",
     "you": "You",
-    "participant": "Participant"
+    "participant": "Participant",
+    "mutedMicAlertTitle": "Your mic is muted!",
+    "mutedMicAlertDesc": "You are speaking while your microphone is muted.",
+    "unmuteMic": "Unmute"
   },
   "auth": {
     "welcome": "Welcome to Drocsid",

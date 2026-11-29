@@ -1074,95 +1074,107 @@ export default function DMChatArea() {
                           {msg.is_edited && <span className="text-[10px] text-zinc-500 ml-2">{t('chatArea.edited')}</span>}
                         </div>
                       )}
-                      {msg.attachments && Array.isArray(msg.attachments) && msg.attachments.map((attachment: any, i: number) => {
-                        let renderType = attachment.type || '';
-                        
-                        // Normalize standard mime types or generic strings
-                        if (renderType.startsWith('image/') || renderType === 'image') {
-                          renderType = 'image';
-                        } else if (renderType.startsWith('audio/') || renderType.startsWith('voice/') || renderType === 'audio' || renderType === 'voice') {
-                          renderType = 'audio';
-                        } else if (renderType.startsWith('video/') || renderType === 'video') {
-                          renderType = 'video';
-                        }
-                        
-                        // Fallback checking by filename or URL extension if the type is still generic or not recognized
-                        if (!['image', 'audio', 'video', 'voice', 'poll'].includes(renderType)) {
-                          const url = attachment.url || '';
-                          const name = attachment.name || '';
-                          const isAudio = /\.(m4a|mp3|wav|ogg|aac|flac|opus|amr|3gp|caf|m4r)(\?.*)?$/i.test(url) || /\.(m4a|mp3|wav|ogg|aac|flac|opus|amr|3gp|caf|m4r)$/i.test(name);
-                          const isImage = /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)(\?.*)?$/i.test(url) || /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)$/i.test(name);
-                          const isVideo = /\.(mp4|webm|mov|mkv|avi|3gp|m4v)(\?.*)?$/i.test(url) || /\.(mp4|webm|mov|mkv|avi|3gp|m4v)$/i.test(name);
-                          
-                          if (isAudio) {
-                            renderType = 'audio';
-                          } else if (isImage) {
-                            renderType = 'image';
-                          } else if (isVideo) {
-                            renderType = 'video';
-                          } else {
-                            renderType = 'file';
-                          }
-                        }
-                        
-                        return (
-                        <div key={i} className="mt-2">
-                          {renderType === 'image' ? (
-                            <div 
-                              className="cursor-pointer inline-block min-h-[200px] min-w-[200px] bg-zinc-900/50 rounded-md animate-pulse"
-                              onClick={() => setPreviewImage(attachment.url)}
-                            >
-                              <img 
-                                src={attachment.url} 
-                                alt="Attachment" 
-                                className="max-w-sm max-h-80 rounded-md object-contain hover:opacity-90 transition-opacity"
-                                loading="lazy"
-                                onLoad={(e) => {
-                                  const target = e.target as HTMLImageElement;
-                                  target.parentElement?.classList.remove('animate-pulse', 'min-h-[200px]', 'min-w-[200px]', 'bg-zinc-900/50');
-                                }}
-                              />
+                      {msg.attachments && Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-2 mt-2 items-start">
+                          {msg.attachments.map((attachment: any, i: number) => {
+                            let renderType = attachment.type || '';
+                            
+                            // Normalize standard mime types or generic strings
+                            if (renderType.startsWith('image/') || renderType === 'image') {
+                              renderType = 'image';
+                            } else if (renderType.startsWith('audio/') || renderType.startsWith('voice/') || renderType === 'audio' || renderType === 'voice') {
+                              renderType = 'audio';
+                            } else if (renderType.startsWith('video/') || renderType === 'video') {
+                              renderType = 'video';
+                            }
+                            
+                            // Fallback checking by filename or URL extension if the type is still generic or not recognized
+                            if (!['image', 'audio', 'video', 'voice', 'poll'].includes(renderType)) {
+                              const url = attachment.url || '';
+                              const name = attachment.name || '';
+                              const isAudio = /\.(m4a|mp3|wav|ogg|aac|flac|opus|amr|3gp|caf|m4r)(\?.*)?$/i.test(url) || /\.(m4a|mp3|wav|ogg|aac|flac|opus|amr|3gp|caf|m4r)$/i.test(name);
+                              const isImage = /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)(\?.*)?$/i.test(url) || /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)$/i.test(name);
+                              const isVideo = /\.(mp4|webm|mov|mkv|avi|3gp|m4v)(\?.*)?$/i.test(url) || /\.(mp4|webm|mov|mkv|avi|3gp|m4v)$/i.test(name);
+                              
+                              if (isAudio) {
+                                renderType = 'audio';
+                              } else if (isImage) {
+                                renderType = 'image';
+                              } else if (isVideo) {
+                                renderType = 'video';
+                              } else {
+                                renderType = 'file';
+                              }
+                            }
+
+                            const isMultiple = msg.attachments.length > 1;
+                            const wrapperClass =
+                              renderType === 'poll'
+                                ? 'w-full max-w-md'
+                                : renderType === 'file' || renderType === 'audio' || renderType === 'voice'
+                                ? 'w-full max-w-sm'
+                                : '';
+                            
+                            return (
+                            <div key={i} className={wrapperClass}>
+                              {renderType === 'image' ? (
+                                <div 
+                                  className={`cursor-pointer inline-block ${isMultiple ? 'min-h-[140px] min-w-[140px]' : 'min-h-[200px] min-w-[200px]'} bg-zinc-900/50 rounded-md animate-pulse`}
+                                  onClick={() => setPreviewImage(attachment.url)}
+                                >
+                                  <img 
+                                    src={attachment.url} 
+                                    alt={attachment.name || "Attachment"} 
+                                    className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md object-contain hover:opacity-90 transition-opacity`}
+                                    loading="lazy"
+                                    onLoad={(e) => {
+                                      const target = e.target as HTMLImageElement;
+                                      target.parentElement?.classList.remove('animate-pulse', 'min-h-[140px]', 'min-w-[140px]', 'min-h-[200px]', 'min-w-[200px]', 'bg-zinc-900/50');
+                                    }}
+                                  />
+                                </div>
+                              ) : renderType === 'video' ? (
+                                <video 
+                                  src={attachment.url} 
+                                  controls 
+                                  className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md bg-zinc-900/50 outline-none hover:ring-2 hover:ring-indigo-500/50 transition-all`}
+                                />
+                              ) : renderType === 'audio' || renderType === 'voice' ? (
+                                <VoicePlayer url={attachment.url} filename={attachment.name} />
+                              ) : renderType === 'poll' ? (
+                                <PollDisplay 
+                                  messageId={msg.id} 
+                                  pollData={attachment.data} 
+                                  isDM={true}
+                                  isAuthor={msg.sender_id === user?.id}
+                                />
+                              ) : (
+                                <a 
+                                  href={attachment.url} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  download={attachment.name || true}
+                                  className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm hover:bg-zinc-900 transition-colors border border-zinc-700"
+                                >
+                                  <div className="bg-indigo-500/20 p-2 rounded shrink-0">
+                                    <FileIcon className="w-6 h-6 text-indigo-400" />
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-sm font-medium text-zinc-200 truncate">
+                                      {attachment.name || t('chatArea.attachedFile')}
+                                    </div>
+                                    <div className="text-xs text-zinc-500">
+                                      {attachment.size ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB' : t('chatArea.unknown')}
+                                    </div>
+                                  </div>
+                                  <Download className="w-5 h-5 text-zinc-400 shrink-0" />
+                                </a>
+                              )}
                             </div>
-                          ) : renderType === 'video' ? (
-                            <video 
-                              src={attachment.url} 
-                              controls 
-                              className="max-w-sm max-h-80 rounded-md bg-zinc-900/50 outline-none hover:ring-2 hover:ring-indigo-500/50 transition-all"
-                            />
-                          ) : renderType === 'audio' || renderType === 'voice' ? (
-                            <VoicePlayer url={attachment.url} filename={attachment.name} />
-                          ) : renderType === 'poll' ? (
-                            <PollDisplay 
-                              messageId={msg.id} 
-                              pollData={attachment.data} 
-                              isDM={true}
-                              isAuthor={msg.sender_id === user?.id}
-                            />
-                          ) : (
-                            <a 
-                              href={attachment.url} 
-                              target="_blank" 
-                              rel="noopener noreferrer"
-                              download={attachment.name || true}
-                              className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm hover:bg-zinc-900 transition-colors border border-zinc-700"
-                            >
-                              <div className="bg-indigo-500/20 p-2 rounded shrink-0">
-                                <FileIcon className="w-6 h-6 text-indigo-400" />
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium text-zinc-200 truncate">
-                                  {attachment.name || t('chatArea.attachedFile')}
-                                </div>
-                                <div className="text-xs text-zinc-500">
-                                  {attachment.size ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB' : t('chatArea.unknown')}
-                                </div>
-                              </div>
-                              <Download className="w-5 h-5 text-zinc-400 shrink-0" />
-                            </a>
-                          )}
+                          );
+                        })}
                         </div>
-                      );
-                    })}
+                      )}
 
                       {/* Reactions Display */}
                       {msg.reactions && Object.keys(msg.reactions).length > 0 && (

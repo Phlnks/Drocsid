@@ -120,6 +120,9 @@ export default function WebRTCManager() {
   const rafIdRef = useRef<number | null>(null);
   const smoothedLevelRef = useRef(0);
   const lastTriggeredRef = useRef(0);
+  const mutedSpeechAccumMsRef = useRef(0);
+  const lastMutedFrameTimeRef = useRef(0);
+  const lastMutedAlertShownAtRef = useRef(0);
 
   const isSwitchingMicRef = useRef(false);
   const activeMicConfigRef = useRef<{
@@ -147,8 +150,26 @@ export default function WebRTCManager() {
     const checkVolume = () => {
       if (!localAnalyserRef.current) return;
       
-      const isMuted = useAppStore.getState().isVoiceMuted || useAppStore.getState().isDeafened;
-      
+      const appState = useAppStore.getState();
+      const isMuted = appState.isVoiceMuted || appState.isDeafened;
+
+      analyser.getByteFrequencyData(dataArray);
+
+      let sum = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        sum += dataArray[i];
+      }
+      const average = sum / dataArray.length;
+
+      // Use micSensitivity from settings (0-100)
+      // We normalize the average to 0-200 to match the visual scale in settings
+      const currentLevel = (average / 255) * 200;
+      const sensitivity = appState.voiceSettings.micSensitivity ?? 25;
+
+      // 1. Exponential Moving Average to smooth out spikes (clicks)
+      // Alpha = 0.2 means it takes about 5-8 frames (~100ms) to fully transition
+      smoothedLevelRef.current = (currentLevel * 0.2) + (smoothedLevelRef.current * 0.8);
+
       if (isMuted) {
         const userId = currentUser.id;
         document.querySelectorAll(`.avatar-user-${userId}`).forEach(el => {
@@ -164,38 +185,66 @@ export default function WebRTCManager() {
           }
         });
 
-        // ← AJOUTER : reset speaking dans le tray quand muted
+        // Reset speaking dans le tray quand muted
         if (prevTrayStateRef.current.isSpeaking) {
           prevTrayStateRef.current.isSpeaking = false;
-          const s = useAppStore.getState();
           (window as any).electron?.updateTray?.({
             inVoice: true,
-            isMuted: s.isVoiceMuted,
-            isDeafened: s.isDeafened,
+            isMuted: appState.isVoiceMuted,
+            isDeafened: appState.isDeafened,
             isSpeaking: false,
           });
+        }
+
+        // Alerte "Micro coupé" : détecter une parole soutenue uniquement si micro coupé manuellement (et non sourdine)
+        if (
+          appState.isVoiceMuted &&
+          !appState.isDeafened &&
+          appState.voiceSettings.mutedMicAlertEnabled !== false
+        ) {
+          const alertThreshold = Math.max(sensitivity, 22);
+          const now = Date.now();
+          const dt =
+            lastMutedFrameTimeRef.current > 0
+              ? Math.min(now - lastMutedFrameTimeRef.current, 100)
+              : 16;
+          lastMutedFrameTimeRef.current = now;
+
+          if (smoothedLevelRef.current > alertThreshold) {
+            mutedSpeechAccumMsRef.current = Math.min(
+              1000,
+              mutedSpeechAccumMsRef.current + dt
+            );
+          } else {
+            mutedSpeechAccumMsRef.current = Math.max(
+              0,
+              mutedSpeechAccumMsRef.current - dt * 0.8
+            );
+          }
+
+          const COOLDOWN_MS = 25000;
+          if (
+            mutedSpeechAccumMsRef.current >= 550 &&
+            !appState.isMutedMicAlertVisible &&
+            now - lastMutedAlertShownAtRef.current > COOLDOWN_MS
+          ) {
+            mutedSpeechAccumMsRef.current = 0;
+            lastMutedAlertShownAtRef.current = now;
+            appState.setIsMutedMicAlertVisible(true);
+          }
+        } else {
+          mutedSpeechAccumMsRef.current = 0;
+          lastMutedFrameTimeRef.current = 0;
         }
 
         rafIdRef.current = requestAnimationFrame(checkVolume);
         return;
       }
 
-      analyser.getByteFrequencyData(dataArray);
-      
-      let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-        sum += dataArray[i];
-      }
-      const average = sum / dataArray.length;
-      
-      // Use micSensitivity from settings (0-100)
-      // We normalize the average to 0-200 to match the visual scale in settings
-      const currentLevel = (average / 255) * 200;
-      const sensitivity = useAppStore.getState().voiceSettings.micSensitivity ?? 25;
-
-      // 1. Exponential Moving Average to smooth out spikes (clicks)
-      // Alpha = 0.2 means it takes about 5-8 frames (~100ms) to fully transition
-      smoothedLevelRef.current = (currentLevel * 0.2) + (smoothedLevelRef.current * 0.8);
+      // Micro actif : réinitialiser les accumulateurs d'alerte micro coupé
+      mutedSpeechAccumMsRef.current = 0;
+      lastMutedFrameTimeRef.current = 0;
+      lastMutedAlertShownAtRef.current = 0;
 
       const isCurrentlyTriggered = smoothedLevelRef.current > sensitivity;
       const now = Date.now();
@@ -269,7 +318,12 @@ export default function WebRTCManager() {
     }
     // ✅ FIX : écouter les suspensions futures pour les rattraper
     ctx.onstatechange = () => {
-      if (ctx.state === 'suspended' && !useAppStore.getState().isVoiceMuted && !useAppStore.getState().isDeafened) {
+      const s = useAppStore.getState();
+      const shouldKeepActive =
+        !!s.connectedVoiceChannelId &&
+        !s.isDeafened &&
+        (!s.isVoiceMuted || s.voiceSettings.mutedMicAlertEnabled !== false);
+      if (ctx.state === 'suspended' && shouldKeepActive) {
         console.warn('[WebRTC] AudioContext suspendu de façon inattendue, resume...');
         ctx.resume().catch(() => {});
       }
@@ -685,7 +739,7 @@ export default function WebRTCManager() {
         rawMicStreamRef.current = newStream;
 
         try {
-          await setupLocalAnalyser(pipeline.outputStream);
+          await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
         } catch (analyserErr) {
           console.warn('[WebRTC] Error updating local analyser on mic switch:', analyserErr);
         }
@@ -1257,7 +1311,7 @@ export default function WebRTCManager() {
             const pipeline = await createNoiseFilterPipeline(newStream, currentSettings.rnnoiseEnabled !== false);
             noiseFilterPipelineRef.current = pipeline;
 
-            await setupLocalAnalyser(pipeline.outputStream);
+            await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
             const audioTrack = pipeline.outputTrack;
             console.warn('[LK DEBUG] audioTrack:', audioTrack, '| stream tracks:', newStream?.getTracks().length);
             if (audioTrack) {
@@ -1390,15 +1444,17 @@ export default function WebRTCManager() {
             const pipeline = await createNoiseFilterPipeline(rawMicStream, voiceSettings.rnnoiseEnabled !== false);
             noiseFilterPipelineRef.current = pipeline;
 
-            await setupLocalAnalyser(pipeline.outputStream);
+            await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
           } else {
             console.log("Reusing existing microphone stream for seamless channel switch.");
             if (noiseFilterPipelineRef.current) {
-              await setupLocalAnalyser(noiseFilterPipelineRef.current.outputStream);
+              await setupLocalAnalyser(
+                noiseFilterPipelineRef.current.monitorStream || noiseFilterPipelineRef.current.outputStream
+              );
             } else if (rawMicStreamRef.current) {
               const pipeline = await createNoiseFilterPipeline(rawMicStreamRef.current, voiceSettings.rnnoiseEnabled !== false);
               noiseFilterPipelineRef.current = pipeline;
-              await setupLocalAnalyser(pipeline.outputStream);
+              await setupLocalAnalyser(pipeline.monitorStream || pipeline.outputStream);
             }
           }
 
@@ -1469,6 +1525,7 @@ export default function WebRTCManager() {
       if (isCompletelyDisconnecting || isLoggedOut) {
         if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
         localAnalyserRef.current = null;
+        useAppStore.getState().setIsMutedMicAlertVisible(false);
 
         if (noiseFilterPipelineRef.current) {
           noiseFilterPipelineRef.current.destroy();

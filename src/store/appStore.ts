@@ -26,6 +26,7 @@ interface VoiceSettings {
   echoCancellation: boolean;
   noiseSuppression: boolean;
   rnnoiseEnabled?: boolean;
+  mutedMicAlertEnabled?: boolean;
   autoGainControl: boolean;
   micSensitivity: number;
   selectedMicrophoneId?: string;
@@ -86,6 +87,7 @@ interface AppState {
   connectedVoiceServerId: string | null;
   isVoiceMuted: boolean;
   isDeafened: boolean;
+  isMutedMicAlertVisible: boolean;
   voiceSettings: VoiceSettings;
   isPTTActive: boolean;
   setIsPTTActive: (active: boolean) => void;
@@ -152,6 +154,7 @@ interface AppState {
   setConnectedVoiceChannelId: (id: string | null, serverId?: string | null) => void;
   setIsVoiceMuted: (muted: boolean) => void;
   setIsDeafened: (deafened: boolean) => void;
+  setIsMutedMicAlertVisible: (visible: boolean) => void;
   setVoiceSettings: (settings: Partial<VoiceSettings>) => void;
   setNotificationSettings: (settings: Partial<NotificationSettings>) => void;
   setAppSettings: (settings: Partial<AppState['appSettings']>) => void;
@@ -205,9 +208,10 @@ export const useAppStore = create<AppState>((set) => ({
   connectedVoiceServerId: null,
   isVoiceMuted: false,
   isDeafened: false,
+  isMutedMicAlertVisible: false,
   isPTTActive: false,
   setIsPTTActive: (active) => set({ isPTTActive: active }),
-  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, autoGainControl: true, micSensitivity: 25, inputMode: 'voice_activity' }),
+  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micSensitivity: 25, inputMode: 'voice_activity' }),
   notificationSettings: safeParse('drocsid-notification-settings', { desktop: true, sounds: true, everyone: true, notifyChatMessages: true, notifyDms: true, notifyMentions: true }),
   mutedServers: safeParse('drocsid-muted-servers', []),
   mutedDms: safeParse('drocsid-muted-dms', []),
@@ -278,12 +282,19 @@ export const useAppStore = create<AppState>((set) => ({
       set({ callJoinedSoundPlayed: false });
     }
     if (!id) {
-      set({ livekitParticipantIdentities: new Set() });
+      set({ livekitParticipantIdentities: new Set(), isMutedMicAlertVisible: false });
     }
     set({ connectedVoiceChannelId: id, connectedVoiceServerId: serverId });
   },
-  setIsVoiceMuted: (muted) => set({ isVoiceMuted: muted }),
-  setIsDeafened: (deafened) => set({ isDeafened: deafened }),
+  setIsVoiceMuted: (muted) => set((state) => ({
+    isVoiceMuted: muted,
+    isMutedMicAlertVisible: muted ? state.isMutedMicAlertVisible : false,
+  })),
+  setIsDeafened: (deafened) => set((state) => ({
+    isDeafened: deafened,
+    isMutedMicAlertVisible: deafened ? false : state.isMutedMicAlertVisible,
+  })),
+  setIsMutedMicAlertVisible: (visible) => set({ isMutedMicAlertVisible: visible }),
   setVoiceSettings: (settings) => set((state) => {
     const newSettings = { ...state.voiceSettings, ...settings };
     localStorage.setItem('drocsid-voice-settings', JSON.stringify(newSettings));
