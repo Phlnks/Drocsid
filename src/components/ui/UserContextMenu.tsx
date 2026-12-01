@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { MessageSquare, Phone, UserPlus, UserMinus, ShieldAlert, UserX, Loader2, PhoneOff, User as UserIcon, AtSign, MicOff, Volume2, Volume1, VolumeX, Edit2 } from 'lucide-react';
+import { MessageSquare, Phone, UserPlus, UserMinus, ShieldAlert, UserX, Loader2, PhoneOff, User as UserIcon, AtSign, MicOff, Volume2, Volume1, VolumeX, Edit2, CheckCheck } from 'lucide-react';
 import { supabase } from '../../supabase';
 import { useAuthStore } from '../../store/authStore';
 import { useAppStore } from '../../store/appStore';
@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import PromptModal from './PromptModal';
 import { useEscapeKey } from '../../lib/useEscapeKey';
+import { markDmAsRead } from '../../lib/markAsRead';
 
 interface UserContextMenuProps {
   userId: string;
@@ -328,6 +329,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
   const showAdminActions = serverId && !isSelf && (canBan || canMove || canMute || canChangeUsername);
   let menuHeight = 160;
   if (onViewProfile) menuHeight += 40;
+  if (dmId) menuHeight += 80;
   if (showAdminActions) menuHeight += 160;
   if (targetVoiceState) menuHeight += 60;
   
@@ -381,17 +383,32 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
 
 
             {dmId && (
-              <button 
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleMuteDm(dmId);
-                  onClose();
-                }}
-                className="w-full flex items-center gap-3 px-3 py-2 text-sm text-zinc-300 hover:bg-indigo-500 hover:text-white transition-colors"
-              >
-                <PhoneOff className="w-4 h-4" />
-                {mutedDms.includes(dmId) ? t('modals.userContextMenu.unmute') : t('modals.userContextMenu.mute')}
-              </button>
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (user?.id) {
+                      markDmAsRead(user.id, dmId);
+                    }
+                    onClose();
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2 text-sm text-zinc-300 hover:bg-indigo-500 hover:text-white transition-colors"
+                >
+                  <CheckCheck className="w-4 h-4 shrink-0" />
+                  {t('modals.userContextMenu.markAsRead', 'Marquer comme lu')}
+                </button>
+                <button 
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleMuteDm(dmId);
+                    onClose();
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2 text-sm text-zinc-300 hover:bg-indigo-500 hover:text-white transition-colors"
+                >
+                  <PhoneOff className="w-4 h-4" />
+                  {mutedDms.includes(dmId) ? t('modals.userContextMenu.unmute') : t('modals.userContextMenu.mute')}
+                </button>
+              </>
             )}
 
             <button 

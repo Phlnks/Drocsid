@@ -153,7 +153,13 @@ export default function ChatArea() {
   const [messageLimit, setMessageLimit] = useState(50);
   const [hasMore, setHasMore] = useState(true);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [repliedMessagesMap, setRepliedMessagesMap] = useState<Record<string, any | null>>({});
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const messagesRef = useRef<any[]>([]);
+  messagesRef.current = messages;
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeJumpRef = useRef<number>(0);
+  const fetchedReplyIdsRef = useRef<Set<string>>(new Set());
 
   const loadMore = async () => {
     if (!hasMore || isFetchingMore || messages.length === 0 || !selectedChannelId) return;
@@ -183,66 +189,214 @@ export default function ChatArea() {
     virtuosoRef.current?.scrollToIndex({ index: messages.length - 1, align: 'end', behavior: 'smooth' });
   };
 
-  const scrollToMessage = async (messageId: string) => {
-    let index = messages.findIndex(m => m.id === messageId);
-    
-    // If message is not loaded, we need to fetch more history
-    if (index === -1) {
-      // Find the message to get its creation date
-      const { data: targetMsg } = await supabase.from('messages').select('created_at').eq('id', messageId).single();
-      if (targetMsg) {
-        // Fetch all messages from this date up to now to bridge the gap
-        const { data: gapMessages } = await supabase
+  const triggerHighlight = useCallback((messageId: string) => {
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedMessageId(messageId);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMessageId((curr) => (curr === messageId ? null : curr));
+    }, 2500);
+  }, []);
+
+  const performScrollToLoadedMessage = useCallback(
+    (messageId: string, jumpId: number) => {
+      const idx = messagesRef.current.findIndex((m) => m.id === messageId);
+      if (idx === -1 || !virtuosoRef.current) return false;
+
+      virtuosoRef.current.scrollToIndex({
+        index: idx,
+        align: 'center',
+        behavior: 'auto',
+      });
+
+      setTimeout(() => {
+        if (activeJumpRef.current !== jumpId) return;
+        const refinedIdx = messagesRef.current.findIndex((m) => m.id === messageId);
+        if (refinedIdx !== -1) {
+          virtuosoRef.current?.scrollToIndex({
+            index: refinedIdx,
+            align: 'center',
+            behavior: 'smooth',
+          });
+        }
+      }, 90);
+
+      triggerHighlight(messageId);
+      return true;
+    },
+    [triggerHighlight]
+  );
+
+  const scrollToMessage = useCallback(
+    async (messageId: string) => {
+      if (!messageId || !selectedChannelId) return;
+      const jumpId = ++activeJumpRef.current;
+
+      if (performScrollToLoadedMessage(messageId, jumpId)) {
+        return;
+      }
+
+      try {
+        const { data: targetMsg } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('id', messageId)
+          .eq('channel_id', selectedChannelId)
+          .maybeSingle();
+
+        if (activeJumpRef.current !== jumpId) return;
+
+        if (!targetMsg) {
+          addNotification(
+            t('chatArea.messageNotFound', "Message d'origine introuvable."),
+            'info'
+          );
+          return;
+        }
+
+        const oldestLoadedTimestamp = messagesRef.current[0]?.created_at;
+
+        const beforeQuery = supabase
+          .from('messages')
+          .select('*')
+          .eq('channel_id', selectedChannelId)
+          .lt('created_at', targetMsg.created_at)
+          .order('created_at', { ascending: false })
+          .limit(15);
+
+        let gapQuery = supabase
           .from('messages')
           .select('*')
           .eq('channel_id', selectedChannelId)
           .gte('created_at', targetMsg.created_at)
           .order('created_at', { ascending: true });
-          
-        if (gapMessages && gapMessages.length > 0) {
-          // Merge preserving uniqueness
-          setMessages(prev => {
-            const newMap = new Map(prev.map(m => [m.id, m]));
-            gapMessages.forEach(m => newMap.set(m.id, m));
-            return Array.from(newMap.values()).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-          });
-          
-          // Allow React state to update before scrolling
-          setTimeout(() => {
-            // Find the index again using the DOM or wait for render
-            // Since we merged, we can't easily rely on the new messages array without a Ref.
-            // Using a simple interval to retry finding it
-            let retries = 0;
-            const tryScroll = () => {
-              // Get current latest messages state by searching DOM or just fetching it.
-              // A simple reliable way for Virtuoso is just using the DOM if rendered, but
-              // Virtuoso requires state update. We'll use a hack by setting highlighted id 
-              // which triggers the useEffect below, but let's just do it directly.
-              setGlobalHighlightedMessageId(messageId);
-            };
-            tryScroll();
-          }, 100);
-          return;
-        }
-      }
-    }
 
-    if (index !== -1) {
-      virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'smooth' });
-      setHighlightedMessageId(messageId);
-      setTimeout(() => setHighlightedMessageId(null), 2000);
-    }
-  };
+        if (oldestLoadedTimestamp) {
+          gapQuery = gapQuery.lte('created_at', oldestLoadedTimestamp);
+        }
+
+        const [{ data: beforeMessages }, { data: gapMessages }] = await Promise.all([
+          beforeQuery,
+          gapQuery,
+        ]);
+
+        if (activeJumpRef.current !== jumpId) return;
+
+        const combinedFetched = [
+          ...((beforeMessages || []).slice().reverse()),
+          targetMsg,
+          ...(gapMessages || []),
+        ];
+
+        combinedFetched.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        if ((beforeMessages || []).length < 15) {
+          setHasMore(false);
+        }
+
+        setMessages((prev) => {
+          const newMap = new Map(prev.map((m) => [m.id, m]));
+          combinedFetched.forEach((m) => newMap.set(m.id, m));
+          return Array.from(newMap.values()).sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+        });
+
+        let attempts = 0;
+        const tryScroll = () => {
+          if (activeJumpRef.current !== jumpId) return;
+          if (performScrollToLoadedMessage(messageId, jumpId)) return;
+          attempts++;
+          if (attempts < 25) {
+            setTimeout(tryScroll, 40);
+          }
+        };
+        setTimeout(tryScroll, 40);
+      } catch (err) {
+        console.error('Error jumping to message:', err);
+      }
+    },
+    [selectedChannelId, performScrollToLoadedMessage, addNotification, t]
+  );
 
   useEffect(() => {
-    if (globalHighlightedMessageId) {
-      // Wait a bit for messages to load if needed
-      setTimeout(() => {
-        scrollToMessage(globalHighlightedMessageId);
-        setGlobalHighlightedMessageId(null);
-      }, 500);
-    }
-  }, [globalHighlightedMessageId]);
+    if (!globalHighlightedMessageId || isInitialLoading) return;
+    const targetId = globalHighlightedMessageId;
+    setGlobalHighlightedMessageId(null);
+    scrollToMessage(targetId);
+  }, [globalHighlightedMessageId, isInitialLoading, scrollToMessage, setGlobalHighlightedMessageId]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedChannelId || messages.length === 0) return;
+
+    const loadedIds = new Set(messages.map((m) => m.id));
+    const missingReplyIds = Array.from(
+      new Set(
+        messages
+          .map((m) => m.reply_to)
+          .filter(
+            (id): id is string =>
+              !!id && !loadedIds.has(id) && !fetchedReplyIdsRef.current.has(id)
+          )
+      )
+    );
+
+    if (missingReplyIds.length === 0) return;
+    missingReplyIds.forEach((id) => fetchedReplyIdsRef.current.add(id));
+
+    let cancelled = false;
+    supabase
+      .from('messages')
+      .select('*')
+      .eq('channel_id', selectedChannelId)
+      .in('id', missingReplyIds)
+      .then(async ({ data }) => {
+        if (cancelled) return;
+        const foundById = new Map((data || []).map((m: any) => [m.id, m]));
+        setRepliedMessagesMap((prev) => {
+          const next = { ...prev };
+          for (const id of missingReplyIds) {
+            next[id] = foundById.get(id) ?? null;
+          }
+          return next;
+        });
+
+        const missingAuthorIds = Array.from(
+          new Set(
+            (data || [])
+              .map((m: any) => m.author_id)
+              .filter((aid: string) => aid && !usersMap[aid])
+          )
+        );
+        if (missingAuthorIds.length > 0) {
+          const { data: missingProfiles } = await supabase
+            .from('profiles')
+            .select('*')
+            .in('id', missingAuthorIds);
+          if (!cancelled && missingProfiles && missingProfiles.length > 0) {
+            setUsersMap((prev) => {
+              const next = { ...prev };
+              missingProfiles.forEach((p: any) => {
+                next[p.id] = p;
+              });
+              return next;
+            });
+          }
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, selectedChannelId, usersMap]);
 
   const handleEditLastMessage = () => {
     const userMessages = messages.filter(m => m.author_id === user?.id);
@@ -274,6 +428,8 @@ export default function ChatArea() {
 
     let isCancelled = false;
     seenMessageIdsRef.current = new Set();
+    fetchedReplyIdsRef.current = new Set();
+    activeJumpRef.current++;
 
     // Reset state immediately to prevent flickering when changing channels
     setMessageLimit(100);
@@ -281,6 +437,8 @@ export default function ChatArea() {
     setIsFetchingMore(false);
     setIsInitialLoading(true);
     setMessages([]);
+    setRepliedMessagesMap({});
+    setHighlightedMessageId(null);
     setReplyingTo(null);
     setShowPins(false);
     setTypingUsers([]);
@@ -1076,7 +1234,10 @@ export default function ChatArea() {
                   const canDelete = isMessageAuthor || hasManageMessages;
                   
                   const userData = getUserData(msg.author_id, msg.author_name, msg.author_avatar);
-                  const repliedMsg = msg.reply_to ? messages.find(m => m.id === msg.reply_to) : null;
+                  const repliedMsg = msg.reply_to
+                    ? (messages.find(m => m.id === msg.reply_to) ?? repliedMessagesMap[msg.reply_to])
+                    : null;
+                  const isReplyDeleted = Boolean(msg.reply_to && repliedMessagesMap[msg.reply_to] === null);
 
                   return (
                     <div className="flex flex-col">
@@ -1114,7 +1275,15 @@ export default function ChatArea() {
                           key={msg.id} 
                           id={`message-${msg.id}`}
                           onContextMenu={(e) => handleMessageContextMenu(e, msg)}
-                          className={`relative group flex flex-col md:hover:bg-zinc-700/30 px-2 pr-2 md:pr-24 py-0.5 -mx-2 rounded transition-colors duration-200 ${showHeader && !showDaySeparator && idx !== 0 ? 'mt-3' : ''} ${highlightedMessageId === msg.id || mobileActionMessageId === msg.id ? 'bg-zinc-700/50 md:bg-transparent md:hover:bg-zinc-700/30' : ''} ${highlightedMessageId === msg.id ? 'bg-indigo-500/20 ring-1 ring-indigo-500/50' : ''}`}
+                          className={clsx(
+                            "relative group flex flex-col px-2 pr-2 md:pr-24 py-0.5 -mx-2 rounded transition-colors duration-300",
+                            showHeader && !showDaySeparator && idx !== 0 && "mt-3",
+                            highlightedMessageId === msg.id
+                              ? "bg-indigo-500/25 ring-2 ring-indigo-400/70 shadow-[0_0_20px_rgba(99,102,241,0.18)]"
+                              : mobileActionMessageId === msg.id
+                              ? "bg-zinc-700/50 md:bg-transparent md:hover:bg-zinc-700/30"
+                              : "md:hover:bg-zinc-700/30"
+                          )}
                           onTouchStart={() => {
                             touchTimerRef.current = setTimeout(() => {
                               setMobileActionMessageId(msg.id);
@@ -1132,14 +1301,30 @@ export default function ChatArea() {
                             }
                           }}
                         >
-              {repliedMsg && (
+              {repliedMsg ? (
                 <div 
-                  onClick={() => scrollToMessage(repliedMsg.id)}
-                  className="flex items-center gap-2 text-xs text-zinc-400 mb-1 ml-12 relative cursor-pointer hover:text-zinc-300 group/reply before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-600 before:rounded-tl-md"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    scrollToMessage(repliedMsg.id);
+                  }}
+                  className="flex items-center gap-2 text-xs text-zinc-400 mb-1 ml-12 relative cursor-pointer hover:text-zinc-200 group/reply before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-600 before:rounded-tl-md"
                 >
-                  <UserAvatar user={getUserData(repliedMsg.author_id, repliedMsg.author_name, repliedMsg.author_avatar)} size="xs" showStatus={false} />
-                  <span className="font-medium group-hover/reply:underline">@{repliedMsg.author_name}</span>
-                  <span className="truncate max-w-md opacity-80">{repliedMsg.content}</span>
+                  {(() => {
+                    const rData = getUserData(repliedMsg.author_id, repliedMsg.author_name, repliedMsg.author_avatar);
+                    return (
+                      <>
+                        <UserAvatar user={rData} size="xs" showStatus={false} />
+                        <span className="font-medium group-hover/reply:underline" style={{ color: rData.color }}>@{rData.username}</span>
+                      </>
+                    );
+                  })()}
+                  <span className="truncate max-w-md opacity-80">
+                    {repliedMsg.content || (repliedMsg.attachments?.length ? `[${t('chatArea.attachedFile', 'Fichier joint')}]` : '')}
+                  </span>
+                </div>
+              ) : isReplyDeleted && (
+                <div className="flex items-center gap-2 text-xs text-zinc-500 italic mb-1 ml-12 relative before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-700 before:rounded-tl-md">
+                  <span>{t('chatArea.originalMessageDeleted', "Message d'origine supprimé")}</span>
                 </div>
               )}
               

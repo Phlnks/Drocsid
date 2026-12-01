@@ -359,7 +359,11 @@
     "welcomeToGroup": "Bienvenue dans le groupe : {{name}}",
     "welcomeToDM": "Bienvenue dans votre conversation avec {{name}}",
     "groupStartDesc": "C'est le début de l'histoire de ce groupe. Envoyez un message pour briser la glace !",
-    "dmStartDesc": "C'est le début de votre historique de messages directs avec {{name}}. N'hésitez pas à lancer la discussion !"
+    "dmStartDesc": "C'est le début de votre historique de messages directs avec {{name}}. N'hésitez pas à lancer la discussion !",
+    "originalMessageDeleted": "Message d'origine supprimé",
+    "containsMedia": "Contient des médias",
+    "clickToJump": "Cliquez sur un message pour y accéder",
+    "messageNotFound": "Message d'origine introuvable."
   },
   "modals": {
     "addServer": {
@@ -472,7 +476,8 @@
       "banConfirm": "Voulez-vous vraiment bannir {{username}} ?",
       "changeUsername": "Modifier le username",
       "changeUsernameDesc": "Entrez le nouveau username pour cet utilisateur.",
-      "newUsername": "Nouveau username"
+      "newUsername": "Nouveau username",
+      "markAsRead": "Marquer comme lu"
     },
     "createServer": {
       "title": "Personnalise ton serveur",
@@ -700,7 +705,10 @@
     "invite": "Inviter des personnes",
     "inviteCopied": "Lien d'invitation copié dans le presse-papier !",
     "createChannelSuccess": "Salon créé avec succès",
-    "createChannelError": "Erreur lors de la création du salon"
+    "createChannelError": "Erreur lors de la création du salon",
+    "markAsRead": "Marquer comme lu",
+    "markServerAsRead": "Marquer le serveur comme lu",
+    "renameChannel": "Renommer le salon"
   },
   "serverList": {
     "addServer": "Ajouter un serveur",
@@ -741,7 +749,8 @@
       "errorJoin": "Erreur lors de la tentative de rejoindre le serveur.",
       "unmute": "Activer le son du serveur",
       "mute": "Couper le son du serveur",
-      "muted": "Sourdine activée"
+      "muted": "Sourdine activée",
+      "markAsRead": "Marquer comme lu"
     }
   },
   "errors": {

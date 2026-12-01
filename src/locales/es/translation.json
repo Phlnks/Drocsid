@@ -359,7 +359,11 @@
     "welcomeToGroup": "Bienvenido al grupo: {{name}}",
     "welcomeToDM": "Bienvenido a tu conversación con {{name}}",
     "groupStartDesc": "Este es el comienzo de la historia de este grupo. ¡Envía un message para romper el hielo!",
-    "dmStartDesc": "Este es el comienzo de tu historial de mensajes directos con {{name}}. ¡No dudes en iniciar la charla!"
+    "dmStartDesc": "Este es el comienzo de tu historial de mensajes directos con {{name}}. ¡No dudes en iniciar la charla!",
+    "originalMessageDeleted": "El mensaje original fue eliminado",
+    "containsMedia": "Contiene archivos multimedia",
+    "clickToJump": "Haz clic en un mensaje para ir a él",
+    "messageNotFound": "Mensaje original no encontrado."
   },
   "modals": {
     "addServer": {
@@ -469,7 +473,8 @@
       "kickConfirm": "¿Estás seguro de que quieres expulsar a {{username}}?",
       "banConfirm": "¿Estás seguro de que quieres banear a {{username}}?",
       "muteMember": "Mute",
-      "unmuteMember": "Unmute"
+      "unmuteMember": "Unmute",
+      "markAsRead": "Marcar como leído"
     },
     "joinServer": {
       "title": "Únete a un servidor",
@@ -697,7 +702,10 @@
     "invite": "Invitar personas",
     "inviteCopied": "¡Enlace de invitación copiado al portapapeles!",
     "createChannelSuccess": "Canal creado con éxito",
-    "createChannelError": "Error al crear el canal"
+    "createChannelError": "Error al crear el canal",
+    "markAsRead": "Marcar como leído",
+    "markServerAsRead": "Marcar servidor como leído",
+    "renameChannel": "Renombrar canal"
   },
   "serverList": {
     "addServer": "Añadir un servidor",
@@ -738,7 +746,8 @@
       "errorJoin": "Error al unirse al servidor.",
       "unmute": "Desactivar silencio del servidor",
       "mute": "Silenciar servidor",
-      "muted": "Silencio activado"
+      "muted": "Silencio activado",
+      "markAsRead": "Marcar como leído"
     }
   },
   "errors": {

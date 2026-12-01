@@ -157,6 +157,21 @@ export default function DMSidebar() {
   }, [selectedDmId]);
 
   useEffect(() => {
+    const handleNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.allDms) {
+        setUnreadCounts({});
+      } else if (detail.dmId) {
+        setUnreadCounts(prev => ({ ...prev, [detail.dmId]: 0 }));
+      }
+    };
+    window.addEventListener('drocsid:notifications-read', handleNotificationsRead);
+    return () => {
+      window.removeEventListener('drocsid:notifications-read', handleNotificationsRead);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!user) return;
     
     // Fetch all users for the search list (in a real app, this would be paginated or server-side searched)

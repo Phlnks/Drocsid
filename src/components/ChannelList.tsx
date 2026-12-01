@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
 import { useAppStore } from "../store/appStore";
@@ -12,6 +13,8 @@ import {
   LogOut,
   Database,
   UserPlus,
+  CheckCheck,
+  Pencil,
 } from "lucide-react";
 import clsx from "clsx";
 import socket from "../lib/socket";
@@ -28,6 +31,7 @@ import { playConnectSound, playMoveSound } from "../lib/sounds";
 import { useInstanceStore } from "../store/instanceStore";
 import { useTranslation } from "react-i18next";
 import { useEscapeKey } from "../lib/useEscapeKey";
+import { markChannelAsRead, markServerAsRead } from "../lib/markAsRead";
 
 export default function ChannelList() {
   const { t } = useTranslation();
@@ -63,11 +67,37 @@ export default function ChannelList() {
   );
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isServerMenuOpen, setIsServerMenuOpen] = useState(false);
+  const [channelContextMenu, setChannelContextMenu] = useState<{
+    x: number;
+    y: number;
+    channel: any;
+  } | null>(null);
   const [channelMentions, setChannelMentions] = useState<
     Record<string, number>
   >({});
 
+  useEscapeKey(!!channelContextMenu, () => setChannelContextMenu(null), 70);
   useEscapeKey(isServerMenuOpen, () => setIsServerMenuOpen(false), 40);
+
+  useEffect(() => {
+    const handleNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.serverId && detail.serverId === selectedServerId && !detail.channelId) {
+        setChannelMentions({});
+      } else if (detail.channelId) {
+        setChannelMentions((prev) => {
+          if (!prev[detail.channelId]) return prev;
+          const next = { ...prev };
+          delete next[detail.channelId];
+          return next;
+        });
+      }
+    };
+    window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
+    return () => {
+      window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
+    };
+  }, [selectedServerId]);
 
   useEffect(() => {
     if (!selectedServerId || !user) return;
@@ -873,6 +903,15 @@ export default function ChannelList() {
         onDragLeave={handleChannelDragLeave}
         onDrop={(e) => handleChannelDrop(e, channel)}
         onClick={() => handleChannelClick(channel)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setChannelContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            channel,
+          });
+        }}
         className={clsx(
           "flex items-center gap-2 md:gap-2 px-3 py-3 md:px-2 md:py-1.5 text-lg md:text-base rounded-md cursor-pointer mb-[2px] group transition-all",
           selectedChannelId === channel.id
@@ -959,6 +998,18 @@ export default function ChannelList() {
                     <UserPlus className="w-4 h-4 opacity-0 group-hover:opacity-100" />
                   </button>
                 )}
+                <button
+                  className="w-full text-left px-3 py-2 text-sm text-zinc-300 hover:bg-indigo-500 hover:text-white flex items-center justify-between group"
+                  onClick={() => {
+                    if (user?.id && selectedServerId) {
+                      markServerAsRead(user.id, selectedServerId);
+                    }
+                    setIsServerMenuOpen(false);
+                  }}
+                >
+                  {t("channelList.markServerAsRead", "Marquer le serveur comme lu")}
+                  <CheckCheck className="w-4 h-4 opacity-0 group-hover:opacity-100" />
+                </button>
                 {hasManageServer && (
                   <button
                     className="w-full text-left px-3 py-2 text-sm text-zinc-300 hover:bg-indigo-500 hover:text-white flex items-center justify-between group"
@@ -1100,6 +1151,64 @@ export default function ChannelList() {
           initialTab={serverSettingsModal.initialTab || "overview"}
         />
       )}
+      {channelContextMenu &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9998]"
+            onClick={() => setChannelContextMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setChannelContextMenu(null);
+            }}
+          >
+            <div
+              className="fixed z-[9999] bg-zinc-950 border border-zinc-800 rounded-md shadow-2xl py-1 w-52 animate-in fade-in zoom-in duration-75"
+              style={{
+                left: Math.max(8, Math.min(channelContextMenu.x, window.innerWidth - 216)),
+                top: Math.max(8, Math.min(channelContextMenu.y, window.innerHeight - (hasManageChannels ? 100 : 56))),
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                onClick={() => {
+                  if (user?.id) {
+                    markChannelAsRead(
+                      user.id,
+                      channelContextMenu.channel.id,
+                      selectedServerId || undefined
+                    );
+                  }
+                  setChannelContextMenu(null);
+                }}
+                className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
+              >
+                <CheckCheck className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {t("channelList.markAsRead", "Marquer comme lu")}
+                </span>
+              </button>
+              {hasManageChannels && (
+                <>
+                  <div className="h-px bg-zinc-800 my-1" />
+                  <button
+                    onClick={() => {
+                      setChannelToRename(channelContextMenu.channel);
+                      setIsRenameModalOpen(true);
+                      setChannelContextMenu(null);
+                    }}
+                    className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
+                  >
+                    <Pencil className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {t("channelList.renameChannel", "Renommer le salon")}
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 }

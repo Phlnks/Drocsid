@@ -359,7 +359,11 @@
     "welcomeToGroup": "Welcome to the group: {{name}}",
     "welcomeToDM": "Welcome to your conversation with {{name}}",
     "groupStartDesc": "This is the start of this group's history. Send a message to break the ice!",
-    "dmStartDesc": "This is the start of your direct message history with {{name}}. Feel free to start the discussion!"
+    "dmStartDesc": "This is the start of your direct message history with {{name}}. Feel free to start the discussion!",
+    "originalMessageDeleted": "Original message was deleted",
+    "containsMedia": "Contains media",
+    "clickToJump": "Click a message to jump to it",
+    "messageNotFound": "Original message not found."
   },
   "modals": {
     "addServer": {
@@ -472,7 +476,8 @@
       "banConfirm": "Are you sure you want to ban {{username}}?",
       "changeUsername": "Change Username",
       "changeUsernameDesc": "Enter the new username for this user.",
-      "newUsername": "New Username"
+      "newUsername": "New Username",
+      "markAsRead": "Mark as Read"
     },
     "createServer": {
       "title": "Customize your server",
@@ -700,7 +705,10 @@
     "invite": "Invite People",
     "inviteCopied": "Invite link copied to clipboard!",
     "createChannelSuccess": "Channel created successfully",
-    "createChannelError": "Error creating channel"
+    "createChannelError": "Error creating channel",
+    "markAsRead": "Mark as Read",
+    "markServerAsRead": "Mark Server as Read",
+    "renameChannel": "Rename Channel"
   },
   "serverList": {
     "addServer": "Add a Server",
@@ -741,7 +749,8 @@
       "errorJoin": "Error joining server.",
       "unmute": "Unmute server",
       "mute": "Mute server",
-      "muted": "Muted"
+      "muted": "Muted",
+      "markAsRead": "Mark as Read"
     }
   },
   "errors": {

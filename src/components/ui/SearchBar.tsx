@@ -123,7 +123,7 @@ export default function SearchBar({ channelId, serverId, isDM = false, onJumpToM
           if (filterHas === 'image' && att.type === 'image') return true;
           if (filterHas === 'video' && att.type === 'video') return true;
           if ((filterHas === 'audio' || filterHas === 'vocal') && att.type === 'audio') return true;
-          if (filterHas === 'link' || filterHas === 'lien') return !!msg.content.match(/https?:\/\//);
+          if (filterHas === 'link' || filterHas === 'lien') return !!msg.content?.match(/https?:\/\//);
           return false;
         });
       });

@@ -14,15 +14,32 @@ import MobileVoiceControl from './MobileVoiceControl';
 import NotificationManager from './NotificationManager';
 import MobileBottomNav from './MobileBottomNav';
 import { useAppStore } from '../store/appStore';
+import { useAuthStore } from '../store/authStore';
 import ServerDataPreloader from './ServerDataPreloader';
 import socket from '../lib/socket';
 import UserControlPanel from './UserControlPanel';
 import VoicePanel from './VoicePanel';
 import UpdateNotification from './UpdateNotification';
 import MutedMicAlert from './MutedMicAlert';
+import { useEscapeKey } from '../lib/useEscapeKey';
+import { markServerAsRead, markAllDmsAsRead } from '../lib/markAsRead';
 
 export default function Layout() {
+  const { user, isImpersonating } = useAuthStore();
   const { selectedServerId, selectedDmId, activeStreamFocus, isRightSidebarOpen, isMobileNavOpen, setVoiceParticipants, connectedVoiceChannelId, mobileTab } = useAppStore();
+
+  useEscapeKey(
+    !!user?.id && !isImpersonating,
+    () => {
+      if (!user?.id) return;
+      if (selectedServerId) {
+        markServerAsRead(user.id, selectedServerId, true);
+      } else {
+        markAllDmsAsRead(user.id, true);
+      }
+    },
+    1
+  );
 
   useEffect(() => {
     socket.emit('request-voice-states');

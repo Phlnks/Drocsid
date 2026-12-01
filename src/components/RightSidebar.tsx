@@ -255,7 +255,27 @@ export default function RightSidebar({
       )
       .subscribe();
 
+    const handleNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      setNotifications((prev) =>
+        prev.map((n) => {
+          if (n.read) return n;
+          const data = n.data || {};
+          const matchesServer = detail.serverId && (data.server_id === detail.serverId || data.serverId === detail.serverId);
+          const matchesChannel = detail.channelId && (data.channel_id === detail.channelId || data.channelId === detail.channelId);
+          const matchesDm = detail.dmId && (data.channel_id === detail.dmId || data.dm_id === detail.dmId || data.channelId === detail.dmId);
+          const matchesAllDms = detail.allDms && (n.type === 'dm' || data.is_dm === true);
+          if (matchesServer || matchesChannel || matchesDm || matchesAllDms) {
+            return { ...n, read: true };
+          }
+          return n;
+        })
+      );
+    };
+    window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
+
     return () => {
+      window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
       supabase.removeChannel(notifSub);
     };
   }, [currentUser]);

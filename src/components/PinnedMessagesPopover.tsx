@@ -115,7 +115,7 @@ export default function PinnedMessagesPopover({ channelId, isDM = false, onClose
                 {msg.attachments && msg.attachments.length > 0 && (
                   <div className="mt-2 text-[10px] text-indigo-400 flex items-center gap-1">
                     <MessageSquare className="w-3 h-3" />
-                    Contient des médias
+                    {t("chatArea.containsMedia", "Contient des médias")}
                   </div>
                 )}
                 <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -129,7 +129,7 @@ export default function PinnedMessagesPopover({ channelId, isDM = false, onClose
       
       {pinnedMessages.length > 0 && (
         <div className="p-2 border-t border-zinc-700 text-[10px] text-zinc-500 text-center">
-          Cliquez sur un message pour y accéder
+          {t("chatArea.clickToJump", "Cliquez sur un message pour y accéder")}
         </div>
       )}
     </motion.div>

@@ -3,13 +3,14 @@ import { motion, Reorder } from "motion/react";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
 import { useAppStore } from "../store/appStore";
-import { Plus, Compass, Users, Volume2, BellOff } from "lucide-react";
+import { Plus, Compass, Users, Volume2, BellOff, CheckCheck } from "lucide-react";
 import DrocsidLogo from "./ui/DrocsidLogo";
 import clsx from "clsx";
 import AddServerModal from "./ui/AddServerModal";
 import { extractInviteCode } from "../lib/inviteUtils";
 import { useTranslation } from "react-i18next";
 import { useEscapeKey } from "../lib/useEscapeKey";
+import { markServerAsRead } from "../lib/markAsRead";
 
 export default function ServerList() {
   const { t } = useTranslation();
@@ -241,7 +242,31 @@ export default function ServerList() {
       )
       .subscribe();
 
+    const handleNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.serverId) {
+        setUnreadServers((prev) => {
+          if (!prev.has(detail.serverId)) return prev;
+          const next = new Set(prev);
+          next.delete(detail.serverId);
+          return next;
+        });
+        setServerMentions((prev) => {
+          if (!prev[detail.serverId]) return prev;
+          const next = { ...prev };
+          delete next[detail.serverId];
+          return next;
+        });
+      }
+      if (detail.allDms) {
+        setUnreadDMsCount(0);
+      }
+      fetchUnreads();
+    };
+    window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
+
     return () => {
+      window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
       supabase.removeChannel(sub);
     };
   }, [user, servers, currentUserProfile?.last_read, selectedChannelId]);
@@ -658,20 +683,40 @@ export default function ServerList() {
           }}
         >
           <div
-            className="absolute bg-zinc-900 border border-zinc-800 rounded-md shadow-xl py-1 w-48"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
+            className="absolute bg-zinc-950 border border-zinc-800 rounded-md shadow-xl py-1 w-52"
+            style={{
+              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 216)),
+              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 104)),
+            }}
           >
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (user?.id) {
+                  markServerAsRead(user.id, contextMenu.serverId);
+                }
+                setContextMenu(null);
+              }}
+              className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
+            >
+              <CheckCheck className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t("app.serverList.markAsRead", "Marquer comme lu")}</span>
+            </button>
+            <div className="h-px bg-zinc-800 my-1" />
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 toggleMuteServer(contextMenu.serverId);
                 setContextMenu(null);
               }}
-              className="w-full px-4 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors"
+              className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
             >
-              {mutedServers.includes(contextMenu.serverId)
-                ? t("app.serverList.unmute")
-                : t("app.serverList.mute")}
+              <BellOff className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                {mutedServers.includes(contextMenu.serverId)
+                  ? t("app.serverList.unmute")
+                  : t("app.serverList.mute")}
+              </span>
             </button>
           </div>
         </div>
