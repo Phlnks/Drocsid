@@ -437,34 +437,40 @@ async function startServer() {
       if (!user) return;
 
       const days = 14;
-      const chartData = [];
+      const dayIndices = Array.from({ length: days }, (_, idx) => days - 1 - idx);
 
-      for (let i = days - 1; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
-        d.setHours(0, 0, 0, 0);
+      const chartData = await Promise.all(
+        dayIndices.map(async (i) => {
+          const d = new Date();
+          d.setDate(d.getDate() - i);
+          d.setHours(0, 0, 0, 0);
 
-        const nextDay = new Date(d);
-        nextDay.setDate(nextDay.getDate() + 1);
+          const nextDay = new Date(d);
+          nextDay.setDate(nextDay.getDate() + 1);
 
-        const { count: msgs } = await supabaseAdmin
-          .from("messages")
-          .select("*", { count: "exact", head: true })
-          .gte("created_at", d.toISOString())
-          .lt("created_at", nextDay.toISOString());
+          const startIso = d.toISOString();
+          const endIso = nextDay.toISOString();
 
-        const { count: users } = await supabaseAdmin
-          .from("profiles")
-          .select("*", { count: "exact", head: true })
-          .gte("created_at", d.toISOString())
-          .lt("created_at", nextDay.toISOString());
+          const [{ count: msgs }, { count: users }] = await Promise.all([
+            supabaseAdmin
+              .from("messages")
+              .select("*", { count: "exact", head: true })
+              .gte("created_at", startIso)
+              .lt("created_at", endIso),
+            supabaseAdmin
+              .from("profiles")
+              .select("*", { count: "exact", head: true })
+              .gte("created_at", startIso)
+              .lt("created_at", endIso),
+          ]);
 
-        chartData.push({
-          date: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-          messages: msgs || 0,
-          users: users || 0,
-        });
-      }
+          return {
+            date: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+            messages: msgs || 0,
+            users: users || 0,
+          };
+        })
+      );
 
       res.json(chartData);
     } catch (err: any) {

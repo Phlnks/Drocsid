@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { motion, Reorder } from "motion/react";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
@@ -84,6 +84,82 @@ export default function ServerList() {
     setSortedServers(nextServers);
   }, [servers, serverOrder]);
 
+  const joinedServerIdsRef = useRef<Set<string>>(new Set());
+  const channelsCacheRef = useRef<any[]>([]);
+  const selectedChannelIdRef = useRef(selectedChannelId);
+  selectedChannelIdRef.current = selectedChannelId;
+  const lastReadRef = useRef<Record<string, number>>(currentUserProfile?.last_read || {});
+  lastReadRef.current = currentUserProfile?.last_read || {};
+
+  const serverIdsKey = useMemo(
+    () => servers.map((s) => s.id).sort().join(","),
+    [servers]
+  );
+
+  useEffect(() => {
+    const ids = servers.map((s) => s.id);
+    joinedServerIdsRef.current = new Set(ids);
+    useAppStore.getState().setJoinedServerIds(ids);
+  }, [servers]);
+
+  const recomputeUnreadsFromCache = useCallback(
+    (
+      channelsList: any[] = channelsCacheRef.current,
+      readMap: Record<string, number> = lastReadRef.current,
+      activeChannelId: string | null = selectedChannelIdRef.current
+    ) => {
+      const aChannels = channelsList.filter((c) => c.type === "VOICE");
+      setAudioChannels(aChannels);
+
+      const unreads = new Set<string>();
+      channelsList.forEach((ch) => {
+        if (ch.type === "TEXT" && ch.last_message_at) {
+          const readAt = readMap?.[ch.id] || 0;
+          const msgAt = new Date(ch.last_message_at).getTime();
+          if (msgAt > readAt && activeChannelId !== ch.id) {
+            unreads.add(ch.server_id);
+          }
+        }
+      });
+      setUnreadServers(unreads);
+    },
+    []
+  );
+
+  const fetchNotificationsOnly = useCallback(async () => {
+    if (!user?.id) return;
+    const { data: notifs } = await supabase
+      .from("notifications")
+      .select("type, data")
+      .eq("user_id", user.id)
+      .eq("read", false);
+
+    const mentionsMap: Record<string, number> = {};
+    let dmsCount = 0;
+    if (notifs) {
+      notifs.forEach((n) => {
+        let data = n.data;
+        if (typeof data === "string") {
+          try {
+            data = JSON.parse(data);
+          } catch {}
+        }
+
+        const isDm = n.type === "dm" || data?.is_dm === true;
+        if (isDm) {
+          dmsCount++;
+        } else if (
+          (n.type === "mention" || n.type === "reply" || !n.type) &&
+          data?.server_id
+        ) {
+          mentionsMap[data.server_id] = (mentionsMap[data.server_id] || 0) + 1;
+        }
+      });
+    }
+    setServerMentions(mentionsMap);
+    setUnreadDMsCount(dmsCount);
+  }, [user?.id]);
+
   const fetchServers = useCallback(async () => {
     if (!user) return;
     const { data: members } = await supabase
@@ -92,12 +168,16 @@ export default function ServerList() {
       .eq("user_id", user.id);
     if (members && members.length > 0) {
       const serverIds = members.map((m) => m.server_id);
+      joinedServerIdsRef.current = new Set(serverIds);
+      useAppStore.getState().setJoinedServerIds(serverIds);
       const { data: srvs } = await supabase
         .from("servers")
         .select("*")
         .in("id", serverIds);
       if (srvs) setServers(srvs);
     } else {
+      joinedServerIdsRef.current = new Set();
+      useAppStore.getState().setJoinedServerIds([]);
       setServers([]);
     }
   }, [user]);
@@ -107,7 +187,8 @@ export default function ServerList() {
 
     fetchServers();
 
-    // Subscribe to servers changes for icon/name updates
+    // Subscribe to servers changes ONLY for servers the user is already a member of
+    // (joining/leaving servers is handled by server_members filter below)
     const serversChannelName = `servers_changes_${user.id}`;
     supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${serversChannelName}`)
@@ -118,13 +199,22 @@ export default function ServerList() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "servers" },
-        () => {
-          fetchServers();
+        (payload) => {
+          const srv = (payload.new as any) || (payload.old as any);
+          if (!srv?.id || !joinedServerIdsRef.current.has(srv.id)) return;
+
+          if (payload.eventType === "DELETE") {
+            setServers((prev) => prev.filter((s) => s.id !== srv.id));
+          } else if (payload.eventType === "UPDATE" && payload.new) {
+            setServers((prev) =>
+              prev.map((s) => (s.id === srv.id ? { ...s, ...payload.new } : s))
+            );
+          }
         }
       )
       .subscribe();
 
-    // Subscribe to server_members changes
+    // Subscribe to server_members changes for current user
     const membersChannelName = `server_members_changes_${user.id}`;
     supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${membersChannelName}`)
@@ -150,70 +240,58 @@ export default function ServerList() {
       supabase.removeChannel(serversChannel);
       supabase.removeChannel(membersChannel);
     };
-  }, [user]);
+  }, [user, fetchServers]);
 
+  // Fetch channels & notifications only when the user's joined server list actually changes
   useEffect(() => {
-    if (!user || servers.length === 0) return;
+    if (!user) return;
+    if (!serverIdsKey) {
+      channelsCacheRef.current = [];
+      setAudioChannels([]);
+      setUnreadServers(new Set());
+      fetchNotificationsOnly();
+      return;
+    }
 
-    const fetchUnreads = async () => {
-      const serverIds = servers.map((s) => s.id);
+    let cancelled = false;
+    const serverIds = serverIdsKey.split(",").filter(Boolean);
 
-      const { data: allChannels } = await supabase
-        .from("channels")
-        .select("id, server_id, type, last_message_at")
-        .in("server_id", serverIds)
-        .in("type", ["TEXT", "VOICE"]);
+    const loadChannelsAndNotifs = async () => {
+      const [{ data: allChannels }] = await Promise.all([
+        supabase
+          .from("channels")
+          .select("id, server_id, type, last_message_at")
+          .in("server_id", serverIds)
+          .in("type", ["TEXT", "VOICE"]),
+        fetchNotificationsOnly(),
+      ]);
 
-      const aChannels = allChannels?.filter(c => c.type === "VOICE") || [];
-      setAudioChannels(aChannels);
-
-      const unreads = new Set<string>();
-      if (allChannels) {
-        allChannels.forEach((ch) => {
-          if (ch.type === "TEXT" && ch.last_message_at) {
-            const readAt = currentUserProfile?.last_read?.[ch.id] || 0;
-            const msgAt = new Date(ch.last_message_at).getTime();
-            if (msgAt > readAt && selectedChannelId !== ch.id) {
-              unreads.add(ch.server_id);
-            }
-          }
-        });
-      }
-      setUnreadServers(unreads);
-
-      const { data: notifs } = await supabase
-        .from("notifications")
-        .select("type, data")
-        .eq("user_id", user.id)
-        .eq("read", false);
-      const mentionsMap: Record<string, number> = {};
-      let dmsCount = 0;
-      if (notifs) {
-        notifs.forEach((n) => {
-          let data = n.data;
-          if (typeof data === 'string') {
-            try {
-              data = JSON.parse(data);
-            } catch (e) {}
-          }
-          
-          const isDm = n.type === "dm" || data?.is_dm === true;
-          if (isDm) {
-            dmsCount++;
-          } else if (
-            (n.type === "mention" || n.type === "reply" || !n.type) &&
-            data?.server_id
-          ) {
-            mentionsMap[data.server_id] =
-              (mentionsMap[data.server_id] || 0) + 1;
-          }
-        });
-      }
-      setServerMentions(mentionsMap);
-      setUnreadDMsCount(dmsCount);
+      if (cancelled) return;
+      channelsCacheRef.current = allChannels || [];
+      recomputeUnreadsFromCache(channelsCacheRef.current);
     };
 
-    fetchUnreads();
+    loadChannelsAndNotifs();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, serverIdsKey, fetchNotificationsOnly, recomputeUnreadsFromCache]);
+
+  // Recompute unread indicators purely in memory when last_read or active channel changes (0 DB queries)
+  useEffect(() => {
+    if (channelsCacheRef.current.length > 0) {
+      recomputeUnreadsFromCache(
+        channelsCacheRef.current,
+        currentUserProfile?.last_read || {},
+        selectedChannelId
+      );
+    }
+  }, [currentUserProfile?.last_read, selectedChannelId, recomputeUnreadsFromCache]);
+
+  // Stable Realtime subscription per user.id — never disconnects on channel switch or read updates
+  useEffect(() => {
+    if (!user?.id) return;
 
     const subName = `server_list_unreads_${user.id}`;
     supabase.getChannels().forEach((c) => {
@@ -224,8 +302,40 @@ export default function ServerList() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "channels" },
-        () => {
-          fetchUnreads();
+        (payload) => {
+          const ch = (payload.new as any) || (payload.old as any);
+          if (!ch?.server_id || !joinedServerIdsRef.current.has(ch.server_id)) {
+            return;
+          }
+
+          if (payload.eventType === "DELETE") {
+            channelsCacheRef.current = channelsCacheRef.current.filter(
+              (c) => c.id !== ch.id
+            );
+          } else if (payload.eventType === "INSERT" && payload.new) {
+            if (payload.new.type === "TEXT" || payload.new.type === "VOICE") {
+              const exists = channelsCacheRef.current.some((c) => c.id === ch.id);
+              channelsCacheRef.current = exists
+                ? channelsCacheRef.current.map((c) =>
+                    c.id === ch.id ? { ...c, ...payload.new } : c
+                  )
+                : [...channelsCacheRef.current, payload.new];
+            }
+          } else if (payload.eventType === "UPDATE" && payload.new) {
+            const exists = channelsCacheRef.current.some((c) => c.id === ch.id);
+            if (exists) {
+              channelsCacheRef.current = channelsCacheRef.current.map((c) =>
+                c.id === ch.id ? { ...c, ...payload.new } : c
+              );
+            } else if (
+              payload.new.type === "TEXT" ||
+              payload.new.type === "VOICE"
+            ) {
+              channelsCacheRef.current = [...channelsCacheRef.current, payload.new];
+            }
+          }
+
+          recomputeUnreadsFromCache(channelsCacheRef.current);
         }
       )
       .on(
@@ -237,7 +347,7 @@ export default function ServerList() {
           filter: `user_id=eq.${user.id}`,
         },
         () => {
-          fetchUnreads();
+          fetchNotificationsOnly();
         }
       )
       .subscribe();
@@ -261,7 +371,7 @@ export default function ServerList() {
       if (detail.allDms) {
         setUnreadDMsCount(0);
       }
-      fetchUnreads();
+      fetchNotificationsOnly();
     };
     window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
 
@@ -269,7 +379,7 @@ export default function ServerList() {
       window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
       supabase.removeChannel(sub);
     };
-  }, [user, servers, currentUserProfile?.last_read, selectedChannelId]);
+  }, [user?.id, fetchNotificationsOnly, recomputeUnreadsFromCache]);
 
   const handleCreateServer = async (name: string, iconUrl?: string) => {
     if (!user) return false;

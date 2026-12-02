@@ -619,9 +619,29 @@ export default function DMChatArea() {
     hasSeenNonBottomRef.current = false;
 
     const fetchInitialData = async () => {
-      // Fetch DM info
-      const { data: dmRow } = await supabase.from('dms').select('*').eq('id', selectedDmId).maybeSingle();
+      // Fetch DM metadata, own last_read, and recent DM messages concurrently
+      const [
+        { data: dmRow },
+        { data: myProfileData },
+        { data: messagesData },
+      ] = await Promise.all([
+        supabase.from('dms').select('*').eq('id', selectedDmId).maybeSingle(),
+        supabase.from('profiles').select('last_read').eq('id', userId).maybeSingle(),
+        supabase
+          .from('dm_messages')
+          .select('*')
+          .eq('dm_id', selectedDmId)
+          .order('created_at', { ascending: false })
+          .limit(50),
+      ]);
+
       if (isCancelled) return;
+
+      let initialLastReadTs: number | null =
+        myProfileData?.last_read?.[selectedDmId] ??
+        useAuthStore.getState().currentUserProfile?.last_read?.[selectedDmId] ??
+        null;
+
       if (dmRow) {
         setDmData(dmRow);
         dmDataRef.current = dmRow;
@@ -638,48 +658,55 @@ export default function DMChatArea() {
             status: 'online',
             is_saved_messages: true
           });
-        } else {
-          const { data: fetchedUsers } = await supabase.from('profiles').select('*').in('id', otherIds);
+        }
+
+        // Seed from cached globalProfiles immediately
+        const cachedGlobal = useAppStore.getState().globalProfiles;
+        const seededMap: Record<string, any> = {};
+        (dmRow.participants || []).forEach((pid: string) => {
+          if (cachedGlobal[pid]) seededMap[pid] = cachedGlobal[pid];
+        });
+        if (Object.keys(seededMap).length > 0) {
+          setUsersMap(seededMap);
+          if (otherIds.length > 0) {
+            const seededOthers = otherIds.map((id: string) => seededMap[id]).filter(Boolean);
+            if (seededOthers.length > 0) {
+              setOtherUsers(seededOthers);
+              setOtherUser(seededOthers[0]);
+            }
+          }
+        }
+
+        // Single profiles query for all DM participants (gives fresh avatar/status AND last_read for read receipts)
+        if (dmRow.participants && dmRow.participants.length > 0) {
+          const { data: usersData } = await supabase
+            .from('profiles')
+            .select('*')
+            .in('id', dmRow.participants);
           if (isCancelled) return;
-          if (fetchedUsers) {
-            setOtherUsers(fetchedUsers);
-            if (fetchedUsers.length > 0) {
-              setOtherUser(fetchedUsers[0]);
+          if (usersData) {
+            const uMap: Record<string, any> = {};
+            usersData.forEach(u => (uMap[u.id] = u));
+            setUsersMap(uMap);
+            useAppStore.getState().setGlobalProfiles(usersData);
+
+            if (otherIds.length > 0) {
+              const resolvedOthers = otherIds.map((id: string) => uMap[id]).filter(Boolean);
+              setOtherUsers(resolvedOthers);
+              if (resolvedOthers.length > 0) {
+                setOtherUser(resolvedOthers[0]);
+              }
+            }
+
+            const myProfile = usersData.find(u => u.id === userId);
+            if (myProfile?.last_read?.[selectedDmId]) {
+              initialLastReadTs = myProfile.last_read[selectedDmId];
             }
           }
         }
       }
 
-      let initialLastReadTs: number | null = useAuthStore.getState().currentUserProfile?.last_read?.[selectedDmId] ?? null;
-
-      // Fetch Users - Only fetch profiles for participants of this DM
-      if (dmRow && dmRow.participants && dmRow.participants.length > 0) {
-        const { data: usersData } = await supabase.from('profiles').select('*').in('id', dmRow.participants);
-        if (isCancelled) return;
-        if (usersData) {
-          const uMap: Record<string, any> = {};
-          usersData.forEach(u => uMap[u.id] = u);
-          setUsersMap(uMap);
-
-          // Get last read snapshot for this DM before opening
-          const myProfile = usersData.find(u => u.id === userId);
-          if (myProfile?.last_read?.[selectedDmId]) {
-            initialLastReadTs = myProfile.last_read[selectedDmId];
-          }
-        }
-      }
-
       setLastReadTimestamp(initialLastReadTs);
-
-      // Fetch Messages - Get NEWEST first, then reverse
-      const { data: messagesData } = await supabase
-        .from('dm_messages')
-        .select('*')
-        .eq('dm_id', selectedDmId)
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      if (isCancelled) return;
 
       if (messagesData) {
         const sortedMessages = [...messagesData].reverse();

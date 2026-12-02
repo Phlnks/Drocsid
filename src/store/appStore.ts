@@ -161,6 +161,7 @@ interface AppState {
   livekitParticipantIdentities: Set<string>; // ✅ Truth from LiveKit
   speakingUsers: Record<string, boolean>;
   globalProfiles: Record<string, any>;
+  joinedServerIds: string[];
   highlightedMessageId: string | null;
   notifications: Notification[];
   drafts: Record<string, string>;
@@ -225,6 +226,7 @@ interface AppState {
   setVoiceParticipants: (channelId: string, participants: VoiceParticipant[]) => void;
   setGlobalProfile: (profile: any) => void;
   setGlobalProfiles: (profiles: any[]) => void;
+  setJoinedServerIds: (ids: string[]) => void;
   syncVoiceParticipantsWithLiveKit: (channelId: string, identities: string[]) => void;
   setUserSpeaking: (userId: string, isSpeaking: boolean) => void;
   setRemoteSpeakers: (speakerIds: string[], localUserId?: string) => void;
@@ -285,6 +287,7 @@ export const useAppStore = create<AppState>((set) => ({
   livekitParticipantIdentities: new Set(),
   speakingUsers: {},
   globalProfiles: {},
+  joinedServerIds: [],
   highlightedMessageId: null,
   notifications: [],
   drafts: safeParse('drocsid-drafts', {}),
@@ -519,6 +522,15 @@ export const useAppStore = create<AppState>((set) => ({
       newProfiles[p.id] = p;
     });
     return { globalProfiles: newProfiles };
+  }),
+  setJoinedServerIds: (ids: string[]) => set((state) => {
+    if (
+      state.joinedServerIds.length === ids.length &&
+      ids.every((id, idx) => state.joinedServerIds[idx] === id)
+    ) {
+      return state;
+    }
+    return { joinedServerIds: ids };
   }),
   syncVoiceParticipantsWithLiveKit: (channelId, identities) => set((state) => {
     const cleanIdentities = identities.filter(id => !isTechnicalParticipant(id));

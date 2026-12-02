@@ -652,12 +652,16 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
+    let cancelled = false;
+    const relevantProfileIds = new Set<string>([user.id]);
 
     const fetchProfile = async () => {
       const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+      if (cancelled) return;
 
       if (data) {
         setCurrentUserProfile(data);
+        useAppStore.getState().setGlobalProfile(data);
 
         const updates: any = {};
         if (user.email && data.email !== user.email) {
@@ -695,42 +699,54 @@ export default function App() {
           .select()
           .maybeSingle();
 
-        if (upsertedData) setCurrentUserProfile(upsertedData);
+        if (!cancelled && upsertedData) {
+          setCurrentUserProfile(upsertedData);
+          useAppStore.getState().setGlobalProfile(upsertedData);
+        }
       }
     };
 
-    fetchProfile();
-
     const fetchRelevantProfiles = async () => {
-      const { data: memberships } = await supabase
-        .from('server_members')
-        .select('server_id')
-        .eq('user_id', user.id);
+      const [{ data: memberships }, { data: dms }] = await Promise.all([
+        supabase.from('server_members').select('server_id').eq('user_id', user.id),
+        supabase.from('dms').select('participants').contains('participants', [user.id]),
+      ]);
+      if (cancelled) return;
 
-      if (!memberships || memberships.length === 0) return;
+      const serverIds = (memberships || []).map((m) => m.server_id);
+      if (serverIds.length > 0) {
+        useAppStore.getState().setJoinedServerIds(serverIds);
+      }
 
-      const serverIds = memberships.map((m) => m.server_id);
+      const userIdsSet = new Set<string>([user.id]);
+      (dms || []).forEach((dm: any) => {
+        (dm.participants || []).forEach((pid: string) => userIdsSet.add(pid));
+      });
 
-      const { data: serverMembers } = await supabase
-        .from('server_members')
-        .select('user_id')
-        .in('server_id', serverIds);
+      if (serverIds.length > 0) {
+        const { data: serverMembers } = await supabase
+          .from('server_members')
+          .select('user_id')
+          .in('server_id', serverIds);
+        if (cancelled) return;
+        (serverMembers || []).forEach((m) => userIdsSet.add(m.user_id));
+      }
 
-      if (!serverMembers) return;
-
-      const userIds = [...new Set(serverMembers.map((m) => m.user_id))];
+      userIdsSet.forEach((id) => relevantProfileIds.add(id));
+      const userIds = Array.from(userIdsSet);
+      if (userIds.length === 0) return;
 
       const { data: profiles } = await supabase
         .from('profiles')
         .select('*')
         .in('id', userIds);
 
-      if (profiles) {
+      if (!cancelled && profiles) {
         useAppStore.getState().setGlobalProfiles(profiles);
       }
     };
 
-    fetchRelevantProfiles();
+    Promise.all([fetchProfile(), fetchRelevantProfiles()]);
 
     const channelName = `global_profiles_listener_${user.id}`;
     supabase.getChannels().forEach((c) => {
@@ -738,6 +754,22 @@ export default function App() {
         supabase.removeChannel(c);
       }
     });
+
+    const hasDisplayProfileChanged = (prev: any, next: any) => {
+      if (!prev) return true;
+      return (
+        prev.username !== next.username ||
+        prev.display_name !== next.display_name ||
+        prev.avatar_url !== next.avatar_url ||
+        prev.status !== next.status ||
+        prev.custom_status !== next.custom_status ||
+        prev.bio !== next.bio ||
+        prev.force_voice_move !== next.force_voice_move ||
+        prev.is_super_admin !== next.is_super_admin ||
+        prev.can_create_servers !== next.can_create_servers ||
+        prev.max_servers !== next.max_servers
+      );
+    };
 
     const channel = supabase
       .channel(channelName)
@@ -749,17 +781,31 @@ export default function App() {
           table: 'profiles',
         },
         (payload) => {
-          if (payload.new && Object.keys(payload.new).length > 0) {
-            useAppStore.getState().setGlobalProfile(payload.new);
+          const incoming = payload.new as any;
+          if (!incoming || !incoming.id) return;
+
+          const state = useAppStore.getState();
+          const existing = state.globalProfiles[incoming.id];
+          const isRelevant =
+            incoming.id === user.id ||
+            relevantProfileIds.has(incoming.id) ||
+            Boolean(existing);
+
+          if (!isRelevant) return;
+
+          if (incoming.id === user.id) {
+            setCurrentUserProfile((prev: any) => ({ ...prev, ...incoming }));
           }
-          if (payload.new && (payload.new as any).id === user.id) {
-            setCurrentUserProfile((prev: any) => ({ ...prev, ...payload.new }));
+
+          if (hasDisplayProfileChanged(existing, incoming)) {
+            state.setGlobalProfile(incoming);
           }
         }
       )
       .subscribe();
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
   }, [userId, setCurrentUserProfile]);

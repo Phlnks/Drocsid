@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
@@ -22,6 +22,33 @@ export default function DMSidebar() {
   const [pinnedDmIds, setPinnedDmIds] = useState<string[]>(JSON.parse(localStorage.getItem(`drocsid-pinned-dms-${user?.id}`) || '[]'));
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
 
+  const dmsRef = useRef<any[]>([]);
+  dmsRef.current = dms;
+  const knownDmIdsRef = useRef<Set<string>>(new Set());
+  const usersRef = useRef<any[]>([]);
+  usersRef.current = users;
+
+  const dmUnreadTriggerKey = useMemo(
+    () => dms.map((d) => `${d.id}:${d.last_message_at || ''}`).join('|'),
+    [dms]
+  );
+
+  const sortDmsList = useCallback((list: any[]) => {
+    return [...list].sort((a, b) => {
+      const aTime = Math.max(
+        a.last_message_at ? new Date(a.last_message_at).getTime() : 0,
+        a.updated_at ? new Date(a.updated_at).getTime() : 0,
+        a.created_at ? new Date(a.created_at).getTime() : 0
+      );
+      const bTime = Math.max(
+        b.last_message_at ? new Date(b.last_message_at).getTime() : 0,
+        b.updated_at ? new Date(b.updated_at).getTime() : 0,
+        b.created_at ? new Date(b.created_at).getTime() : 0
+      );
+      return bTime - aTime;
+    });
+  }, []);
+
   const togglePinDm = (e: React.MouseEvent, dmId: string) => {
     e.stopPropagation();
     setPinnedDmIds(prev => {
@@ -31,35 +58,74 @@ export default function DMSidebar() {
     });
   };
 
-  const fetchUnreadCounts = async (dmList: any[]) => {
+  const fetchUnreadCounts = useCallback(async (dmList: any[]) => {
     if (!user || dmList.length === 0) return;
-    
+
     try {
+      const lastReadMap = useAuthStore.getState().currentUserProfile?.last_read || {};
       const counts: Record<string, number> = {};
-      const promises = dmList.map(async (dm) => {
-        const lastRead = currentUserProfile?.last_read?.[dm.id] || 0;
-        
+      const candidateDms: any[] = [];
+
+      for (const dm of dmList) {
+        const lastRead = lastReadMap[dm.id] || 0;
         if (dm.last_message_at && new Date(dm.last_message_at).getTime() <= lastRead) {
           counts[dm.id] = 0;
-          return;
+        } else {
+          counts[dm.id] = 0;
+          candidateDms.push(dm);
         }
+      }
 
+      if (candidateDms.length === 0) {
+        setUnreadCounts(counts);
+        return;
+      }
+
+      if (candidateDms.length === 1) {
+        const targetDm = candidateDms[0];
+        const lastRead = lastReadMap[targetDm.id] || 0;
         const { count } = await supabase
           .from('dm_messages')
           .select('*', { count: 'exact', head: true })
-          .eq('dm_id', dm.id)
+          .eq('dm_id', targetDm.id)
           .neq('author_id', user.id)
           .gt('created_at', new Date(lastRead).toISOString());
-        
-        counts[dm.id] = count || 0;
-      });
+        counts[targetDm.id] = count || 0;
+        setUnreadCounts(counts);
+        return;
+      }
 
-      await Promise.all(promises);
+      // Single batched query across all candidate DMs instead of N+1 count queries
+      const minLastRead = Math.min(
+        ...candidateDms.map((dm) => lastReadMap[dm.id] || 0)
+      );
+
+      const { data: unreadRows, error } = await supabase
+        .from('dm_messages')
+        .select('dm_id, created_at')
+        .in(
+          'dm_id',
+          candidateDms.map((dm) => dm.id)
+        )
+        .neq('author_id', user.id)
+        .gt('created_at', new Date(minLastRead).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(1000);
+
+      if (error) throw error;
+
+      for (const row of unreadRows || []) {
+        const dmLastRead = lastReadMap[row.dm_id] || 0;
+        if (new Date(row.created_at).getTime() > dmLastRead) {
+          counts[row.dm_id] = (counts[row.dm_id] || 0) + 1;
+        }
+      }
+
       setUnreadCounts(counts);
     } catch (e) {
       console.error("Error fetching unread counts", e);
     }
-  };
+  }, [user]);
 
   const handleContextMenu = (e: React.MouseEvent, target: any, dmId?: string) => {
     e.preventDefault();
@@ -74,51 +140,73 @@ export default function DMSidebar() {
 
   useEffect(() => {
     if (!user) return;
+    let cancelled = false;
+
+    const resolveDmUsers = (dm: any, profilesMap: Map<string, any>) => {
+      const otherUserIds = (dm.participants || []).filter((id: string) => id !== user.id);
+      const otherUsers = otherUserIds.map((id: string) => profilesMap.get(id)).filter(Boolean);
+
+      let otherUser;
+      if (otherUsers.length > 0) {
+        otherUser = otherUsers[0];
+      } else if (
+        dm.participants.length === 1 ||
+        (dm.participants.length === 2 && dm.participants[0] === dm.participants[1])
+      ) {
+        otherUser = {
+          id: user.id,
+          username: t('friends.savedMessages'),
+          avatar_url: 'SAVED_MESSAGES_ICON',
+          status: 'online',
+          is_saved_messages: true,
+        };
+      } else {
+        otherUser = { username: 'Unknown User', avatar_url: '', status: 'offline' };
+      }
+      return { ...dm, otherUsers, otherUser };
+    };
 
     const fetchDMs = async () => {
-      const { data: dmList } = await supabase.from('dms').select('*').contains('participants', [user.id]);
-      if (dmList && dmList.length > 0) {
-        const allOtherUserIds = Array.from(new Set(dmList.flatMap(dm => dm.participants.filter((id: string) => id !== user.id))));
-        const { data: allOtherUsers } = await supabase.from('profiles').select('*').in('id', allOtherUserIds);
-        const usersMap = new Map((allOtherUsers || []).map(u => [u.id, u]));
+      const { data: dmList } = await supabase
+        .from('dms')
+        .select('*')
+        .contains('participants', [user.id]);
+      if (cancelled) return;
 
-        const resolvedDms = dmList.map((dm) => {
-          const otherUserIds = dm.participants.filter((id: string) => id !== user.id);
-          const otherUsers = otherUserIds.map((id: string) => usersMap.get(id)).filter(Boolean);
-          
-          let otherUser;
-          if (otherUsers.length > 0) {
-            otherUser = otherUsers[0];
-          } else if (dm.participants.length === 1 || (dm.participants.length === 2 && dm.participants[0] === dm.participants[1])) {
-            // Self DM / Saved Messages
-            otherUser = { 
-              id: user.id,
-              username: t('friends.savedMessages'), 
-              avatar_url: 'SAVED_MESSAGES_ICON',
-              status: 'online',
-              is_saved_messages: true
-            };
+      if (dmList && dmList.length > 0) {
+        knownDmIdsRef.current = new Set(dmList.map((d) => d.id));
+        const allOtherUserIds = Array.from(
+          new Set(dmList.flatMap((dm) => dm.participants.filter((id: string) => id !== user.id)))
+        );
+
+        const profilesMap = new Map<string, any>();
+        const globalProfiles = useAppStore.getState().globalProfiles;
+        const missingIds: string[] = [];
+
+        allOtherUserIds.forEach((id) => {
+          if (globalProfiles[id]) {
+            profilesMap.set(id, globalProfiles[id]);
           } else {
-            otherUser = { username: 'Unknown User', avatar_url: '', status: 'offline' };
+            missingIds.push(id);
           }
-          
-          return { ...dm, otherUsers, otherUser };
         });
-        resolvedDms.sort((a, b) => {
-          const aTime = Math.max(
-            a.last_message_at ? new Date(a.last_message_at).getTime() : 0,
-            a.updated_at ? new Date(a.updated_at).getTime() : 0,
-            a.created_at ? new Date(a.created_at).getTime() : 0
-          );
-          const bTime = Math.max(
-            b.last_message_at ? new Date(b.last_message_at).getTime() : 0,
-            b.updated_at ? new Date(b.updated_at).getTime() : 0,
-            b.created_at ? new Date(b.created_at).getTime() : 0
-          );
-          return bTime - aTime;
-        });
+
+        if (missingIds.length > 0) {
+          const { data: allOtherUsers } = await supabase
+            .from('profiles')
+            .select('*')
+            .in('id', missingIds);
+          if (cancelled) return;
+          (allOtherUsers || []).forEach((u) => profilesMap.set(u.id, u));
+          if (allOtherUsers && allOtherUsers.length > 0) {
+            useAppStore.getState().setGlobalProfiles(allOtherUsers);
+          }
+        }
+
+        const resolvedDms = sortDmsList(dmList.map((dm) => resolveDmUsers(dm, profilesMap)));
         setDms(resolvedDms);
       } else {
+        knownDmIdsRef.current = new Set();
         setDms([]);
         setUnreadCounts({});
       }
@@ -127,28 +215,78 @@ export default function DMSidebar() {
     fetchDMs();
 
     const channelName = `dm-changes-${user.id}`;
-    supabase.getChannels().forEach(c => {
+    supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
-    const channel = supabase.channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'dms' }, () => fetchDMs())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
-        if (payload.new.author_id !== user.id) {
-          fetchDMs();
+    const channel = supabase
+      .channel(channelName)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'dms' }, (payload) => {
+        const dm = (payload.new as any) || (payload.old as any);
+        if (!dm?.id) return;
+
+        if (payload.eventType === 'DELETE') {
+          if (!knownDmIdsRef.current.has(dm.id)) return;
+          knownDmIdsRef.current.delete(dm.id);
+          setDms((prev) => prev.filter((d) => d.id !== dm.id));
+          return;
         }
+
+        const involvesUser = Array.isArray(dm.participants)
+          ? dm.participants.includes(user.id)
+          : knownDmIdsRef.current.has(dm.id);
+
+        if (!involvesUser) return;
+
+        if (payload.eventType === 'UPDATE' && payload.new) {
+          const existing = dmsRef.current.find((d) => d.id === dm.id);
+          const sameParticipants =
+            existing &&
+            JSON.stringify(existing.participants || []) === JSON.stringify(dm.participants || []);
+
+          if (existing && sameParticipants) {
+            setDms((prev) =>
+              sortDmsList(
+                prev.map((d) => (d.id === dm.id ? { ...d, ...payload.new } : d))
+              )
+            );
+            return;
+          }
+        }
+
+        fetchDMs();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages' }, (payload) => {
+        const msg = payload.new as any;
+        if (!msg?.dm_id || !knownDmIdsRef.current.has(msg.dm_id)) return;
+
+        // Update DM's last_message_at incrementally in memory (0 fetchDMs queries)
+        setDms((prev) =>
+          sortDmsList(
+            prev.map((d) =>
+              d.id === msg.dm_id
+                ? {
+                    ...d,
+                    last_message_at: msg.created_at || new Date().toISOString(),
+                    updated_at: msg.created_at || new Date().toISOString(),
+                  }
+                : d
+            )
+          )
+        );
       })
       .subscribe();
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, sortDmsList, t]);
 
   useEffect(() => {
-    if (dms.length > 0) {
-      fetchUnreadCounts(dms);
+    if (dmsRef.current.length > 0) {
+      fetchUnreadCounts(dmsRef.current);
     }
-  }, [currentUserProfile?.last_read, dms]);
+  }, [currentUserProfile?.last_read, dmUnreadTriggerKey, fetchUnreadCounts]);
 
   useEffect(() => {
     const handleNotificationsRead = (e: Event) => {
@@ -156,7 +294,7 @@ export default function DMSidebar() {
       if (detail.allDms) {
         setUnreadCounts({});
       } else if (detail.dmId) {
-        setUnreadCounts(prev => ({ ...prev, [detail.dmId]: 0 }));
+        setUnreadCounts((prev) => ({ ...prev, [detail.dmId]: 0 }));
       }
     };
     window.addEventListener('drocsid:notifications-read', handleNotificationsRead);
@@ -167,25 +305,83 @@ export default function DMSidebar() {
 
   useEffect(() => {
     if (!user) return;
-    
-    // Fetch all users for the search list (in a real app, this would be paginated or server-side searched)
+    let cancelled = false;
+
     const fetchUsers = async () => {
-      const { data } = await supabase.from('profiles').select('id, username, display_name, avatar_url, status').neq('id', user.id);
-      if (data) setUsers(data);
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, username, display_name, avatar_url, status')
+        .neq('id', user.id);
+      if (!cancelled && data) setUsers(data);
     };
     fetchUsers();
 
     const channelName = `user-changes-${user.id}`;
-    supabase.getChannels().forEach(c => {
+    supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
-    const channel = supabase.channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-        fetchUsers();
+    const channel = supabase
+      .channel(channelName)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
+        if (payload.eventType === 'DELETE') {
+          const oldId = (payload.old as any)?.id;
+          if (!oldId || oldId === user.id) return;
+          setUsers((prev) => prev.filter((u) => u.id !== oldId));
+          return;
+        }
+
+        const incoming = payload.new as any;
+        if (!incoming?.id || incoming.id === user.id) return;
+
+        const existingUser = usersRef.current.find((u) => u.id === incoming.id);
+        const displayChanged =
+          !existingUser ||
+          existingUser.username !== incoming.username ||
+          existingUser.display_name !== incoming.display_name ||
+          existingUser.avatar_url !== incoming.avatar_url ||
+          existingUser.status !== incoming.status;
+
+        // Ignore last_read-only updates completely
+        if (!displayChanged) return;
+
+        const compactProfile = {
+          id: incoming.id,
+          username: incoming.username,
+          display_name: incoming.display_name,
+          avatar_url: incoming.avatar_url,
+          status: incoming.status,
+        };
+
+        setUsers((prev) => {
+          const exists = prev.some((u) => u.id === incoming.id);
+          if (exists) {
+            return prev.map((u) => (u.id === incoming.id ? { ...u, ...compactProfile } : u));
+          }
+          return [...prev, compactProfile];
+        });
+
+        // Incrementally sync DM sidebar avatars/names/statuses without re-fetching DMs or unread counts
+        setDms((prev) => {
+          let touched = false;
+          const next = prev.map((dm) => {
+            if (!dm.participants?.includes(incoming.id)) return dm;
+            touched = true;
+            const nextOtherUsers = (dm.otherUsers || []).map((ou: any) =>
+              ou.id === incoming.id ? { ...ou, ...compactProfile } : ou
+            );
+            const nextOtherUser =
+              dm.otherUser?.id === incoming.id
+                ? { ...dm.otherUser, ...compactProfile }
+                : dm.otherUser;
+            return { ...dm, otherUsers: nextOtherUsers, otherUser: nextOtherUser };
+          });
+          return touched ? next : prev;
+        });
       })
       .subscribe();
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
   }, [user]);
@@ -248,7 +444,10 @@ export default function DMSidebar() {
     };
     fetchPending();
 
-    const channelName = `relationship-changes-${user.id}-${Math.random().toString(36).substring(7)}`;
+    const channelName = `relationship-changes-${user.id}`;
+    supabase.getChannels().forEach((c) => {
+      if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
+    });
     const channel = supabase.channel(channelName)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'relationships' }, (payload) => {
         const rel = payload.new as any || payload.old as any;

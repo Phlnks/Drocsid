@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
@@ -51,8 +51,11 @@ export default function FriendsDashboard() {
     return () => clearTimeout(timer);
   }, [searchUsername, user]);
 
+  const participantIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!user) return;
+    let cancelled = false;
 
     const fetchData = async () => {
       // Fetch relationships
@@ -61,8 +64,8 @@ export default function FriendsDashboard() {
         .select('*')
         .contains('participants', [user.id]);
       
-      if (relsError) {
-        console.error("Error fetching relationships:", relsError);
+      if (cancelled || relsError) {
+        if (relsError) console.error("Error fetching relationships:", relsError);
         return;
       }
 
@@ -73,6 +76,7 @@ export default function FriendsDashboard() {
       relsData?.forEach(rel => {
         rel.participants.forEach((id: string) => participantIds.add(id));
       });
+      participantIdsRef.current = participantIds;
 
       if (participantIds.size > 0) {
         const { data: usersData, error: usersError } = await supabase
@@ -80,8 +84,8 @@ export default function FriendsDashboard() {
           .select('*')
           .in('id', Array.from(participantIds));
 
-        if (usersError) {
-          console.error("Error fetching profiles:", usersError);
+        if (cancelled || usersError) {
+          if (usersError) console.error("Error fetching profiles:", usersError);
           return;
         }
 
@@ -100,13 +104,34 @@ export default function FriendsDashboard() {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
     const channel = supabase.channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => fetchData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'relationships' }, () => {
-        fetchData();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
+        const incoming = payload.new as any;
+        if (!incoming?.id || !participantIdsRef.current.has(incoming.id)) return;
+        setUsersMap(prev => {
+          const existing = prev[incoming.id];
+          if (
+            existing &&
+            existing.username === incoming.username &&
+            existing.display_name === incoming.display_name &&
+            existing.avatar_url === incoming.avatar_url &&
+            existing.status === incoming.status &&
+            existing.custom_status === incoming.custom_status
+          ) {
+            return prev;
+          }
+          return { ...prev, [incoming.id]: { ...existing, ...incoming } };
+        });
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'relationships' }, (payload) => {
+        const rel = (payload.new as any) || (payload.old as any);
+        if (!rel?.participants || rel.participants.includes(user.id)) {
+          fetchData();
+        }
       })
       .subscribe();
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
   }, [user]);

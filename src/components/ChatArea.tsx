@@ -575,62 +575,62 @@ export default function ChatArea() {
     updateLastReadRef.current = updateLastRead;
 
     const fetchInitialData = async () => {
-      // Fetch Channel
-      const { data: channelData } = await supabase.from('channels').select('*').eq('id', selectedChannelId).maybeSingle();
+      // Fetch channel metadata, server, roles, all server members, own last_read, and recent messages in parallel
+      const [
+        { data: channelData },
+        { data: serverData },
+        { data: rolesData },
+        { data: membersData },
+        { data: myProfileData },
+        { data: messagesData },
+      ] = await Promise.all([
+        supabase.from('channels').select('*').eq('id', selectedChannelId).maybeSingle(),
+        supabase.from('servers').select('*').eq('id', selectedServerId).maybeSingle(),
+        supabase.from('roles').select('*').eq('server_id', selectedServerId),
+        supabase.from('server_members').select('*').eq('server_id', selectedServerId),
+        supabase.from('profiles').select('last_read').eq('id', userId).maybeSingle(),
+        supabase
+          .from('messages')
+          .select('*')
+          .eq('channel_id', selectedChannelId)
+          .order('created_at', { ascending: false })
+          .limit(50),
+      ]);
+
       if (isCancelled) return;
+
       if (channelData) setChannel(channelData);
-
-      // Fetch Server
-      const { data: serverData } = await supabase.from('servers').select('*').eq('id', selectedServerId).maybeSingle();
-      if (isCancelled) return;
       if (serverData) setServer(serverData);
-
-      // Fetch Member
-      const { data: memberData } = await supabase.from('server_members').select('*').eq('server_id', selectedServerId).eq('user_id', userId).maybeSingle();
-      if (isCancelled) return;
-      if (memberData) setCurrentUserMember(memberData);
-
-      // Fetch Roles
-      const { data: rolesData } = await supabase.from('roles').select('*').eq('server_id', selectedServerId);
-      if (isCancelled) return;
       if (rolesData) setServerRoles(rolesData);
-
-      // Fetch Members
-      const { data: membersData } = await supabase.from('server_members').select('*').eq('server_id', selectedServerId);
-      if (isCancelled) return;
-      if (membersData) setServerMembers(membersData);
-
-      let initialLastReadTs: number | null = useAuthStore.getState().currentUserProfile?.last_read?.[selectedChannelId] ?? null;
-
-      // Fetch Users - Only fetch profiles for members of this server
-      if (membersData && membersData.length > 0) {
-        const memberIds = membersData.map(m => m.user_id);
-        const { data: usersData } = await supabase.from('profiles').select('*').in('id', memberIds);
-        if (isCancelled) return;
-        if (usersData) {
-          const uMap: Record<string, any> = {};
-          usersData.forEach(u => uMap[u.id] = u);
-          setUsersMap(uMap);
-
-          // Get last read snapshot for this channel before opening
-          const myProfile = usersData.find(u => u.id === userId);
-          if (myProfile?.last_read?.[selectedChannelId]) {
-            initialLastReadTs = myProfile.last_read[selectedChannelId];
-          }
-        }
+      if (membersData) {
+        setServerMembers(membersData);
+        const myMember = membersData.find((m) => m.user_id === userId) || null;
+        if (myMember) setCurrentUserMember(myMember);
       }
 
+      const initialLastReadTs: number | null =
+        myProfileData?.last_read?.[selectedChannelId] ??
+        useAuthStore.getState().currentUserProfile?.last_read?.[selectedChannelId] ??
+        null;
       setLastReadTimestamp(initialLastReadTs);
 
-      // Fetch Messages - Get NEWEST first, then reverse
-      const { data: messagesData } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('channel_id', selectedChannelId)
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      if (isCancelled) return;
+      // Seed usersMap immediately from cached globalProfiles so messages render without waiting for another RTT
+      const memberIds = Array.from(
+        new Set([
+          ...(membersData || []).map((m) => m.user_id),
+          ...(messagesData || []).map((m) => m.author_id).filter(Boolean),
+        ])
+      );
+      const cachedGlobal = useAppStore.getState().globalProfiles;
+      if (memberIds.length > 0) {
+        const seededMap: Record<string, any> = {};
+        memberIds.forEach((id) => {
+          if (cachedGlobal[id]) seededMap[id] = cachedGlobal[id];
+        });
+        if (Object.keys(seededMap).length > 0) {
+          setUsersMap(seededMap);
+        }
+      }
 
       if (messagesData) {
         const sortedMessages = [...messagesData].reverse();
@@ -681,6 +681,21 @@ export default function ChatArea() {
       }
 
       setIsFetchingMore(false);
+
+      // Hydrate/refresh member profiles in the background without blocking chat render
+      if (memberIds.length > 0) {
+        supabase
+          .from('profiles')
+          .select('*')
+          .in('id', memberIds)
+          .then(({ data: usersData }) => {
+            if (isCancelled || !usersData) return;
+            const uMap: Record<string, any> = {};
+            usersData.forEach((u) => (uMap[u.id] = u));
+            setUsersMap(uMap);
+            useAppStore.getState().setGlobalProfiles(usersData);
+          });
+      }
     };
 
     const syncMissedMessages = async () => {
@@ -856,11 +871,19 @@ export default function ChatArea() {
          });
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload: any) => {
+        const nextProfile = payload.new;
+        if (!nextProfile?.id) return;
         setUsersMap(prev => {
-          if (prev[payload.new.id]) {
-            return { ...prev, [payload.new.id]: payload.new };
-          }
-          return prev;
+          const existing = prev[nextProfile.id];
+          if (!existing) return prev;
+          const displayChanged =
+            existing.username !== nextProfile.username ||
+            existing.display_name !== nextProfile.display_name ||
+            existing.avatar_url !== nextProfile.avatar_url ||
+            existing.status !== nextProfile.status ||
+            existing.custom_status !== nextProfile.custom_status;
+          if (!displayChanged) return prev;
+          return { ...prev, [nextProfile.id]: nextProfile };
         });
       })
       .subscribe();
