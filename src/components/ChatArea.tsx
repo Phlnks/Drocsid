@@ -1106,14 +1106,6 @@ export default function ChatArea() {
 
   const isServerOwner = server?.owner_id === user?.id;
 
-  if (!selectedChannelId) {
-    return (
-      <div className="flex-1 bg-zinc-800 flex items-center justify-center text-zinc-500">
-        Select a channel to start chatting
-      </div>
-    );
-  }
-
   let hasManageMessages = isServerOwner;
   let hasPinPermission = isServerOwner;
 
@@ -1354,6 +1346,14 @@ export default function ChatArea() {
       </div>
     </div>
   );
+
+  if (!selectedChannelId) {
+    return (
+      <div className="flex-1 bg-zinc-800 flex items-center justify-center text-zinc-500">
+        Select a channel to start chatting
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0 overflow-hidden">
