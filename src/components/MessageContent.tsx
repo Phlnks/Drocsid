@@ -1,16 +1,19 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import LinkPreview from "./ui/LinkPreview";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import UserContextMenu from "./ui/UserContextMenu";
+import { useAppStore } from "../store/appStore";
 
-const YOUTUBE_REGEX =
-  /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([^& \n<]+)(?:[^ \n<]+)?/g;
-const IMAGE_REGEX = /(https?:\/\/.*\.(?:png|jpg|jpeg|gif|webp))/gi;
-const URL_REGEX = /(https?:\/\/[^\s]+)/g;
+const CodeBlock = lazy(() => import("./ui/CodeBlock"));
+
+const REMARK_PLUGINS = [remarkGfm];
+const REHYPE_PLUGINS = [rehypeRaw];
+
+const YOUTUBE_TEST_REGEX =
+  /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([^& \n<]+)/i;
+const IMAGE_TEST_REGEX = /^https?:\/\/.*\.(?:png|jpg|jpeg|gif|webp)$/i;
 
 const Spoiler = ({ children }: { children: React.ReactNode }) => {
   const [revealed, setRevealed] = useState(false);
@@ -58,7 +61,7 @@ interface MessageContentProps {
   serverId?: string | null;
 }
 
-export default function MessageContent({
+function MessageContentInner({
   content,
   usersMap = {},
   serverId = null,
@@ -70,197 +73,232 @@ export default function MessageContent({
     y: number;
   } | null>(null);
 
-  if (!content) return null;
+  const usersMapRef = useRef(usersMap);
+  usersMapRef.current = usersMap;
 
-  // Check if content is only emojis
-  const isOnlyEmojis = () => {
+  const parsed = useMemo(() => {
+    if (!content) {
+      return {
+        emojiOnly: false,
+        youtubeIds: [] as string[],
+        imageUrls: [] as string[],
+        genericUrls: [] as string[],
+        processedContent: "",
+      };
+    }
+
     const noSpaces = content.replace(/\s/g, "");
-    if (noSpaces.length === 0) return false;
-    // Remove all emojis, variation selectors, ZWJ, and modifiers (skin tones)
-    const stripped = noSpaces.replace(
-      /[\p{Emoji_Presentation}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Emoji_Component}\uFE0F\u200D]/gu,
-      ""
-    );
-    return stripped.length === 0;
-  };
+    const emojiOnly =
+      noSpaces.length > 0 &&
+      noSpaces.replace(
+        /[\p{Emoji_Presentation}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Emoji_Component}\uFE0F\u200D]/gu,
+        ""
+      ).length === 0;
 
-  const emojiOnly = isOnlyEmojis();
+    const youtubeRegex =
+      /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([^& \n<]+)(?:[^ \n<]+)?/g;
+    const imageRegex = /(https?:\/\/.*\.(?:png|jpg|jpeg|gif|webp))/gi;
+    const urlRegex = /(https?:\/\/[^\s]+)/g;
 
-  // Extract YouTube IDs
-  const youtubeIds: string[] = [];
-  let match;
-  while ((match = YOUTUBE_REGEX.exec(content)) !== null) {
-    if (!youtubeIds.includes(match[1])) {
-      youtubeIds.push(match[1]);
-    }
-  }
-
-  // Extract Image URLs
-  const imageUrls: string[] = [];
-  while ((match = IMAGE_REGEX.exec(content)) !== null) {
-    const isMarkdownImage =
-      match.index > 1 &&
-      content.substring(match.index - 2, match.index) === "](";
-    if (!isMarkdownImage && !imageUrls.includes(match[1])) {
-      imageUrls.push(match[1]);
-    }
-  }
-
-  // Extract generic URLs for LinkPreview (excluding youtube and images)
-  const genericUrls: string[] = [];
-  while ((match = URL_REGEX.exec(content)) !== null) {
-    const isMarkdownImage =
-      match.index > 1 &&
-      content.substring(match.index - 2, match.index) === "](";
-    const url = match[1];
-    if (
-      !isMarkdownImage &&
-      !url.match(YOUTUBE_REGEX) &&
-      !url.match(IMAGE_REGEX) &&
-      !genericUrls.includes(url)
-    ) {
-      genericUrls.push(url);
-    }
-  }
-
-  // Pre-process content for mentions - handle @username and @"user name"
-  // and avoid common false positives like email addresses.
-  let processedContent = content.replace(
-    /@(?:"([^"]+)"|([a-zA-Z0-9_.\-]+))/g,
-    (match, p1, p2) => {
-      const username = p1 || p2;
-      const encodedUsername = encodeURIComponent(username);
-      return `[@${username}](https://mention.local/${encodedUsername})`;
-    }
-  );
-
-  // Pre-process spoilers: replace ||...|| with <span class="spoiler-tag">...</span>
-  processedContent = processedContent.replace(
-    /\|\|([\s\S]*?)\|\|/g,
-    '<span class="spoiler-tag">$1</span>'
-  );
-
-  const handleMentionContextMenu = (e: React.MouseEvent, username: string) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    // Try to find the user in our map
-    const decodedUsername = decodeURIComponent(username);
-    const userProfile = Object.values(usersMap).find(
-      (u) =>
-        u.username?.toLowerCase() === decodedUsername.toLowerCase() ||
-        u.display_name?.toLowerCase() === decodedUsername.toLowerCase()
-    );
-
-    if (userProfile) {
-      setContextMenu({
-        userId: userProfile.id,
-        username: userProfile.username,
-        x: e.clientX,
-        y: e.clientY,
-      });
-    }
-  };
-
-  const components = useMemo(() => ({
-    ol: ({ node, children, ...props }: any) => (
-      <ol className="list-decimal pl-5 my-1 space-y-1" {...props}>{children}</ol>
-    ),
-    ul: ({ node, children, ...props }: any) => (
-      <ul className="list-disc pl-5 my-1 space-y-1" {...props}>{children}</ul>
-    ),
-    li: ({ node, children, ...props }: any) => (
-      <li className="" {...props}>{children}</li>
-    ),
-    p: ({ node, children, ...props }: any) => (
-      <p className="my-1 whitespace-pre-wrap" {...props}>{children}</p>
-    ),
-    span: ({ node, className, children, ...props }: any) => {
-      if (className === "spoiler-tag") {
-        return <Spoiler>{children}</Spoiler>;
+    const youtubeIds: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = youtubeRegex.exec(content)) !== null) {
+      if (!youtubeIds.includes(match[1])) {
+        youtubeIds.push(match[1]);
       }
-      return <span className={className} {...props}>{children}</span>;
-    },
-    code({ node, inline, className, children, ...props }: any) {
-      const match = /language-(\w+)/.exec(className || "");
-      return !inline && match ? (
-        <div className="rounded-md overflow-hidden my-2 border border-zinc-700/50">
-          <div className="bg-zinc-800/80 px-4 py-1 text-xs text-zinc-400 font-mono flex items-center justify-between border-b border-zinc-700/50">
-            <span>{match[1]}</span>
-          </div>
-          <SyntaxHighlighter
-            {...props}
-            style={vscDarkPlus as any}
-            language={match[1]}
-            PreTag="div"
-            customStyle={{
-              margin: 0,
-              padding: "1rem",
-              background: "#1e1e1e",
-            }}
-          >
-            {String(children).replace(/\n$/, "")}
-          </SyntaxHighlighter>
-        </div>
-      ) : (
-        <code
-          {...props}
-          className={`${className} bg-zinc-800 text-indigo-300 px-1.5 py-0.5 rounded-md font-mono text-sm`}
-        >
+    }
+
+    const imageUrls: string[] = [];
+    while ((match = imageRegex.exec(content)) !== null) {
+      const isMarkdownImage =
+        match.index > 1 &&
+        content.substring(match.index - 2, match.index) === "](";
+      if (!isMarkdownImage && !imageUrls.includes(match[1])) {
+        imageUrls.push(match[1]);
+      }
+    }
+
+    const genericUrls: string[] = [];
+    while ((match = urlRegex.exec(content)) !== null) {
+      const isMarkdownImage =
+        match.index > 1 &&
+        content.substring(match.index - 2, match.index) === "](";
+      const url = match[1];
+      if (
+        !isMarkdownImage &&
+        !YOUTUBE_TEST_REGEX.test(url) &&
+        !IMAGE_TEST_REGEX.test(url) &&
+        !genericUrls.includes(url)
+      ) {
+        genericUrls.push(url);
+      }
+    }
+
+    // Pre-process content for mentions - handle @username and @"user name"
+    let processedContent = content.replace(
+      /@(?:"([^"]+)"|([a-zA-Z0-9_.\-]+))/g,
+      (_match, p1, p2) => {
+        const username = p1 || p2;
+        const encodedUsername = encodeURIComponent(username);
+        return `[@${username}](https://mention.local/${encodedUsername})`;
+      }
+    );
+
+    // Pre-process spoilers: replace ||...|| with <span class="spoiler-tag">...</span>
+    processedContent = processedContent.replace(
+      /\|\|([\s\S]*?)\|\|/g,
+      '<span class="spoiler-tag">$1</span>'
+    );
+
+    return {
+      emojiOnly,
+      youtubeIds,
+      imageUrls,
+      genericUrls,
+      processedContent,
+    };
+  }, [content]);
+
+  const components = useMemo(() => {
+    const handleMentionContextMenu = (e: React.MouseEvent, username: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const decodedUsername = decodeURIComponent(username).toLowerCase();
+      const matchUser = (u: any) =>
+        u?.username?.toLowerCase() === decodedUsername ||
+        u?.display_name?.toLowerCase() === decodedUsername;
+
+      const userProfile =
+        Object.values(usersMapRef.current).find(matchUser) ||
+        Object.values(useAppStore.getState().globalProfiles || {}).find(matchUser);
+
+      if (userProfile) {
+        setContextMenu({
+          userId: userProfile.id,
+          username: userProfile.username,
+          x: e.clientX,
+          y: e.clientY,
+        });
+      }
+    };
+
+    return {
+      ol: ({ node, children, ...props }: any) => (
+        <ol className="list-decimal pl-5 my-1 space-y-1" {...props}>
           {children}
-        </code>
-      );
-    },
-    a: ({ node, href, children, ...props }: any) => {
-      if (href?.startsWith("https://mention.local/")) {
-        const username = href.replace("https://mention.local/", "");
+        </ol>
+      ),
+      ul: ({ node, children, ...props }: any) => (
+        <ul className="list-disc pl-5 my-1 space-y-1" {...props}>
+          {children}
+        </ul>
+      ),
+      li: ({ node, children, ...props }: any) => (
+        <li className="" {...props}>
+          {children}
+        </li>
+      ),
+      p: ({ node, children, ...props }: any) => (
+        <p className="my-1 whitespace-pre-wrap" {...props}>
+          {children}
+        </p>
+      ),
+      span: ({ node, className, children, ...props }: any) => {
+        if (className === "spoiler-tag") {
+          return <Spoiler>{children}</Spoiler>;
+        }
         return (
-          <span
-            className="bg-indigo-500/30 text-indigo-300 px-1.5 py-0.5 rounded-md font-medium cursor-default hover:bg-indigo-500/40 transition-colors inline-flex items-center"
-            onContextMenu={(e) => handleMentionContextMenu(e, username)}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-          >
+          <span className={className} {...props}>
             {children}
           </span>
         );
-      }
-      return (
-        <a
-          href={href}
-          {...props}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-indigo-400 hover:underline"
-        >
-          {children}
-        </a>
-      );
-    },
-    img: ({ node, src, alt, ...props }: any) => {
-      if (alt?.startsWith("custom_emoji:")) {
+      },
+      code({ node, inline, className, children, ...props }: any) {
+        const match = /language-(\w+)/.exec(className || "");
+        if (!inline && match) {
+          const codeString = String(children).replace(/\n$/, "");
+          return (
+            <div className="rounded-md overflow-hidden my-2 border border-zinc-700/50">
+              <div className="bg-zinc-800/80 px-4 py-1 text-xs text-zinc-400 font-mono flex items-center justify-between border-b border-zinc-700/50">
+                <span>{match[1]}</span>
+              </div>
+              <Suspense
+                fallback={
+                  <pre className="m-0 p-4 bg-[#1e1e1e] text-zinc-200 font-mono text-sm overflow-x-auto">
+                    <code>{codeString}</code>
+                  </pre>
+                }
+              >
+                <CodeBlock language={match[1]} code={codeString} />
+              </Suspense>
+            </div>
+          );
+        }
+        return (
+          <code
+            {...props}
+            className={`${className || ""} bg-zinc-800 text-indigo-300 px-1.5 py-0.5 rounded-md font-mono text-sm`}
+          >
+            {children}
+          </code>
+        );
+      },
+      a: ({ node, href, children, ...props }: any) => {
+        if (href?.startsWith("https://mention.local/")) {
+          const username = href.replace("https://mention.local/", "");
+          return (
+            <span
+              className="bg-indigo-500/30 text-indigo-300 px-1.5 py-0.5 rounded-md font-medium cursor-default hover:bg-indigo-500/40 transition-colors inline-flex items-center"
+              onContextMenu={(e) => handleMentionContextMenu(e, username)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              {children}
+            </span>
+          );
+        }
+        return (
+          <a
+            href={href}
+            {...props}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-indigo-400 hover:underline"
+          >
+            {children}
+          </a>
+        );
+      },
+      img: ({ node, src, alt }: any) => {
+        if (alt?.startsWith("custom_emoji:")) {
+          return (
+            <img
+              src={src}
+              title={alt.replace("custom_emoji:", "")}
+              className="w-6 h-6 inline-block align-middle mx-0.5"
+              alt={alt.replace("custom_emoji:", "")}
+            />
+          );
+        }
         return (
           <img
             src={src}
-            title={alt.replace("custom_emoji:", "")}
-            className="w-6 h-6 inline-block align-middle mx-0.5"
-            alt={alt.replace("custom_emoji:", "")}
+            alt={alt}
+            className="rounded-md max-w-full max-h-80 object-contain"
+            referrerPolicy="no-referrer"
+            loading="lazy"
           />
         );
-      }
-      return (
-        <img
-          src={src}
-          alt={alt}
-          className="rounded-md max-w-full max-h-80 object-contain"
-          referrerPolicy="no-referrer"
-          loading="lazy"
-        />
-      );
-    },
-  }), [usersMap, serverId]);
+      },
+    };
+  }, []);
+
+  if (!content) return null;
+
+  const { emojiOnly, youtubeIds, imageUrls, genericUrls, processedContent } = parsed;
 
   return (
     <div className="flex flex-col gap-2 relative">
@@ -272,8 +310,8 @@ export default function MessageContent({
         }`}
       >
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeRaw]}
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
           components={components as any}
         >
           {processedContent}
@@ -329,3 +367,10 @@ export default function MessageContent({
     </div>
   );
 }
+
+const MessageContent = React.memo(
+  MessageContentInner,
+  (prev, next) => prev.content === next.content && prev.serverId === next.serverId
+);
+
+export default MessageContent;

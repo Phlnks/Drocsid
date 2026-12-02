@@ -1,25 +1,21 @@
-import React, { useEffect, useState, useRef, lazy, Suspense, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import clsx from 'clsx';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
 import { useInstanceStore } from '../store/instanceStore';
-import { Hash, Volume2, Volume1, VolumeX, FileIcon, Download, Pencil, Trash2, SmilePlus, Reply, ArrowDown, Users, ArrowLeft, Check, Loader2, Pin, Bell, Plus, Flag, RotateCcw } from 'lucide-react';
+import { Hash, Volume2, Volume1, VolumeX, ArrowDown, Users, ArrowLeft, Check, Pin, Bell } from 'lucide-react';
 import { format, isToday, isYesterday } from 'date-fns';
 import { fr, enUS, es } from 'date-fns/locale';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-const EmojiPicker = lazy(() => import('emoji-picker-react'));
 import MessageInput from './MessageInput';
 import VoiceParticipants from './VoiceParticipants';
-import UserAvatar from './ui/UserAvatar';
 import SearchBar from './ui/SearchBar';
 import UserProfileModal from './ui/UserProfileModal';
 import UserContextMenu from './ui/UserContextMenu';
 import MessageContextMenu from './ui/MessageContextMenu';
-import VoicePlayer from './VoicePlayer';
-import PollDisplay from './PollDisplay';
-import MessageContent from './MessageContent';
+import ChatMessageRow from './ChatMessageRow';
 import ImageModal from './ui/ImageModal';
 import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound } from '../lib/sounds';
@@ -80,9 +76,9 @@ export default function ChatArea() {
     }
   }, [editingMessageId]);
 
-  const handleEditContentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+  const handleEditContentChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setEditContent(e.target.value);
-  };
+  }, []);
 
   React.useLayoutEffect(() => {
     if (editingMessageId && editInputRef.current) {
@@ -94,6 +90,10 @@ export default function ChatArea() {
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState<string | null>(null);
   const [emojiPickerDirection, setEmojiPickerDirection] = useState<'up' | 'down'>('up');
   const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const showEmojiPickerRef = useRef(showEmojiPicker);
+  showEmojiPickerRef.current = showEmojiPicker;
+  const showFullEmojiPickerRef = useRef(showFullEmojiPicker);
+  showFullEmojiPickerRef.current = showFullEmojiPicker;
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -111,11 +111,11 @@ export default function ChatArea() {
     };
   }, [showEmojiPicker, showFullEmojiPicker]);
 
-  const handleEmojiPickerToggle = (e: React.MouseEvent, msgId: string) => {
+  const handleEmojiPickerToggle = useCallback((e: React.MouseEvent, msgId: string) => {
     e.preventDefault();
     e.stopPropagation();
     
-    if (showEmojiPicker === msgId || showFullEmojiPicker === msgId) {
+    if (showEmojiPickerRef.current === msgId || showFullEmojiPickerRef.current === msgId) {
       setShowEmojiPicker(null);
       setShowFullEmojiPicker(null);
     } else {
@@ -132,7 +132,7 @@ export default function ChatArea() {
       }
       setShowEmojiPicker(msgId);
     }
-  };
+  }, []);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [contextMenu, setContextMenu] = useState<{ userId: string, username: string, x: number, y: number } | null>(null);
@@ -195,6 +195,7 @@ export default function ChatArea() {
   }, [displayMessages, lastReadTimestamp, manualUnreadMessageId, unreadBannerDismissed, user?.id]);
 
   const firstUnreadMessage = firstUnreadIndex !== -1 ? displayMessages[firstUnreadIndex] : null;
+  const firstUnreadId = firstUnreadMessage?.id ?? null;
 
   const unreadMessagesCount = useMemo(() => {
     if (firstUnreadIndex === -1) return 0;
@@ -913,25 +914,42 @@ export default function ChatArea() {
     };
   }, [selectedChannelId, selectedServerId, userId]);
 
-  const handleDelete = async (msgId: string) => {
+  const selectedChannelIdRef = useRef(selectedChannelId);
+  selectedChannelIdRef.current = selectedChannelId;
+  const selectedServerIdRef = useRef(selectedServerId);
+  selectedServerIdRef.current = selectedServerId;
+  const editContentRef = useRef(editContent);
+  editContentRef.current = editContent;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const currentUserProfileRef = useRef(currentUserProfile);
+  currentUserProfileRef.current = currentUserProfile;
+  const usersMapRef = useRef(usersMap);
+  usersMapRef.current = usersMap;
+  const reportedMessagesRef = useRef(reportedMessages);
+  reportedMessagesRef.current = reportedMessages;
+  const mobileActionMessageIdRef = useRef(mobileActionMessageId);
+  mobileActionMessageIdRef.current = mobileActionMessageId;
+
+  const handleDelete = useCallback(async (msgId: string) => {
     try {
       const { error } = await supabase.from('messages').delete().eq('id', msgId);
       if (!error) {
         setMessages(prev => prev.filter(m => m.id !== msgId));
-        socket.emit('delete-message', { id: msgId, channelId: selectedChannelId });
+        socket.emit('delete-message', { id: msgId, channelId: selectedChannelIdRef.current });
       }
     } catch (error) {
       console.error("Error deleting message:", error);
     }
-  };
+  }, []);
 
-  const handleEditStart = (msg: any) => {
+  const handleEditStart = useCallback((msg: any) => {
     setEditingMessageId(msg.id);
     setEditContent(msg.content || '');
-  };
+  }, []);
 
-  const handleEditSave = async (msgId: string) => {
-    const trimmedContent = editContent.trim();
+  const handleEditSave = useCallback(async (msgId: string) => {
+    const trimmedContent = editContentRef.current.trim();
     if (!trimmedContent) return;
     try {
       const { data } = await supabase.from('messages').update({
@@ -947,9 +965,9 @@ export default function ChatArea() {
     } catch (error) {
       console.error("Error updating message:", error);
     }
-  };
+  }, []);
 
-  const handlePin = async (msgId: string, isPinned: boolean) => {
+  const handlePin = useCallback(async (msgId: string, isPinned: boolean) => {
     try {
       const { data } = await supabase.from('messages').update({
         is_pinned: !isPinned
@@ -962,11 +980,12 @@ export default function ChatArea() {
     } catch (error) {
       console.error("Error pinning message:", error);
     }
-  };
+  }, []);
 
-  const handleReaction = async (msgId: string, emoji: string, currentReactions: any) => {
-    if (!user) return;
-    const uid = user.id;
+  const handleReaction = useCallback(async (msgId: string, emoji: string, currentReactions: any) => {
+    const activeUser = userRef.current;
+    if (!activeUser) return;
+    const uid = activeUser.id;
     
     const reactions = { ...(currentReactions || {}) };
     const users = [...(reactions[emoji] || [])];
@@ -989,16 +1008,16 @@ export default function ChatArea() {
 
       socket.emit('message-reaction', {
         messageId: msgId,
-        channelId: selectedChannelId,
+        channelId: selectedChannelIdRef.current,
         reactions,
         isDM: false
       });
 
       if (isAdding) {
-        const targetMsg = messages.find(m => m.id === msgId);
+        const targetMsg = messagesRef.current.find(m => m.id === msgId);
         if (targetMsg && targetMsg.author_id !== uid) {
-          const authorProfile = usersMap[uid];
-          const authorName = authorProfile?.display_name || authorProfile?.username || user?.user_metadata?.username || user?.email?.split('@')[0] || 'Utilisateur';
+          const authorProfile = usersMapRef.current[uid];
+          const authorName = authorProfile?.display_name || authorProfile?.username || activeUser?.user_metadata?.username || activeUser?.email?.split('@')[0] || 'Utilisateur';
           
           const { error: notifErr } = await supabase.from('notifications').insert({
              user_id: targetMsg.author_id,
@@ -1007,8 +1026,8 @@ export default function ChatArea() {
                author_id: uid,
                author_name: authorName,
                content: emoji,
-               server_id: selectedServerId,
-               channel_id: selectedChannelId,
+               server_id: selectedServerIdRef.current,
+               channel_id: selectedChannelIdRef.current,
                message_id: msgId,
                is_dm: false
              },
@@ -1026,7 +1045,7 @@ export default function ChatArea() {
       console.error("Error updating reaction:", error);
     }
     setShowEmojiPicker(null);
-  };
+  }, []);
 
   const handleMarkMessageUnread = async (msg: any) => {
     if (!userId || !selectedChannelId || !msg?.created_at || msg._optimisticStatus) return;
@@ -1098,7 +1117,33 @@ export default function ChatArea() {
   let hasManageMessages = isServerOwner;
   let hasPinPermission = isServerOwner;
 
-  const handleContextMenu = (e: React.MouseEvent, userId: string, username: string) => {
+  const memberColorByUserId = useMemo(() => {
+    const roleColorMap = new Map<string, string>();
+    for (const role of serverRoles) {
+      if (role.color && role.color !== '#99aab5') {
+        roleColorMap.set(role.id, role.color);
+      }
+    }
+    const map = new Map<string, string>();
+    for (const member of serverMembers) {
+      if (!Array.isArray(member.roles) || member.roles.length === 0) continue;
+      for (const role of serverRoles) {
+        if (member.roles.includes(role.id)) {
+          const c = roleColorMap.get(role.id);
+          if (c) {
+            map.set(member.user_id, c);
+            break;
+          }
+        }
+      }
+    }
+    return map;
+  }, [serverMembers, serverRoles]);
+
+  const memberColorByUserIdRef = useRef(memberColorByUserId);
+  memberColorByUserIdRef.current = memberColorByUserId;
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, userId: string, username: string) => {
     e.preventDefault();
     e.stopPropagation();
     setMessageContextMenu(null);
@@ -1108,9 +1153,9 @@ export default function ChatArea() {
       x: e.clientX,
       y: e.clientY
     });
-  };
+  }, []);
 
-  const handleMessageContextMenu = (e: React.MouseEvent, msg: any) => {
+  const handleMessageContextMenu = useCallback((e: React.MouseEvent, msg: any) => {
     e.preventDefault();
     e.stopPropagation();
     setContextMenu(null);
@@ -1119,7 +1164,69 @@ export default function ChatArea() {
       x: e.clientX,
       y: e.clientY
     });
-  };
+  }, []);
+
+  const handleOpenFullEmojiPicker = useCallback((e: React.MouseEvent, msgId: string) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const windowHeight = window.innerHeight;
+    const spaceAbove = rect.top;
+    const spaceBelow = windowHeight - rect.bottom;
+    if (spaceAbove < 360 && spaceBelow > 360) {
+      setEmojiPickerDirection('down');
+    } else {
+      setEmojiPickerDirection('up');
+    }
+    setShowEmojiPicker(null);
+    setShowFullEmojiPicker(msgId);
+  }, []);
+
+  const handleCloseEmojiPickers = useCallback(() => {
+    setShowEmojiPicker(null);
+    setShowFullEmojiPicker(null);
+  }, []);
+
+  const handleEditCancel = useCallback(() => {
+    setEditingMessageId(null);
+  }, []);
+
+  const handleRetryOptimistic = useCallback((tempId: string) => {
+    if (!selectedChannelIdRef.current) return;
+    void retryOptimisticMessage({
+      channelId: selectedChannelIdRef.current,
+      tempId,
+      user: userRef.current,
+      currentUserProfile: currentUserProfileRef.current,
+      users: Object.values(usersMapRef.current),
+      onConfirmed: handleLocalMessageSent,
+      t,
+    });
+  }, [handleLocalMessageSent, t]);
+
+  const handleRemoveOptimistic = useCallback((tempId: string) => {
+    if (!selectedChannelIdRef.current) return;
+    removeOptimisticMessage(selectedChannelIdRef.current, tempId);
+  }, [removeOptimisticMessage]);
+
+  const handleTouchStartMessage = useCallback((msgId: string) => {
+    touchTimerRef.current = setTimeout(() => {
+      setMobileActionMessageId(msgId);
+    }, 500);
+  }, []);
+
+  const handleTouchEndOrMoveMessage = useCallback(() => {
+    if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+  }, []);
+
+  const handleClickMessage = useCallback((msgId: string) => {
+    if (mobileActionMessageIdRef.current && mobileActionMessageIdRef.current !== msgId) {
+      setMobileActionMessageId(null);
+    }
+  }, []);
+
+  const unknownUserLabel = t('chatArea.unknownUser');
+  const getReactionTooltip = useCallback((userIds: string[]) => {
+    return userIds.map((uid) => usersMapRef.current[uid]?.username || unknownUserLabel).join(', ');
+  }, [unknownUserLabel]);
 
   if (currentUserMember && Array.isArray(currentUserMember.roles)) {
     if (currentUserMember.roles.includes('owner')) {
@@ -1176,21 +1283,12 @@ export default function ChatArea() {
 
   const getUserData = (userId: string, fallbackName: string, fallbackAvatar: string) => {
     const u = usersMap[userId];
-    const member = serverMembers.find(m => m.user_id === userId);
-    
-    let color = '#f4f4f5'; // zinc-100
-    if (member && Array.isArray(member.roles) && member.roles.length > 0) {
-      const userRoles = serverRoles.filter(r => member.roles.includes(r.id));
-      const roleWithColor = userRoles.find(r => r.color && r.color !== '#99aab5');
-      if (roleWithColor) color = roleWithColor.color;
-    }
-    
     return {
       username: u?.username || fallbackName || 'User',
       avatarUrl: u?.avatar_url || fallbackAvatar || '',
       status: u?.status || 'offline',
       bio: u?.bio || '',
-      color
+      color: memberColorByUserId.get(userId) || '#f4f4f5'
     };
   };
 
@@ -1202,8 +1300,8 @@ export default function ChatArea() {
     return format(date, appSettings.dateFormat, { locale: dateLocale });
   };
 
-  const handleReport = async (msg: any) => {
-    if (reportedMessages[msg.id]) return;
+  const handleReport = useCallback(async (msg: any) => {
+    if (reportedMessagesRef.current[msg.id]) return;
     
     const reason = prompt(t('reports.reasonPrompt'));
     if (!reason || !reason.trim()) return;
@@ -1211,7 +1309,8 @@ export default function ChatArea() {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       
-      const authorData = getUserData(msg.author_id, msg.profiles?.username, msg.profiles?.avatar_url);
+      const u = usersMapRef.current[msg.author_id];
+      const authorName = u?.username || msg.profiles?.username || 'User';
 
       let baseUrl = useInstanceStore.getState().getCurrentInstance()?.socketUrl || window.location.origin;
       if (baseUrl.includes('file://') || baseUrl.includes('drocsid://')) baseUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
@@ -1224,10 +1323,10 @@ export default function ChatArea() {
         },
         body: JSON.stringify({ 
           messageId: msg.id, 
-          serverId: selectedServerId, 
+          serverId: selectedServerIdRef.current, 
           reason,
           content: msg.content,
-          authorName: authorData.username
+          authorName
         })
       });
       if (!res.ok) {
@@ -1240,7 +1339,7 @@ export default function ChatArea() {
     } catch (e: any) {
       addNotification(t('reports.reportError') + e.message, "error");
     }
-  };
+  }, [addNotification, t]);
 
 
   const MessageSkeleton = () => (
@@ -1461,515 +1560,79 @@ export default function ChatArea() {
                     !!msg.reply_to;
                     
                   const showDaySeparator = !prevMsg || format(new Date(prevMsg.created_at), 'yyyy-MM-dd') !== format(new Date(msg.created_at), 'yyyy-MM-dd');
-                  const showNewSeparator = idx === firstUnreadIndex;
-
-                  const optimisticStatus = msg._optimisticStatus as 'sending' | 'failed' | undefined;
-                  const optimisticError = msg._optimisticError as string | undefined;
+                  const showNewSeparator = firstUnreadId !== null && msg.id === firstUnreadId;
 
                   const isMessageAuthor = msg.author_id === user?.id;
                   const canDelete = isMessageAuthor || hasManageMessages;
                   
                   const userData = getUserData(msg.author_id, msg.author_name, msg.author_avatar);
                   const repliedMsg = msg.reply_to
-                    ? (messagesById.get(msg.reply_to) ?? repliedMessagesMap[msg.reply_to])
+                    ? (messagesById.get(msg.reply_to) ?? repliedMessagesMap[msg.reply_to] ?? null)
+                    : null;
+                  const replyUserData = repliedMsg
+                    ? getUserData(repliedMsg.author_id, repliedMsg.author_name, repliedMsg.author_avatar)
                     : null;
                   const isReplyDeleted = Boolean(msg.reply_to && repliedMessagesMap[msg.reply_to] === null);
+                  const activePickerMode =
+                    showFullEmojiPicker === msg.id ? 'full' : showEmojiPicker === msg.id ? 'quick' : null;
+                  const isEditingThis = editingMessageId === msg.id;
 
                   return (
-                    <div className="flex flex-col">
-                      {showDaySeparator && (
-                        <div className="flex items-center gap-4 my-6 px-4">
-                          <div className="h-[1px] flex-1 bg-zinc-700/50"></div>
-                          <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider bg-zinc-800 px-2">
-                            {getDayLabel(new Date(msg.created_at))}
-                          </span>
-                          <div className="h-[1px] flex-1 bg-zinc-700/50"></div>
-                        </div>
-                      )}
-
-                      {showNewSeparator && (
-                        <div className="flex items-center gap-2 my-4 px-4">
-                          <div className="h-[1px] flex-1 bg-red-500/50"></div>
-                          <span className="text-[10px] font-bold text-red-500 uppercase tracking-widest bg-zinc-800 px-2 flex items-center gap-1">
-                            <Bell className="w-3 h-3" /> {t('chatArea.newMessages')}
-                          </span>
-                          <div className="h-[1px] flex-2 bg-red-500/50"></div>
-                        </div>
-                      )}
-
-                      <motion.div 
-                        initial={{ opacity: 0, x: -10 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ 
-                          type: "spring",
-                          stiffness: 400,
-                          damping: 30
-                        }}
-                        className="px-4 pb-0.5"
-                      >
-                        <div 
-                          key={msg.id} 
-                          id={`message-${msg.id}`}
-                          onContextMenu={(e) => {
-                            if (!optimisticStatus) handleMessageContextMenu(e, msg);
-                          }}
-                          className={clsx(
-                            "relative group flex flex-col px-2 pr-2 md:pr-24 py-0.5 -mx-2 rounded transition-colors duration-300",
-                            showHeader && !showDaySeparator && idx !== 0 && "mt-3",
-                            optimisticStatus === 'sending' && "opacity-70",
-                            optimisticStatus === 'failed' && "bg-red-500/10 border border-red-500/30",
-                            highlightedMessageId === msg.id
-                              ? "bg-indigo-500/25 ring-2 ring-indigo-400/70 shadow-[0_0_20px_rgba(99,102,241,0.18)]"
-                              : mobileActionMessageId === msg.id
-                              ? "bg-zinc-700/50 md:bg-transparent md:hover:bg-zinc-700/30"
-                              : !optimisticStatus && "md:hover:bg-zinc-700/30"
-                          )}
-                          onTouchStart={() => {
-                            if (optimisticStatus) return;
-                            touchTimerRef.current = setTimeout(() => {
-                              setMobileActionMessageId(msg.id);
-                            }, 500);
-                          }}
-                          onTouchEnd={() => {
-                            if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
-                          }}
-                          onTouchMove={() => {
-                            if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
-                          }}
-                          onClick={() => {
-                            if (mobileActionMessageId && mobileActionMessageId !== msg.id) {
-                              setMobileActionMessageId(null);
-                            }
-                          }}
-                        >
-              {repliedMsg ? (
-                <div 
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    scrollToMessage(repliedMsg.id);
-                  }}
-                  className="flex items-center gap-2 text-xs text-zinc-400 mb-1 ml-12 relative cursor-pointer hover:text-zinc-200 group/reply before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-600 before:rounded-tl-md"
-                >
-                  {(() => {
-                    const rData = getUserData(repliedMsg.author_id, repliedMsg.author_name, repliedMsg.author_avatar);
-                    return (
-                      <>
-                        <UserAvatar user={rData} size="xs" showStatus={false} />
-                        <span className="font-medium group-hover/reply:underline" style={{ color: rData.color }}>@{rData.username}</span>
-                      </>
-                    );
-                  })()}
-                  <span className="truncate max-w-md opacity-80">
-                    {repliedMsg.content || (repliedMsg.attachments?.length ? `[${t('chatArea.attachedFile', 'Fichier joint')}]` : '')}
-                  </span>
-                </div>
-              ) : isReplyDeleted && (
-                <div className="flex items-center gap-2 text-xs text-zinc-500 italic mb-1 ml-12 relative before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-700 before:rounded-tl-md">
-                  <span>{t('chatArea.originalMessageDeleted', "Message d'origine supprimé")}</span>
-                </div>
-              )}
-              
-              <div className="flex gap-4">
-                {showHeader ? (
-                  <div 
-                    className="mt-0.5 cursor-pointer"
-                    onClick={() => setSelectedUser({ id: msg.author_id, ...userData })}
-                    onContextMenu={(e) => handleContextMenu(e, msg.author_id, userData.username)}
-                  >
-                    <UserAvatar user={userData} size="lg" showStatus={false} />
-                  </div>
-                ) : (
-                  <div className={clsx("w-10 flex-shrink-0 text-xs text-zinc-500 text-center pt-1 flex items-center justify-center gap-1", mobileActionMessageId === msg.id ? "opacity-100 md:opacity-0 md:group-hover:opacity-100" : "opacity-0 md:group-hover:opacity-100")}>
-                    {format(new Date(msg.created_at), appSettings.timeFormat)}
-                  </div>
-                )}
-                
-                <div className="flex-1 min-w-0">
-                  {showHeader && (
-                    <div className="flex items-baseline gap-2 mb-1">
-                      <span 
-                        className="font-medium cursor-pointer hover:underline" 
-                        style={{ color: userData.color }}
-                        onClick={() => setSelectedUser({ id: msg.author_id, ...userData })}
-                        onContextMenu={(e) => handleContextMenu(e, msg.author_id, userData.username)}
-                      >
-                        {userData.username}
-                      </span>
-                      <span className="text-xs text-zinc-400 flex items-center gap-1">
-                        {isToday(new Date(msg.created_at)) 
-                          ? `${t('chatArea.today')} ${format(new Date(msg.created_at), appSettings.timeFormat)}`
-                          : isYesterday(new Date(msg.created_at))
-                          ? `${t('chatArea.yesterday')} ${format(new Date(msg.created_at), appSettings.timeFormat)}`
-                          : format(new Date(msg.created_at), `${appSettings.dateFormat} ${appSettings.timeFormat}`)}
-                        {optimisticStatus === 'sending' && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-indigo-300 ml-1">
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            <span>{t('chatArea.sending', 'Envoi...')}</span>
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  
-                  {editingMessageId === msg.id ? (
-                    <div className="mt-1">
-                      <textarea 
-                        ref={editInputRef}
-                        value={editContent}
-                        onChange={handleEditContentChange}
-                        className="w-full bg-zinc-900 text-zinc-100 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none max-h-[300px] overflow-y-auto leading-snug"
-                        maxLength={2000}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            handleEditSave(msg.id);
-                          }
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setEditingMessageId(null);
-                          }
-                        }}
-                      />
-                      <div className="text-xs text-zinc-400 mt-1">
-                        {t('chatArea.editInstructions')}
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      {msg.content && (
-                        <div className="text-zinc-300 break-words whitespace-pre-wrap">
-                          <MessageContent content={msg.content} usersMap={usersMap} serverId={selectedServerId} />
-                          {msg.is_edited && <span className="text-[10px] text-zinc-500 ml-2">{t('chatArea.edited')}</span>}
-                        </div>
-                      )}
-                      {msg.attachments && Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
-                        <div className="flex flex-wrap gap-2 mt-2 items-start">
-                          {msg.attachments.map((attachment: any, i: number) => {
-                            let renderType = attachment.type || '';
-                            
-                            // Normalize standard mime types or generic strings
-                            if (renderType.startsWith('image/') || renderType === 'image') {
-                              renderType = 'image';
-                            } else if (renderType.startsWith('audio/') || renderType.startsWith('voice/') || renderType === 'audio' || renderType === 'voice') {
-                              renderType = 'audio';
-                            } else if (renderType.startsWith('video/') || renderType === 'video') {
-                              renderType = 'video';
-                            }
-                            
-                            // Fallback checking by filename or URL extension if the type is still generic or not recognized
-                            if (!['image', 'audio', 'video', 'voice', 'poll'].includes(renderType)) {
-                              const url = attachment.url || '';
-                              const name = attachment.name || '';
-                              const isAudio = /\.(m4a|mp3|wav|ogg|aac|flac|opus|amr|3gp|caf|m4r)(\?.*)?$/i.test(url) || /\.(m4a|mp3|wav|ogg|aac|flac|opus|amr|3gp|caf|m4r)$/i.test(name);
-                              const isImage = /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)(\?.*)?$/i.test(url) || /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)$/i.test(name);
-                              const isVideo = /\.(mp4|webm|mov|mkv|avi|3gp|m4v)(\?.*)?$/i.test(url) || /\.(mp4|webm|mov|mkv|avi|3gp|m4v)$/i.test(name);
-                              
-                              if (isAudio) {
-                                renderType = 'audio';
-                              } else if (isImage) {
-                                renderType = 'image';
-                              } else if (isVideo) {
-                                renderType = 'video';
-                              } else {
-                                renderType = 'file';
-                              }
-                            }
-
-                            const isMultiple = msg.attachments.length > 1;
-                            const wrapperClass =
-                              renderType === 'poll'
-                                ? 'w-full max-w-md'
-                                : renderType === 'file' || renderType === 'audio' || renderType === 'voice'
-                                ? 'w-full max-w-sm'
-                                : '';
-                            
-                            return (
-                            <div key={i} className={wrapperClass}>
-                              {renderType === 'image' && attachment.url ? (
-                                <div 
-                                  className={attachment._isLocalPreview
-                                    ? 'cursor-pointer inline-block rounded-md'
-                                    : `cursor-pointer inline-block ${isMultiple ? 'min-h-[140px] min-w-[140px]' : 'min-h-[200px] min-w-[200px]'} bg-zinc-900/50 rounded-md animate-pulse`}
-                                  onClick={() => setPreviewImage(attachment.url)}
-                                >
-                                  <img 
-                                    src={attachment.url} 
-                                    alt={attachment.name || "Attachment"} 
-                                    className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md object-contain hover:opacity-90 transition-opacity`}
-                                    loading="lazy"
-                                    onLoad={(e) => {
-                                      const target = e.target as HTMLImageElement;
-                                      target.parentElement?.classList.remove('animate-pulse', 'min-h-[140px]', 'min-w-[140px]', 'min-h-[200px]', 'min-w-[200px]', 'bg-zinc-900/50');
-                                    }}
-                                  />
-                                </div>
-                              ) : renderType === 'video' && attachment.url ? (
-                                <video 
-                                  src={attachment.url} 
-                                  controls 
-                                  className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md bg-zinc-900/50 outline-none hover:ring-2 hover:ring-indigo-500/50 transition-all`}
-                                />
-                              ) : (renderType === 'audio' || renderType === 'voice') && attachment.url ? (
-                                <VoicePlayer url={attachment.url} filename={attachment.name} />
-                              ) : renderType === 'poll' ? (
-                                <PollDisplay 
-                                  messageId={msg.id} 
-                                  pollData={attachment.data} 
-                                  isDM={false}
-                                  isAuthor={msg.author_id === user?.id}
-                                />
-                              ) : attachment.url ? (
-                                <a 
-                                  href={attachment.url} 
-                                  target="_blank" 
-                                  rel="noopener noreferrer"
-                                  download={attachment.name || true}
-                                  className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm hover:bg-zinc-900 transition-colors border border-zinc-700"
-                                >
-                                  <div className="bg-indigo-500/20 p-2 rounded shrink-0">
-                                    <FileIcon className="w-6 h-6 text-indigo-400" />
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <div className="text-sm font-medium text-zinc-200 truncate">
-                                      {attachment.name || t('chatArea.attachedFile')}
-                                    </div>
-                                    <div className="text-xs text-zinc-500">
-                                      {attachment.size ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB' : t('chatArea.unknown')}
-                                    </div>
-                                  </div>
-                                  <Download className="w-5 h-5 text-zinc-400 shrink-0" />
-                                </a>
-                              ) : (
-                                <div className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm border border-zinc-700/80">
-                                  <div className="bg-indigo-500/20 p-2 rounded shrink-0">
-                                    <FileIcon className="w-6 h-6 text-indigo-400" />
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <div className="text-sm font-medium text-zinc-200 truncate">
-                                      {attachment.name || t('chatArea.attachedFile')}
-                                    </div>
-                                    <div className="text-xs text-zinc-500">
-                                      {attachment.size ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB' : t('chatArea.unknown')}
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                        </div>
-                      )}
-
-                      {/* Reactions Display */}
-                      {msg.reactions && Object.keys(msg.reactions).length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-2">
-                          {Object.entries(msg.reactions).map(([emoji, users]: [string, any]) => {
-                            if (!Array.isArray(users) || users.length === 0) return null;
-                            const hasReacted = users.includes(user?.id);
-                            const reactionUsernames = users.map((uid: string) => usersMap[uid]?.username || t('chatArea.unknownUser')).join(', ');
-                            return (
-                              <button
-                                key={emoji}
-                                onClick={() => handleReaction(msg.id, emoji, msg.reactions)}
-                                title={reactionUsernames}
-                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-base font-medium transition-colors ${hasReacted ? 'bg-indigo-500/30 text-indigo-300 border border-indigo-500/50' : 'bg-zinc-700/50 text-zinc-300 border border-transparent hover:bg-zinc-700'}`}
-                              >
-                                <span>{emoji}</span>
-                                <span>{users.length}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {!showHeader && optimisticStatus === 'sending' && (
-                        <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-300">
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>{t('chatArea.sending', 'Envoi...')}</span>
-                        </div>
-                      )}
-
-                      {optimisticStatus === 'failed' && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-red-400">
-                          <span>{optimisticError || t('chatArea.sendFailed', "Échec de l'envoi")}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void retryOptimisticMessage({
-                                channelId: selectedChannelId!,
-                                tempId: msg.id,
-                                user,
-                                currentUserProfile,
-                                users: Object.values(usersMap),
-                                onConfirmed: handleLocalMessageSent,
-                                t,
-                              });
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 font-semibold transition-colors"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            {t('chatArea.retrySend', 'Réessayer')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeOptimisticMessage(selectedChannelId!, msg.id);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-700/60 hover:bg-zinc-700 text-zinc-300 transition-colors"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            {t('chatArea.deleteFailed', 'Supprimer')}
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Action Menu */}
-                {!editingMessageId && !optimisticStatus && (
-                  <div 
-                    className={clsx(
-                      "absolute right-4 -top-3 transition-opacity bg-zinc-800 border border-zinc-700 rounded-md shadow-sm flex items-center overflow-visible z-10",
-                      (showEmojiPicker === msg.id || showFullEmojiPicker === msg.id) ? "opacity-100 ring-2 ring-indigo-500/30" : 
-                      mobileActionMessageId === msg.id ? "opacity-100 ring-1 ring-zinc-600 shadow-md md:opacity-0 md:group-hover:opacity-100" :
-                      "opacity-0 md:group-hover:opacity-100"
-                    )}
-                  >
-                    <div className="relative" ref={(showEmojiPicker === msg.id || showFullEmojiPicker === msg.id) ? emojiPickerRef : null}>
-                      <button 
-                        onClick={(e) => handleEmojiPickerToggle(e, msg.id)}
-                        className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors rounded-l-md"
-                        title={t('chatArea.addReaction')}
-                      >
-                        <SmilePlus className="w-4 h-4" />
-                      </button>
-                      
-                      {/* Quick Reaction Bar */}
-                      {showEmojiPicker === msg.id && (
-                        <div className={`absolute right-0 z-50 shadow-xl ring-1 ring-zinc-700 rounded-lg overflow-hidden flex items-center bg-zinc-800 p-1 ${emojiPickerDirection === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'}`}>
-                          {['👍', '❤️', '😂', '😮', '😢', '🙏'].map(emoji => (
-                            <button
-                              key={emoji}
-                              onClick={() => {
-                                handleReaction(msg.id, emoji, msg.reactions);
-                                setShowEmojiPicker(null);
-                              }}
-                              className="p-2 hover:bg-zinc-700 rounded text-xl transition-transform hover:scale-110"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                          <div className="w-px h-6 bg-zinc-700 mx-1"></div>
-                          <button 
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const windowHeight = window.innerHeight;
-                              const spaceAbove = rect.top;
-                              const spaceBelow = windowHeight - rect.bottom;
-                              if (spaceAbove < 360 && spaceBelow > 360) {
-                                setEmojiPickerDirection('down');
-                              } else {
-                                setEmojiPickerDirection('up');
-                              }
-                              setShowEmojiPicker(null);
-                              setShowFullEmojiPicker(msg.id);
-                            }}
-                            className="p-2 hover:bg-zinc-700 rounded text-zinc-400 hover:text-zinc-200 transition-colors"
-                            title={t('chatArea.moreEmojis')}
-                          >
-                            <Plus className="w-5 h-5" />
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Full Emoji Picker */}
-                      {showFullEmojiPicker === msg.id && (
-                        <div className={`absolute right-0 z-50 shadow-xl ring-1 ring-zinc-700 rounded-lg overflow-hidden ${emojiPickerDirection === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'}`}>
-                          <Suspense fallback={<div className="w-[250px] h-[300px] bg-zinc-800 rounded-lg flex items-center justify-center"><Loader2 className="w-6 h-6 text-indigo-500 animate-spin" /></div>}>
-                            <EmojiPicker 
-                              theme={'dark' as any} 
-                              onEmojiClick={(emojiData: any) => {
-                                handleReaction(msg.id, emojiData.emoji, msg.reactions);
-                                setShowFullEmojiPicker(null);
-                              }}
-                              lazyLoadEmojis={true}
-                              height={350}
-                              width={280}
-                              searchPlaceholder={t('chatArea.searchPlaceholder')}
-                              skinTonesDisabled={true}
-                              previewConfig={{ showPreview: false }}
-                              style={{ '--epr-emoji-size': '22px' } as any}
-                            />
-                          </Suspense>
-                        </div>
-                      )}
-                    </div>
-                    
-                    <button 
-                      onClick={() => setReplyingTo(msg)}
-                      className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors"
-                      title={t('chatArea.replyingTo')}
-                    >
-                      <Reply className="w-4 h-4" />
-                    </button>
-
-                    {hasPinPermission && (
-                      <button 
-                        onClick={() => handlePin(msg.id, msg.is_pinned)}
-                        className={`p-1.5 hover:bg-zinc-700 transition-colors ${msg.is_pinned ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-200'}`}
-                        title={msg.is_pinned ? t('chatArea.cancel') : t('chatArea.pinMessage')}
-                      >
-                        <Pin className="w-4 h-4" />
-                      </button>
-                    )}
-                    
-                    {isMessageAuthor && (
-                      <button 
-                        onClick={() => handleEditStart(msg)}
-                        className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors"
-                        title={t('chatArea.editMessage')}
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                    )}
-                    {!isMessageAuthor && (
-                      <button 
-                        onClick={() => handleReport(msg)}
-                        className={clsx(
-                          "p-1.5 transition-colors",
-                          reportedMessages[msg.id] ? "text-emerald-400 cursor-default" : "text-zinc-400 hover:text-amber-400 hover:bg-zinc-700"
-                        )}
-                        title={
-                          reportedMessages[msg.id] === 'resolved' ? t('reports.status.resolved') : 
-                          reportedMessages[msg.id] === 'dismissed' ? t('reports.status.dismissed') : 
-                          reportedMessages[msg.id] === 'pending' ? t('reports.status.pending') : 
-                          t('reports.report')
-                        }
-                      >
-                        <Flag className="w-4 h-4" />
-                      </button>
-                    )}
-                    {canDelete && (
-                      <button 
-                        onClick={() => handleDelete(msg.id)}
-                        className="p-1.5 text-red-400 hover:text-red-300 hover:bg-zinc-700 transition-colors rounded-r-md"
-                        title={t('chatArea.deleteMessage')}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        );
-      }}
-    />
+                    <ChatMessageRow
+                      msg={msg}
+                      isFirst={idx === 0}
+                      showHeader={showHeader}
+                      showDaySeparator={showDaySeparator}
+                      dayLabel={showDaySeparator ? getDayLabel(new Date(msg.created_at)) : null}
+                      showNewSeparator={showNewSeparator}
+                      userData={userData}
+                      repliedMsg={repliedMsg}
+                      replyUserData={replyUserData}
+                      isReplyDeleted={isReplyDeleted}
+                      currentUserId={user?.id}
+                      isMessageAuthor={isMessageAuthor}
+                      canDelete={canDelete}
+                      hasPinPermission={hasPinPermission}
+                      isHighlighted={highlightedMessageId === msg.id}
+                      isEditing={isEditingThis}
+                      editContent={isEditingThis ? editContent : ''}
+                      editInputRef={editInputRef}
+                      isMobileActionActive={mobileActionMessageId === msg.id}
+                      activePickerMode={activePickerMode}
+                      emojiPickerDirection={activePickerMode ? emojiPickerDirection : 'up'}
+                      emojiPickerRef={emojiPickerRef}
+                      reportStatus={reportedMessages[msg.id]}
+                      selectedServerId={selectedServerId}
+                      usersMap={usersMap}
+                      dateFormat={appSettings.dateFormat}
+                      timeFormat={appSettings.timeFormat}
+                      onMessageContextMenu={handleMessageContextMenu}
+                      onAuthorContextMenu={handleContextMenu}
+                      onSelectUser={setSelectedUser}
+                      onScrollToMessage={scrollToMessage}
+                      onEmojiPickerToggle={handleEmojiPickerToggle}
+                      onOpenFullEmojiPicker={handleOpenFullEmojiPicker}
+                      onCloseEmojiPickers={handleCloseEmojiPickers}
+                      onReaction={handleReaction}
+                      onReply={setReplyingTo}
+                      onPin={handlePin}
+                      onEditStart={handleEditStart}
+                      onEditChange={handleEditContentChange}
+                      onEditSave={handleEditSave}
+                      onEditCancel={handleEditCancel}
+                      onReport={handleReport}
+                      onDelete={handleDelete}
+                      onPreviewImage={setPreviewImage}
+                      onRetryOptimistic={handleRetryOptimistic}
+                      onRemoveOptimistic={handleRemoveOptimistic}
+                      onTouchStartMessage={handleTouchStartMessage}
+                      onTouchEndOrMoveMessage={handleTouchEndOrMoveMessage}
+                      onClickMessage={handleClickMessage}
+                      getReactionTooltip={getReactionTooltip}
+                    />
+                  );
+                }}
+              />
   )}
 
       <div className="relative z-10 bg-zinc-800">

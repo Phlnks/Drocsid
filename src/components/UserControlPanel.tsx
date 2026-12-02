@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Settings, Database, Shield, AudioLines } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore } from '../store/authStore';
@@ -8,7 +8,8 @@ import { useTranslation } from 'react-i18next';
 import UserAvatar from './ui/UserAvatar';
 import UserSettingsModal from './ui/UserSettingsModal';
 import { InstanceSettingsModal } from './InstanceSettingsModal';
-import SuperAdminModal from './ui/SuperAdminModal';
+
+const SuperAdminModal = lazy(() => import('./ui/SuperAdminModal'));
 
 export default function UserControlPanel() {
   const { t } = useTranslation();
@@ -116,10 +117,14 @@ export default function UserControlPanel() {
         isOpen={isInstanceSettingsOpen}
         onClose={() => setIsInstanceSettingsOpen(false)}
       />
-      <SuperAdminModal
-        isOpen={isSuperAdminOpen}
-        onClose={() => setIsSuperAdminOpen(false)}
-      />
+      {currentUserProfile?.is_super_admin && isSuperAdminOpen && (
+        <Suspense fallback={null}>
+          <SuperAdminModal
+            isOpen={isSuperAdminOpen}
+            onClose={() => setIsSuperAdminOpen(false)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }
