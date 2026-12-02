@@ -25,13 +25,16 @@ import PromptModal from "./ui/PromptModal";
 import socket from "../lib/socket";
 import PollModal from "./PollModal";
 import { useTranslation } from "react-i18next";
-import { formatStorageUploadError } from "../lib/uploadUtils";
 import { useEscapeKey } from "../lib/useEscapeKey";
+import GifPicker from "./GifPicker";
+import {
+  detectAttachmentKind,
+  sendMessageOptimistic,
+  type AttachmentKind,
+} from "../lib/sendMessage";
 
 const MAX_PENDING_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
-
-type AttachmentKind = "image" | "video" | "audio" | "file";
 
 interface PendingAttachment {
   id: string;
@@ -39,17 +42,6 @@ interface PendingAttachment {
   kind: AttachmentKind;
   previewUrl: string | null;
 }
-
-const detectAttachmentKind = (file: File): AttachmentKind => {
-  const isAudioExt = /\.(m4a|mp3|wav|ogg|aac|flac|opus)$/i.test(file.name);
-  const isVideoExt = /\.(mp4|webm|mov|mkv|avi|3gp|m4v)$/i.test(file.name);
-  const isImageExt = /\.(png|jpg|jpeg|gif|webp|bmp|heic|tiff|svg)$/i.test(file.name);
-
-  if (file.type.startsWith("image/") || isImageExt) return "image";
-  if (file.type.startsWith("video/") || isVideoExt) return "video";
-  if (file.type.startsWith("audio/") || isAudioExt) return "audio";
-  return "file";
-};
 
 const formatFileSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -62,72 +54,6 @@ const formatTime = (seconds: number) => {
   const secs = seconds % 60;
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 };
-
-const fileToBase64 = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = (error) => reject(error);
-  });
-};
-
-const processImageForSupabase = async (file: File): Promise<string> => {
-  const MAX_FILE_SIZE = 700 * 1024;
-
-  if (file.size <= MAX_FILE_SIZE) {
-    return await fileToBase64(file);
-  }
-
-  if (file.type === "image/gif") {
-    throw new Error("GIF_TOO_LARGE");
-  }
-
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = (event) => {
-      const img = new Image();
-      img.src = event.target?.result as string;
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const MAX_WIDTH = 1200;
-        const MAX_HEIGHT = 1200;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height) {
-          if (width > MAX_WIDTH) {
-            height *= MAX_WIDTH / width;
-            width = MAX_WIDTH;
-          }
-        } else {
-          if (height > MAX_HEIGHT) {
-            width *= MAX_HEIGHT / height;
-            height = MAX_HEIGHT;
-          }
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        ctx?.drawImage(img, 0, 0, width, height);
-
-        const compressedBase64 = canvas.toDataURL("image/jpeg", 0.85);
-
-        if (compressedBase64.length > 1000000) {
-          reject(new Error("IMAGE_STILL_TOO_LARGE"));
-        } else {
-          resolve(compressedBase64);
-        }
-      };
-      img.onerror = (error) => reject(error);
-    };
-    reader.onerror = (error) => reject(error);
-  });
-};
-
-import GifPicker from "./GifPicker";
 
 interface MessageInputProps {
   channelId: string;
@@ -152,7 +78,6 @@ export default function MessageInput({
   const { user, currentUserProfile } = useAuthStore();
   const { addNotification, drafts, setDraft } = useAppStore();
   const [content, setContent] = useState(drafts[channelId] || "");
-  const [isUploading, setIsUploading] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [users, setUsers] = useState<any[]>([]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -181,10 +106,6 @@ export default function MessageInput({
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [isPollModalOpen, setIsPollModalOpen] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
-  const [uploadProgress, setUploadProgress] = useState<{
-    current: number;
-    total: number;
-  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -579,7 +500,8 @@ export default function MessageInput({
     fileOrFiles: File | File[] | null,
     gifUrl: string | null = null,
     forcedType?: string,
-    pollData?: any
+    pollData?: any,
+    stagedPreviewUrls?: (string | null)[]
   ) => {
     const filesToSend = Array.isArray(fileOrFiles)
       ? fileOrFiles
@@ -592,8 +514,7 @@ export default function MessageInput({
         filesToSend.length === 0 &&
         !gifUrl &&
         !pollData) ||
-      !user ||
-      isUploading
+      !user
     )
       return;
 
@@ -603,432 +524,50 @@ export default function MessageInput({
       return;
     }
 
-    // Optimistically clear text-only input UI
-    const previousContent = textToSend;
-    const isMediaOrPoll = filesToSend.length > 0 || !!gifUrl || !!pollData;
-    if (!isMediaOrPoll) {
-      setDraft(channelId, "");
-      setContent("");
-      setMentionQuery(null);
-      if (inputRef.current) inputRef.current.style.height = "auto";
-      if (replyingTo && onCancelReply) onCancelReply();
+    const replySnapshot = replyingTo || null;
+
+    // Immediately reset composer UI (transferring previewUrl ownership to the optimistic item)
+    setDraft(channelId, "");
+    setContent("");
+    setMentionQuery(null);
+    if (inputRef.current) inputRef.current.style.height = "auto";
+    if (replySnapshot && onCancelReply) onCancelReply();
+    if (!forcedType && filesToSend.length > 0) {
+      // Clear pendingFiles state WITHOUT revoking preview URLs, since sendMessageOptimistic now owns them
+      setPendingFiles([]);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
     }
 
-    setIsUploading(true);
-    setUploadProgress(
-      filesToSend.length > 0 ? { current: 0, total: filesToSend.length } : null
-    );
+    socket.emit("typing", {
+      channelId,
+      userId: user.id,
+      username: user.user_metadata?.username || "User",
+      isTyping: false,
+    });
 
-    try {
-      const attachmentsArray: any[] = [];
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 20);
 
-      if (filesToSend.length > 0) {
-        for (let i = 0; i < filesToSend.length; i++) {
-          const currentFile = filesToSend[i];
-          setUploadProgress({ current: i + 1, total: filesToSend.length });
-
-          const hasExt = currentFile.name.includes(".");
-          const fileExt = hasExt ? currentFile.name.split(".").pop() : "bin";
-          const fileName = `${Math.random().toString(36).slice(2)}.${fileExt}`;
-          const filePath = `${channelId}/${fileName}`;
-
-          let uploadedUrl = "";
-
-          const { error: uploadError } = await supabase.storage
-            .from("chat-attachments")
-            .upload(filePath, currentFile, {
-              contentType: currentFile.type || undefined,
-            });
-
-          if (uploadError) {
-            if (currentFile.type.startsWith("image/")) {
-              console.warn(
-                "Storage upload failed, falling back to base64 compression",
-                uploadError
-              );
-              uploadedUrl = await processImageForSupabase(currentFile);
-            } else {
-              console.error(
-                "Storage upload failed for non-image file",
-                uploadError
-              );
-              const friendlyMsg = formatStorageUploadError(uploadError, t, {
-                file: currentFile,
-                bucket: "chat-attachments",
-                maxMb: 20,
-              });
-              throw new Error(`UPLOAD_ERROR:${friendlyMsg}`);
-            }
-          } else {
-            const {
-              data: { publicUrl },
-            } = supabase.storage.from("chat-attachments").getPublicUrl(filePath);
-            uploadedUrl = publicUrl;
-          }
-
-          const attachmentType = forcedType || detectAttachmentKind(currentFile);
-          attachmentsArray.push({
-            url: uploadedUrl,
-            type: attachmentType,
-            name: currentFile.name || "file",
-            size: currentFile.size || 0,
-          });
-        }
-      } else if (gifUrl) {
-        attachmentsArray.push({
-          url: gifUrl,
-          type: forcedType || "image",
-          name: "gif",
-          size: 0,
-        });
-      }
-
-      if (pollData) {
-        attachmentsArray.push({
-          type: "poll",
-          data: pollData,
-        });
-      }
-
-      const messageData: any = {
-        author_id: user.id,
-        content: textToSend.trim() || "",
-        attachments: attachmentsArray,
-      };
-
-      if (isDM) {
-        messageData.dm_id = channelId;
-      } else {
-        messageData.channel_id = channelId;
-        messageData.server_id = serverId;
-      }
-
-      if (replyingTo) {
-        messageData.reply_to = replyingTo.id;
-      }
-
-      // 1. Send the message
-      const tableName = isDM ? "dm_messages" : "messages";
-      const { data: newMessage, error: insertError } = await supabase
-        .from(tableName)
-        .insert(messageData)
-        .select()
-        .maybeSingle();
-
-      if (insertError || !newMessage) {
-        setContent(previousContent);
-        setDraft(channelId, previousContent);
-        throw insertError || new Error("Failed to send message");
-      }
-
-      const currentProfile = users?.find((u) => u.id === user.id);
-      const authorName =
-        currentUserProfile?.username ||
-        currentUserProfile?.display_name ||
-        currentProfile?.username ||
-        currentProfile?.display_name ||
-        user?.user_metadata?.username ||
-        user?.user_metadata?.display_name ||
-        user?.email?.split("@")[0] ||
-        "Utilisateur";
-
-      const enrichedMessage = { ...newMessage, author_name: authorName };
-
-      // 1b. Update active chat UI immediately (do not wait solely on socket roundtrip)
-      onMessageSent?.(enrichedMessage);
-
-      // 2. Update last_message_at for unread tracking
-      const timestamp = new Date().toISOString();
-      if (isDM) {
-        await supabase
-          .from("dms")
-          .update({ last_message_at: timestamp })
-          .eq("id", channelId);
-      } else {
-        await supabase
-          .from("channels")
-          .update({ last_message_at: timestamp })
-          .eq("id", channelId);
-      }
-
-      // Explicitly tell socket
-      const eventName = isDM ? "new-dm-message" : "new-message";
-      socket.emit(eventName, enrichedMessage);
-
-      // --- MENTION & NOTIFICATION LOGIC ---
-      try {
-        const mentionedUserIds = new Set<string>();
-
-        if (!isDM && textToSend.includes("@")) {
-          // Accurate regex for mentions: handles @username and @"user name"
-          const mentionRegex = /@(?:"([^"]+)"|([a-zA-Z0-9_.\-]+))/g;
-          let match;
-
-          while ((match = mentionRegex.exec(textToSend)) !== null) {
-            const rawUsername = match[1] || match[2];
-            if (!rawUsername) continue;
-            
-            const username = rawUsername;
-            
-            if (username.toLowerCase() === "everyone") {
-              users.forEach((u) => {
-                if (u.id !== user.id) mentionedUserIds.add(u.id);
-              });
-              continue;
-            }
-
-            // Match with existing users state (case-insensitive)
-            let mentionedUser = users?.find(
-              (u) =>
-                (u.username || "").toLowerCase() === username.toLowerCase() ||
-                (u.display_name || "").toLowerCase() === username.toLowerCase()
-            );
-
-            if (!mentionedUser) {
-              // Fetch user if not in local member list (e.g. if member list is large or paging)
-              // We use ilike for case-insensitivity which is better for mentions
-              // We wrap in double quotes if there are spaces for PostgREST compatibility
-              const filterVal = username.includes(' ') ? `"${username}"` : username;
-              const { data } = await supabase
-                .from("profiles")
-                .select("id, username, display_name")
-                .or(`username.ilike.${filterVal},display_name.ilike.${filterVal}`)
-                .maybeSingle();
-              if (data) mentionedUser = data;
-            }
-
-            if (mentionedUser && mentionedUser.id !== user.id) {
-              mentionedUserIds.add(mentionedUser.id);
-            }
-          }
-
-          if (mentionedUserIds.size > 0) {
-            const currentProfile = users?.find((u) => u.id === user.id);
-            const currentUsername =
-              currentUserProfile?.username ||
-              currentUserProfile?.display_name ||
-              currentProfile?.username ||
-              currentProfile?.display_name ||
-              user?.user_metadata?.username ||
-              user?.user_metadata?.display_name ||
-              user?.email?.split("@")[0] ||
-              "Utilisateur";
-
-            // Get names from current context for better notifications
-            let serverName = "Serveur";
-            let channelName = "salon";
-
-            try {
-              if (serverId) {
-                const { data: sInfo } = await supabase.from('servers').select('name').eq('id', serverId).maybeSingle();
-                if (sInfo?.name) serverName = sInfo.name;
-              }
-              if (channelId) {
-                const { data: cInfo } = await supabase.from('channels').select('name').eq('id', channelId).maybeSingle();
-                if (cInfo?.name) channelName = cInfo.name;
-              }
-            } catch (err) {
-              console.error("Failed to fetch context names for notification", err);
-            }
-
-            for (const targetId of Array.from(mentionedUserIds)) {
-              const { error: notifErr } = await supabase.from("notifications").insert({
-                user_id: targetId,
-                type: "mention",
-                data: {
-                  author_id: user.id,
-                  author_name: currentUsername,
-                  content: textToSend.slice(0, 200),
-                  server_id: serverId,
-                  server_name: serverName,
-                  channel_id: channelId,
-                  channel_name: channelName,
-                  message_id: newMessage.id,
-                  is_dm: false,
-                },
-                read: false,
-                notified: false,
-              });
-              if (notifErr) {
-                console.error("❌ [Db Notifications] Mention insert failed:", notifErr);
-              } else {
-                console.log("✅ [Db Notifications] Mention inserted for:", targetId);
-              }
-            }
-          }
-        }
-
-        // Reply notification
-        if (
-          replyingTo &&
-          replyingTo.author_id !== user.id &&
-          !mentionedUserIds.has(replyingTo.author_id)
-        ) {
-          const currentProfile = users?.find((u) => u.id === user.id);
-          const currentUsername =
-            currentUserProfile?.username ||
-            currentUserProfile?.display_name ||
-            currentProfile?.username ||
-            currentProfile?.display_name ||
-            user?.user_metadata?.username ||
-            user?.user_metadata?.display_name ||
-            user?.email?.split("@")[0] ||
-            "Utilisateur";
-
-          // Get names from current context for better notifications
-          let serverName = "Serveur";
-          let channelName = "salon";
-
-          if (!isDM) {
-            try {
-              if (serverId) {
-                const { data: sInfo } = await supabase.from('servers').select('name').eq('id', serverId).maybeSingle();
-                if (sInfo?.name) serverName = sInfo.name;
-              }
-              if (channelId) {
-                const { data: cInfo } = await supabase.from('channels').select('name').eq('id', channelId).maybeSingle();
-                if (cInfo?.name) channelName = cInfo.name;
-              }
-            } catch (err) {
-              console.error("Failed to fetch context names for notification", err);
-            }
-          }
-
-          const { error: notifErr } = await supabase.from("notifications").insert({
-            user_id: replyingTo.author_id,
-            type: "reply",
-            data: {
-              author_id: user.id,
-              author_name: currentUsername,
-              content:
-                textToSend.slice(0, 200) ||
-                (filesToSend.length > 0 ? "📎 Fichier" : "Message"),
-              server_id: isDM ? undefined : serverId,
-              server_name: serverName,
-              channel_id: channelId,
-              channel_name: channelName,
-              message_id: newMessage.id,
-              is_dm: isDM,
-            },
-            read: false,
-            notified: false,
-          });
-          if (notifErr) {
-            console.error("❌ [Db Notifications] Reply insert failed:", notifErr);
-          } else {
-            console.log("✅ [Db Notifications] Reply inserted for:", replyingTo.author_id);
-          }
-        }
-
-        // Automatically create notification for DM recipient
-        if (isDM) {
-          const { data: dmData } = await supabase
-            .from("dms")
-            .select("participants")
-            .eq("id", channelId)
-            .maybeSingle();
-          if (dmData && dmData.participants) {
-            const recipients = dmData.participants.filter(
-              (p: string) => p !== user.id
-            );
-            if (recipients.length > 0) {
-              const currentProfile = users?.find((u) => u.id === user.id);
-              const currentUsername =
-                currentUserProfile?.username ||
-                currentUserProfile?.display_name ||
-                currentProfile?.username ||
-                currentProfile?.display_name ||
-                user?.user_metadata?.username ||
-                user?.user_metadata?.display_name ||
-                user?.email?.split("@")[0] ||
-                "Utilisateur";
-              for (const targetId of recipients) {
-                // Skip if we already sent a reply notification to this exact person
-                if (replyingTo && replyingTo.author_id === targetId) continue;
-
-                const { error: notifErr } = await supabase.from("notifications").insert({
-                  user_id: targetId,
-                  type: "dm",
-                  data: {
-                    author_id: user.id,
-                    author_name: currentUsername,
-                    content:
-                      textToSend.slice(0, 200) ||
-                      (filesToSend.length > 0 ? "📎 Fichier" : "Message"),
-                    channel_id: channelId, // for DM, we use dm_id as channel_id in notifications
-                    message_id: newMessage.id,
-                    is_dm: true,
-                  },
-                  read: false,
-                  notified: false,
-                });
-                if (notifErr) {
-                  console.error("❌ [Db Notifications] DM recipient insert failed:", notifErr);
-                } else {
-                  console.log("✅ [Db Notifications] DM recipient inserted for:", targetId);
-                }
-              }
-            }
-          }
-        }
-      } catch (notifErr) {
-        console.error("Error creating notifications:", notifErr);
-        // We don't throw here to not block the message sending success
-      }
-      // ------------------------------------
-
-      // Clear draft & staged files after successful send if not optimistically cleared
-      if (isMediaOrPoll) {
-        setDraft(channelId, "");
-        setContent("");
-        setMentionQuery(null);
-        if (onCancelReply) onCancelReply();
-        if (filesToSend.length > 0 && !forcedType) {
-          clearPendingFiles();
-        }
-      }
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-
-      if (user) {
-        socket.emit("typing", {
-          channelId,
-          userId: user.id,
-          username: user.user_metadata?.username || "User",
-          isTyping: false,
-        });
-      }
-
-      // Keep focus on input after sending
-      setTimeout(() => {
-        if (inputRef.current) {
-          inputRef.current.focus();
-        }
-      }, 50);
-    } catch (error: any) {
-      console.error("Error sending message:", error);
-      if (error.message === "GIF_TOO_LARGE") {
-        addNotification(t("errors.gifTooLarge"), "error");
-      } else if (error.message === "IMAGE_STILL_TOO_LARGE") {
-        addNotification(t("errors.imageTooComplex"), "error");
-      } else if (typeof error.message === "string" && error.message.startsWith("UPLOAD_ERROR:")) {
-        addNotification(error.message.replace("UPLOAD_ERROR:", "").trim(), "error");
-      } else {
-        addNotification(t("errors.messageSendFailed"), "error");
-      }
-    } finally {
-      setIsUploading(false);
-      setUploadProgress(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-      setTimeout(() => {
-        if (inputRef.current) {
-          inputRef.current.focus();
-        }
-      }, 50);
-    }
+    await sendMessageOptimistic({
+      channelId,
+      serverId,
+      isDM,
+      user,
+      currentUserProfile,
+      users,
+      textToSend,
+      files: filesToSend,
+      previewUrls: stagedPreviewUrls,
+      gifUrl,
+      forcedType,
+      pollData,
+      replyingTo: replySnapshot,
+      onConfirmed: onMessageSent,
+      t,
+    });
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1045,8 +584,17 @@ export default function MessageInput({
       insertMention(filteredUsers[mentionIndex].username);
       return;
     }
-    const stagedFiles = pendingFiles.map((item) => item.file);
-    await sendPayload(content, stagedFiles.length > 0 ? stagedFiles : null);
+    const stagedSnapshot = [...pendingFiles];
+    const stagedFiles = stagedSnapshot.map((item) => item.file);
+    const stagedPreviews = stagedSnapshot.map((item) => item.previewUrl);
+    await sendPayload(
+      content,
+      stagedFiles.length > 0 ? stagedFiles : null,
+      null,
+      undefined,
+      undefined,
+      stagedPreviews
+    );
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1254,24 +802,13 @@ export default function MessageInput({
               <span className="text-zinc-500">
                 ({pendingFiles.length}/{MAX_PENDING_FILES})
               </span>
-              {uploadProgress && (
-                <span className="inline-flex items-center gap-1.5 text-indigo-400 font-medium ml-1">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  {t("messageInput.uploadingProgress", {
-                    current: uploadProgress.current,
-                    total: uploadProgress.total,
-                    defaultValue: `Envoi ${uploadProgress.current}/${uploadProgress.total}...`,
-                  })}
-                </span>
-              )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {pendingFiles.length < MAX_PENDING_FILES && (
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={isUploading}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-700/70 hover:bg-zinc-700 text-zinc-200 transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-700/70 hover:bg-zinc-700 text-zinc-200 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t("messageInput.addMoreFiles", "Ajouter")}</span>
@@ -1280,8 +817,7 @@ export default function MessageInput({
               <button
                 type="button"
                 onClick={clearPendingFiles}
-                disabled={isUploading}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{t("messageInput.clearAllFiles", "Tout retirer")}</span>
@@ -1298,10 +834,9 @@ export default function MessageInput({
                 <button
                   type="button"
                   onClick={() => removePendingFile(item.id)}
-                  disabled={isUploading}
                   title={t("messageInput.removeFile", "Retirer ce fichier")}
                   aria-label={t("messageInput.removeFile", "Retirer ce fichier")}
-                  className="absolute -top-1.5 -right-1.5 z-10 w-5 h-5 rounded-full bg-zinc-800 hover:bg-red-500 text-zinc-300 hover:text-white border border-zinc-600 flex items-center justify-center shadow transition-colors disabled:opacity-50"
+                  className="absolute -top-1.5 -right-1.5 z-10 w-5 h-5 rounded-full bg-zinc-800 hover:bg-red-500 text-zinc-300 hover:text-white border border-zinc-600 flex items-center justify-center shadow transition-colors"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -1365,7 +900,7 @@ export default function MessageInput({
             type="button"
             onClick={() => setShowAddMenu(!showAddMenu)}
             className="text-zinc-400 hover:text-zinc-200 transition-colors"
-            disabled={isUploading || isRecording}
+            disabled={isRecording}
             title="Options d'envoi"
           >
             <PlusCircle className="w-6 h-6" />
@@ -1448,7 +983,6 @@ export default function MessageInput({
                 : "Message..."
             }
             className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-zinc-100 placeholder-zinc-400 resize-none custom-scrollbar py-1 leading-snug"
-            disabled={isUploading}
             rows={1}
             maxLength={2000}
             style={{ minHeight: "24px", maxHeight: "120px" }}
@@ -1462,7 +996,6 @@ export default function MessageInput({
               onClick={startRecording}
               className="text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center p-1"
               title="Envoyer un message vocal"
-              disabled={isUploading}
             >
               <Mic className="w-5 h-5" />
             </button>
@@ -1486,7 +1019,6 @@ export default function MessageInput({
                 onClick={handleGifClick}
                 className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
                 title="Ajouter un GIF"
-                disabled={isUploading}
               >
                 <ImageIcon className="w-5 h-5" />
               </button>
@@ -1504,7 +1036,6 @@ export default function MessageInput({
                   onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                   className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
                   title="Ajouter un emoji"
-                  disabled={isUploading}
                 >
                   <SmilePlus className="w-5 h-5" />
                 </button>
@@ -1537,7 +1068,7 @@ export default function MessageInput({
             </>
           )}
 
-          {(content.trim() || pendingFiles.length > 0) && !isUploading && (
+          {(content.trim() || pendingFiles.length > 0) && (
             <button
               type="submit"
               className="text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center p-1 ml-1"
@@ -1545,10 +1076,6 @@ export default function MessageInput({
             >
               <Send className="w-5 h-5" />
             </button>
-          )}
-
-          {isUploading && (
-            <Loader2 className="w-5 h-5 text-indigo-500 animate-spin ml-1" />
           )}
         </div>
       </form>

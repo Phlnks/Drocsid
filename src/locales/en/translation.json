@@ -363,7 +363,27 @@
     "originalMessageDeleted": "Original message was deleted",
     "containsMedia": "Contains media",
     "clickToJump": "Click a message to jump to it",
-    "messageNotFound": "Original message not found."
+    "messageNotFound": "Original message not found.",
+    "markAsUnread": "Mark as Unread",
+    "markChannelAsRead": "Mark as Read",
+    "unreadMessagesBanner": "{{count}} new message",
+    "unreadMessagesBannerPlural": "{{count}} new messages",
+    "sending": "Sending...",
+    "sendFailed": "Failed to send",
+    "retrySend": "Retry",
+    "deleteFailed": "Delete",
+    "searchWithShortcut": "Search (Ctrl+F)...",
+    "searchCurrentChannel": "Current channel",
+    "searchEntireServer": "Entire server",
+    "searchFiltersTitle": "Search filters",
+    "searchFilterUser": "user",
+    "searchFilterFiles": "messages with files",
+    "searchFilterImages": "messages with images",
+    "searching": "Searching...",
+    "noSearchResults": "No results found",
+    "searchResultsCount": "{{count}} result",
+    "searchResultsCount_one": "{{count}} result",
+    "searchResultsCount_other": "{{count}} results"
   },
   "modals": {
     "addServer": {
@@ -776,7 +796,9 @@
     "uploadConflict": "A file with this name already exists on the server.",
     "uploadGenericDetail": "File upload failed: {{detail}}",
     "tooManyFiles": "You can only attach up to {{max}} files per message.",
-    "directoryNotAllowed": "Folders cannot be uploaded. Please select files instead."
+    "directoryNotAllowed": "Folders cannot be uploaded. Please select files instead.",
+    "offlineSendFailed": "You are offline. Check your connection and try again.",
+    "networkSendFailed": "Network error while sending message."
   },
   "logs": {
     "channelCreate": "{{type}} channel \"{{name}}\" created",
@@ -933,5 +955,26 @@
     "copyImage": "Copy Image",
     "copied": "Image copied!",
     "close": "Close"
+  },
+  "quickSwitcher": {
+    "placeholder": "Where would you like to go? (#channel, @user, *server)",
+    "noResults": "No channel, server, or conversation found.",
+    "serverType": "Server",
+    "kindChannel": "Channel",
+    "kindVoice": "Voice",
+    "kindServer": "Server",
+    "kindDm": "DM",
+    "kindUser": "User",
+    "hintChannels": "Channels",
+    "hintDms": "Direct messages",
+    "hintServers": "Servers",
+    "enterToJump": "Enter to jump",
+    "openShortcut": "Quick Switcher (Ctrl+K)"
+  },
+  "network": {
+    "offline": "You are offline. Please check your internet connection.",
+    "realtimeDisconnected": "Real-time connection lost — reconnecting...",
+    "retry": "Retry",
+    "reconnected": "Connection restored"
   }
 }

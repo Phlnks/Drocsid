@@ -11,7 +11,8 @@ import {
   Check, 
   Hash, 
   Flag,
-  Plus
+  Plus,
+  Mail
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -43,6 +44,7 @@ export interface MessageContextMenuProps {
   onReaction?: (emoji: string) => void;
   onOpenFullEmojiPicker?: () => void;
   onReport?: () => void;
+  onMarkUnread?: () => void;
 }
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
@@ -64,6 +66,7 @@ export default function MessageContextMenu({
   onReaction,
   onOpenFullEmojiPicker,
   onReport,
+  onMarkUnread,
 }: MessageContextMenuProps) {
   const { t } = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -266,6 +269,22 @@ export default function MessageContextMenu({
                 <Copy className="w-4 h-4 text-zinc-400" />
               )}
               {copiedText ? t('chatArea.copied') : t('chatArea.copyText')}
+            </span>
+          </button>
+        )}
+
+        {onMarkUnread && (
+          <button
+            type="button"
+            onClick={() => {
+              onMarkUnread();
+              onClose();
+            }}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded text-zinc-300 hover:bg-indigo-600 hover:text-white transition-colors"
+          >
+            <span className="flex items-center gap-2.5">
+              <Mail className="w-4 h-4 text-zinc-400" />
+              {t('chatArea.markAsUnread', 'Marquer comme non lu')}
             </span>
           </button>
         )}

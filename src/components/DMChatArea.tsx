@@ -1,10 +1,10 @@
-import React, { useEffect, useState, useRef, lazy, Suspense, useCallback } from 'react';
+import React, { useEffect, useState, useRef, lazy, Suspense, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import clsx from 'clsx';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
-import { User, FileIcon, Download, Pencil, Trash2, SmilePlus, Reply, UserPlus, Users, ArrowDown, ArrowLeft, Check, CheckCheck, Loader2, Pin, Bell, Plus } from 'lucide-react';
+import { User, FileIcon, Download, Pencil, Trash2, SmilePlus, Reply, UserPlus, Users, ArrowDown, ArrowLeft, Check, CheckCheck, Loader2, Pin, Bell, Plus, RotateCcw } from 'lucide-react';
 import { format, isToday, isYesterday } from 'date-fns';
 import { fr, enUS, es } from 'date-fns/locale';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
@@ -26,6 +26,7 @@ import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound, playConnectSound } from '../lib/sounds';
 import socket from '../lib/socket';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import { retryOptimisticMessage } from '../lib/sendMessage';
 
 export default function DMChatArea() {
   const { t, i18n } = useTranslation();
@@ -43,7 +44,9 @@ export default function DMChatArea() {
     voiceParticipants: voiceParticipantsMap,
     appSettings,
     onlineUserIds,
-    addNotification
+    addNotification,
+    optimisticMessages,
+    removeOptimisticMessage
   } = useAppStore();
   const [messages, setMessages] = useState<any[]>([]);
   const [otherUsers, setOtherUsers] = useState<any[]>([]);
@@ -154,16 +157,91 @@ export default function DMChatArea() {
 
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [lastReadTimestamp, setLastReadTimestamp] = useState<number | null>(null);
+  const [unreadBannerDismissed, setUnreadBannerDismissed] = useState(false);
+  const [manualUnreadMessageId, setManualUnreadMessageId] = useState<string | null>(null);
   const [messageLimit, setMessageLimit] = useState(50);
   const [hasMore, setHasMore] = useState(true);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
   const [repliedMessagesMap, setRepliedMessagesMap] = useState<Record<string, any | null>>({});
+
+  const channelOptimisticItems = selectedDmId
+    ? (optimisticMessages[selectedDmId] || [])
+    : [];
+
+  const displayMessages = useMemo(() => {
+    if (channelOptimisticItems.length === 0) return messages;
+    const existingIds = new Set(messages.map((m) => m.id));
+    const pending = channelOptimisticItems
+      .map((item) => item.message)
+      .filter((m) => !existingIds.has(m.id));
+    return pending.length > 0 ? [...messages, ...pending] : messages;
+  }, [messages, channelOptimisticItems]);
+
+  const messagesById = useMemo(() => {
+    const map = new Map<string, any>();
+    displayMessages.forEach((m) => map.set(m.id, m));
+    return map;
+  }, [displayMessages]);
+
+  const firstUnreadIndex = useMemo(() => {
+    if (unreadBannerDismissed) return -1;
+    if (manualUnreadMessageId) {
+      const idx = displayMessages.findIndex((m) => m.id === manualUnreadMessageId);
+      if (idx !== -1) return idx;
+    }
+    if (!lastReadTimestamp) return -1;
+    return displayMessages.findIndex(
+      (m) =>
+        !m._optimisticStatus &&
+        new Date(m.created_at).getTime() > lastReadTimestamp &&
+        m.author_id !== user?.id
+    );
+  }, [displayMessages, lastReadTimestamp, manualUnreadMessageId, unreadBannerDismissed, user?.id]);
+
+  const firstUnreadMessage = firstUnreadIndex !== -1 ? displayMessages[firstUnreadIndex] : null;
+
+  const unreadMessagesCount = useMemo(() => {
+    if (firstUnreadIndex === -1) return 0;
+    if (manualUnreadMessageId) {
+      return Math.max(1, displayMessages.length - firstUnreadIndex);
+    }
+    if (!lastReadTimestamp) return 0;
+    return displayMessages.filter(
+      (m) =>
+        !m._optimisticStatus &&
+        new Date(m.created_at).getTime() > lastReadTimestamp &&
+        m.author_id !== user?.id
+    ).length;
+  }, [displayMessages, firstUnreadIndex, lastReadTimestamp, manualUnreadMessageId, user?.id]);
+
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const messagesRef = useRef<any[]>([]);
   messagesRef.current = messages;
+  const displayMessagesRef = useRef<any[]>([]);
+  displayMessagesRef.current = displayMessages;
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeJumpRef = useRef<number>(0);
   const fetchedReplyIdsRef = useRef<Set<string>>(new Set());
+  const explicitMarkUnreadRef = useRef(false);
+  const hasInitialUnreadsRef = useRef(false);
+  const hasSeenNonBottomRef = useRef(false);
+  const unreadBannerDismissedRef = useRef(false);
+  const pendingGlobalHighlightRef = useRef<string | null>(globalHighlightedMessageId);
+  pendingGlobalHighlightRef.current = globalHighlightedMessageId;
+  const prevOptimisticCountRef = useRef(0);
+
+  useEffect(() => {
+    if (channelOptimisticItems.length > prevOptimisticCountRef.current && displayMessagesRef.current.length > 0) {
+      setTimeout(() => {
+        virtuosoRef.current?.scrollToIndex({
+          index: displayMessagesRef.current.length - 1,
+          align: 'end',
+          behavior: 'smooth',
+        });
+      }, 40);
+    }
+    prevOptimisticCountRef.current = channelOptimisticItems.length;
+  }, [channelOptimisticItems.length, selectedDmId]);
 
   const loadMore = async () => {
     if (!hasMore || isFetchingMore || messages.length === 0 || !selectedDmId) return;
@@ -190,7 +268,8 @@ export default function DMChatArea() {
   };
 
   const scrollToBottom = () => {
-    virtuosoRef.current?.scrollToIndex({ index: messages.length - 1, align: 'end', behavior: 'smooth' });
+    if (displayMessagesRef.current.length === 0) return;
+    virtuosoRef.current?.scrollToIndex({ index: displayMessagesRef.current.length - 1, align: 'end', behavior: 'smooth' });
   };
 
   const triggerHighlight = useCallback((messageId: string) => {
@@ -203,9 +282,17 @@ export default function DMChatArea() {
     }, 2500);
   }, []);
 
+  const scrollToFirstUnread = () => {
+    if (firstUnreadIndex === -1 || !virtuosoRef.current) return;
+    virtuosoRef.current.scrollToIndex({ index: firstUnreadIndex, align: 'start', behavior: 'smooth' });
+    if (firstUnreadMessage) {
+      triggerHighlight(firstUnreadMessage.id);
+    }
+  };
+
   const performScrollToLoadedMessage = useCallback(
     (messageId: string, jumpId: number) => {
-      const idx = messagesRef.current.findIndex((m) => m.id === messageId);
+      const idx = displayMessagesRef.current.findIndex((m) => m.id === messageId);
       if (idx === -1 || !virtuosoRef.current) return false;
 
       virtuosoRef.current.scrollToIndex({
@@ -216,7 +303,7 @@ export default function DMChatArea() {
 
       setTimeout(() => {
         if (activeJumpRef.current !== jumpId) return;
-        const refinedIdx = messagesRef.current.findIndex((m) => m.id === messageId);
+        const refinedIdx = displayMessagesRef.current.findIndex((m) => m.id === messageId);
         if (refinedIdx !== -1) {
           virtuosoRef.current?.scrollToIndex({
             index: refinedIdx,
@@ -421,13 +508,17 @@ export default function DMChatArea() {
   const updateLastRead = useCallback(async () => {
     if (!user || !selectedDmId) return;
     const now = Date.now();
+    explicitMarkUnreadRef.current = false;
+    hasInitialUnreadsRef.current = false;
+    unreadBannerDismissedRef.current = true;
+    setUnreadBannerDismissed(true);
+    setManualUnreadMessageId(null);
+    setLastReadTimestamp(now);
     try {
       const { data: profile } = await supabase.from('profiles').select('last_read').eq('id', user.id).single();
       const currentLastRead = profile?.last_read || {};
       const newLastRead = { ...currentLastRead, [selectedDmId]: now };
       
-      // Only update if it's actually been a while or we have new messages
-      // to avoid excessive DB writes. But for simplicity and real-time correctness, we do it.
       await supabase.from('profiles').update({
         last_read: newLastRead
       }).eq('id', user.id);
@@ -449,26 +540,48 @@ export default function DMChatArea() {
         .eq('user_id', user.id)
         .eq('read', false)
         .contains('data', { channel_id: selectedDmId });
+
+      window.dispatchEvent(new CustomEvent('drocsid:notifications-read', { detail: { dmId: selectedDmId } }));
     } catch (error) {
       console.error("Error updating last_read:", error);
     }
-  }, [user, selectedDmId]);
+  }, [user, selectedDmId, setLocalProfile]);
 
   useEffect(() => {
     const handleFocus = () => {
       if (document.visibilityState === 'visible') {
-        updateLastRead();
+        if (
+          !explicitMarkUnreadRef.current &&
+          (!hasInitialUnreadsRef.current || unreadBannerDismissedRef.current) &&
+          !showScrollButtonRef.current
+        ) {
+          updateLastRead();
+        }
+      }
+    };
+
+    const handleExternalNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.allDms || detail.dmId === selectedDmId) {
+        explicitMarkUnreadRef.current = false;
+        hasInitialUnreadsRef.current = false;
+        unreadBannerDismissedRef.current = true;
+        setUnreadBannerDismissed(true);
+        setManualUnreadMessageId(null);
+        setLastReadTimestamp(Date.now());
       }
     };
     
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleFocus);
+    window.addEventListener('drocsid:notifications-read', handleExternalNotificationsRead);
     
     return () => {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleFocus);
+      window.removeEventListener('drocsid:notifications-read', handleExternalNotificationsRead);
     };
-  }, [updateLastRead]);
+  }, [updateLastRead, selectedDmId]);
 
   const userId = user?.id;
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
@@ -497,6 +610,13 @@ export default function DMChatArea() {
     setReplyingTo(null);
     setShowPins(false);
     setTypingUsers([]);
+    setLastReadTimestamp(null);
+    setUnreadBannerDismissed(false);
+    unreadBannerDismissedRef.current = false;
+    setManualUnreadMessageId(null);
+    explicitMarkUnreadRef.current = false;
+    hasInitialUnreadsRef.current = false;
+    hasSeenNonBottomRef.current = false;
 
     const fetchInitialData = async () => {
       // Fetch DM info
@@ -530,6 +650,8 @@ export default function DMChatArea() {
         }
       }
 
+      let initialLastReadTs: number | null = useAuthStore.getState().currentUserProfile?.last_read?.[selectedDmId] ?? null;
+
       // Fetch Users - Only fetch profiles for participants of this DM
       if (dmRow && dmRow.participants && dmRow.participants.length > 0) {
         const { data: usersData } = await supabase.from('profiles').select('*').in('id', dmRow.participants);
@@ -539,13 +661,15 @@ export default function DMChatArea() {
           usersData.forEach(u => uMap[u.id] = u);
           setUsersMap(uMap);
 
-          // Get last read for this DM
+          // Get last read snapshot for this DM before opening
           const myProfile = usersData.find(u => u.id === userId);
           if (myProfile?.last_read?.[selectedDmId]) {
-            setLastReadTimestamp(myProfile.last_read[selectedDmId]);
+            initialLastReadTs = myProfile.last_read[selectedDmId];
           }
         }
       }
+
+      setLastReadTimestamp(initialLastReadTs);
 
       // Fetch Messages - Get NEWEST first, then reverse
       const { data: messagesData } = await supabase
@@ -570,26 +694,42 @@ export default function DMChatArea() {
         });
         if (messagesData.length < 50) setHasMore(false);
 
-        if (messagesData.length > 0) {
+        const initialFirstUnreadIdx = initialLastReadTs
+          ? sortedMessages.findIndex(
+              (m: any) =>
+                new Date(m.created_at).getTime() > initialLastReadTs! &&
+                m.author_id !== userId
+            )
+          : -1;
+        hasInitialUnreadsRef.current = initialFirstUnreadIdx !== -1;
+
+        if (sortedMessages.length > 0) {
           setTimeout(() => {
             if (isCancelled) return;
-            virtuosoRef.current?.scrollToIndex({
-              index: sortedMessages.length - 1,
-              align: 'end',
-              behavior: 'auto'
-            });
+            if (!pendingGlobalHighlightRef.current) {
+              virtuosoRef.current?.scrollToIndex({
+                index: initialFirstUnreadIdx !== -1 ? initialFirstUnreadIdx : sortedMessages.length - 1,
+                align: initialFirstUnreadIdx !== -1 ? 'start' : 'end',
+                behavior: 'auto'
+              });
+            }
             setIsInitialLoading(false);
-          }, 100);
+          }, 120);
         } else {
           setIsInitialLoading(false);
         }
+
+        if (initialFirstUnreadIdx === -1 && !explicitMarkUnreadRef.current) {
+          updateLastRead();
+        }
       } else {
         setIsInitialLoading(false);
+        if (!explicitMarkUnreadRef.current) {
+          updateLastRead();
+        }
       }
 
       setIsFetchingMore(false);
-      // Update lastRead after fetching messages
-      updateLastRead();
     };
 
     const syncMissedMessages = async () => {
@@ -642,15 +782,20 @@ export default function DMChatArea() {
         setUnreadCount(c => c + 1);
       }
 
-      // Update lastRead for any new message in the active chat
-      updateLastRead();
-
-      if (message.author_id !== userId) {
-        playMessageSound();
-      } else {
+      if (message.author_id === userId) {
+        updateLastRead();
         setTimeout(() => {
           virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
         }, 100);
+      } else {
+        if (
+          !showScrollButtonRef.current &&
+          !explicitMarkUnreadRef.current &&
+          (!hasInitialUnreadsRef.current || unreadBannerDismissedRef.current)
+        ) {
+          updateLastRead();
+        }
+        playMessageSound();
       }
     };
 
@@ -975,9 +1120,30 @@ export default function DMChatArea() {
     });
   };
 
-  const allAttachedImages = messages.flatMap(m => 
+  const handleMarkMessageUnread = async (msg: any) => {
+    if (!userId || !selectedDmId || !msg?.created_at || msg._optimisticStatus) return;
+    const targetTs = Math.max(1, new Date(msg.created_at).getTime() - 1);
+    explicitMarkUnreadRef.current = true;
+    hasInitialUnreadsRef.current = true;
+    hasSeenNonBottomRef.current = false;
+    unreadBannerDismissedRef.current = false;
+    setUnreadBannerDismissed(false);
+    setManualUnreadMessageId(msg.id);
+    setLastReadTimestamp(targetTs);
+    try {
+      const { data: profile } = await supabase.from('profiles').select('last_read').eq('id', userId).maybeSingle();
+      const currentLastRead = profile?.last_read || {};
+      const newLastRead = { ...currentLastRead, [selectedDmId]: targetTs };
+      await supabase.from('profiles').update({ last_read: newLastRead }).eq('id', userId);
+      setLocalProfile((prev: any) => ({ ...prev, last_read: newLastRead }));
+    } catch (e) {
+      console.error('Error marking DM message as unread:', e);
+    }
+  };
+
+  const allAttachedImages = displayMessages.flatMap(m => 
     (m.attachments || [])
-      .filter((a: any) => a.type === 'image')
+      .filter((a: any) => a.type === 'image' && !!a.url)
       .map((a: any) => ({ url: a.url, name: a.name, messageId: m.id }))
   );
 
@@ -1104,7 +1270,38 @@ export default function DMChatArea() {
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 relative overflow-hidden">
-            {messages.length === 0 ? (
+            {firstUnreadMessage && !unreadBannerDismissed && (
+              <div className="bg-indigo-600/95 backdrop-blur-sm text-white px-4 py-1.5 text-xs font-medium flex items-center justify-between gap-3 shrink-0 z-20 shadow-md border-b border-indigo-400/30">
+                <button
+                  type="button"
+                  onClick={scrollToFirstUnread}
+                  className="flex items-center gap-2 hover:underline text-left truncate"
+                >
+                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {unreadMessagesCount > 1
+                      ? t('chatArea.unreadMessagesBannerPlural', {
+                          count: unreadMessagesCount,
+                          defaultValue: `${unreadMessagesCount} nouveaux messages`,
+                        })
+                      : t('chatArea.unreadMessagesBanner', {
+                          count: unreadMessagesCount,
+                          defaultValue: `${unreadMessagesCount} nouveau message`,
+                        })}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateLastRead()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white font-semibold transition-colors shrink-0"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{t('chatArea.markChannelAsRead', 'Marquer comme lu')}</span>
+                </button>
+              </div>
+            )}
+
+            {displayMessages.length === 0 ? (
               isInitialLoading ? (
                 <div className="flex-1 flex flex-col py-4 overflow-hidden bg-zinc-800">
                   {[...Array(6)].map((_, i) => (
@@ -1145,8 +1342,8 @@ export default function DMChatArea() {
             ref={virtuosoRef}
             className="flex-1"
             style={{ overscrollBehaviorY: 'contain' }}
-            initialTopMostItemIndex={messages.length > 0 ? messages.length - 1 : 0}
-            data={messages}
+            initialTopMostItemIndex={displayMessages.length > 0 ? displayMessages.length - 1 : 0}
+            data={displayMessages}
             computeItemKey={(index, item) => item.id}
             increaseViewportBy={1500}
             startReached={loadMore}
@@ -1154,38 +1351,46 @@ export default function DMChatArea() {
             followOutput={(isAtBottom: boolean) => isAtBottom ? 'smooth' : false}
             atBottomStateChange={(atBottom) => {
               setShowScrollButton(!atBottom);
-              if (atBottom) setUnreadCount(0);
+              if (!atBottom) {
+                hasSeenNonBottomRef.current = true;
+              } else {
+                setUnreadCount(0);
+                if (!explicitMarkUnreadRef.current && hasSeenNonBottomRef.current && firstUnreadIndex !== -1) {
+                  updateLastRead();
+                }
+              }
             }}
             itemContent={(idx, msg) => {
-              const prevMsg = idx > 0 ? messages[idx - 1] : null;
+              const prevMsg = idx > 0 ? displayMessages[idx - 1] : null;
               const showHeader = idx === 0 || prevMsg?.author_id !== msg.author_id || 
                 (new Date(msg.created_at).getTime() - new Date(prevMsg.created_at).getTime() > 5 * 60 * 1000) ||
                 !!msg.reply_to;
                 
               const showDaySeparator = !prevMsg || format(new Date(prevMsg.created_at), 'yyyy-MM-dd') !== format(new Date(msg.created_at), 'yyyy-MM-dd');
-              
-              // Find first unread message from others
-              const firstUnreadIdx = messages.findIndex(m => lastReadTimestamp && new Date(m.created_at).getTime() > lastReadTimestamp && m.author_id !== user?.id);
-              const showNewSeparator = idx === firstUnreadIdx;
+              const showNewSeparator = idx === firstUnreadIndex;
+
+              const optimisticStatus = msg._optimisticStatus as 'sending' | 'failed' | undefined;
+              const optimisticError = msg._optimisticError as string | undefined;
 
               const isOwner = msg.author_id === user?.id;
               const userData = getUserData(msg.author_id, msg.author_name, msg.author_avatar);
               const repliedMsg = msg.reply_to
-                ? (messages.find(m => m.id === msg.reply_to) ?? repliedMessagesMap[msg.reply_to])
+                ? (messagesById.get(msg.reply_to) ?? repliedMessagesMap[msg.reply_to])
                 : null;
               const isReplyDeleted = Boolean(msg.reply_to && repliedMessagesMap[msg.reply_to] === null);
               
-              const isRead = otherUsers.length > 0 && otherUsers.every(u => {
+              const isRead = !optimisticStatus && otherUsers.length > 0 && otherUsers.every(u => {
                 const lastRead = usersMap[u.id]?.last_read?.[selectedDmId!];
                 return lastRead && lastRead >= new Date(msg.created_at).getTime();
               });
 
               const readByUsers = otherUsers.filter(u => {
+                if (optimisticStatus) return false;
                 const lastRead = usersMap[u.id]?.last_read?.[selectedDmId!];
                 if (!lastRead) return false;
                 
                 const msgTime = new Date(msg.created_at).getTime();
-                const nextMsg = messages[idx + 1];
+                const nextMsg = displayMessages[idx + 1];
                 const nextMsgTime = nextMsg ? new Date(nextMsg.created_at).getTime() : Infinity;
                 
                 return msgTime <= lastRead && nextMsgTime > lastRead;
@@ -1226,17 +1431,22 @@ export default function DMChatArea() {
                     <div 
                       key={msg.id} 
                       id={`message-${msg.id}`}
-                      onContextMenu={(e) => handleMessageContextMenu(e, msg)}
+                      onContextMenu={(e) => {
+                        if (!optimisticStatus) handleMessageContextMenu(e, msg);
+                      }}
                       className={clsx(
                         "relative group flex flex-col px-2 pr-2 md:pr-24 py-0.5 -mx-2 rounded transition-colors duration-300",
                         showHeader && !showDaySeparator && idx !== 0 && "mt-3",
+                        optimisticStatus === 'sending' && "opacity-70",
+                        optimisticStatus === 'failed' && "bg-red-500/10 border border-red-500/30",
                         highlightedMessageId === msg.id
                           ? "bg-indigo-500/25 ring-2 ring-indigo-400/70 shadow-[0_0_20px_rgba(99,102,241,0.18)]"
                           : mobileActionMessageId === msg.id
                           ? "bg-zinc-700/50 md:bg-transparent md:hover:bg-zinc-700/30"
-                          : "md:hover:bg-zinc-700/30"
+                          : !optimisticStatus && "md:hover:bg-zinc-700/30"
                       )}
                       onTouchStart={() => {
+                        if (optimisticStatus) return;
                         touchTimerRef.current = setTimeout(() => {
                           setMobileActionMessageId(msg.id);
                         }, 500);
@@ -1292,7 +1502,7 @@ export default function DMChatArea() {
                 ) : (
                   <div className={clsx("w-10 flex-shrink-0 text-xs text-zinc-500 text-center pt-1 flex items-center justify-center gap-1 cursor-default", mobileActionMessageId === msg.id ? "opacity-100 md:opacity-0 md:group-hover:opacity-100" : "opacity-0 md:group-hover:opacity-100")}>
                     {format(new Date(msg.created_at), appSettings.timeFormat)}
-                    {isOwner && (
+                    {isOwner && !optimisticStatus && (
                       isRead ? <CheckCheck className="w-3 h-3 text-blue-400" /> : <Check className="w-3 h-3 text-zinc-500" />
                     )}
                   </div>
@@ -1302,7 +1512,7 @@ export default function DMChatArea() {
                   {showHeader && (
                     <div className="flex items-baseline gap-2 mb-1">
                       <span 
-                        className="font-medium cursor-pointer hover:underline text-zinc-100"
+                        className="font-medium cursor-pointer hover:underline text-zinc-100" 
                         onClick={() => setSelectedUser({ id: msg.author_id, ...userData })}
                         onContextMenu={(e) => handleContextMenu(e, msg.author_id, userData.username)}
                       >
@@ -1314,8 +1524,14 @@ export default function DMChatArea() {
                           : isYesterday(new Date(msg.created_at))
                           ? `${t('chatArea.yesterday')} ${format(new Date(msg.created_at), appSettings.timeFormat)}`
                           : format(new Date(msg.created_at), `${appSettings.dateFormat} ${appSettings.timeFormat}`)}
-                        {isOwner && (
+                        {isOwner && !optimisticStatus && (
                           isRead ? <CheckCheck className="w-3 h-3 text-blue-400" /> : <Check className="w-3 h-3 text-zinc-500" />
+                        )}
+                        {optimisticStatus === 'sending' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-indigo-300 ml-1">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>{t('chatArea.sending', 'Envoi...')}</span>
+                          </span>
                         )}
                       </span>
                     </div>
@@ -1396,9 +1612,11 @@ export default function DMChatArea() {
                             
                             return (
                             <div key={i} className={wrapperClass}>
-                              {renderType === 'image' ? (
+                              {renderType === 'image' && attachment.url ? (
                                 <div 
-                                  className={`cursor-pointer inline-block ${isMultiple ? 'min-h-[140px] min-w-[140px]' : 'min-h-[200px] min-w-[200px]'} bg-zinc-900/50 rounded-md animate-pulse`}
+                                  className={attachment._isLocalPreview
+                                    ? 'cursor-pointer inline-block rounded-md'
+                                    : `cursor-pointer inline-block ${isMultiple ? 'min-h-[140px] min-w-[140px]' : 'min-h-[200px] min-w-[200px]'} bg-zinc-900/50 rounded-md animate-pulse`}
                                   onClick={() => setPreviewImage(attachment.url)}
                                 >
                                   <img 
@@ -1412,22 +1630,22 @@ export default function DMChatArea() {
                                     }}
                                   />
                                 </div>
-                              ) : renderType === 'video' ? (
+                              ) : renderType === 'video' && attachment.url ? (
                                 <video 
                                   src={attachment.url} 
                                   controls 
                                   className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md bg-zinc-900/50 outline-none hover:ring-2 hover:ring-indigo-500/50 transition-all`}
                                 />
-                              ) : renderType === 'audio' || renderType === 'voice' ? (
+                              ) : (renderType === 'audio' || renderType === 'voice') && attachment.url ? (
                                 <VoicePlayer url={attachment.url} filename={attachment.name} />
                               ) : renderType === 'poll' ? (
                                 <PollDisplay 
                                   messageId={msg.id} 
                                   pollData={attachment.data} 
                                   isDM={true}
-                                  isAuthor={msg.sender_id === user?.id}
+                                  isAuthor={msg.author_id === user?.id}
                                 />
-                              ) : (
+                              ) : attachment.url ? (
                                 <a 
                                   href={attachment.url} 
                                   target="_blank" 
@@ -1448,6 +1666,20 @@ export default function DMChatArea() {
                                   </div>
                                   <Download className="w-5 h-5 text-zinc-400 shrink-0" />
                                 </a>
+                              ) : (
+                                <div className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm border border-zinc-700/80">
+                                  <div className="bg-indigo-500/20 p-2 rounded shrink-0">
+                                    <FileIcon className="w-6 h-6 text-indigo-400" />
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-sm font-medium text-zinc-200 truncate">
+                                      {attachment.name || t('chatArea.attachedFile')}
+                                    </div>
+                                    <div className="text-xs text-zinc-500">
+                                      {attachment.size ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB' : t('chatArea.unknown')}
+                                    </div>
+                                  </div>
+                                </div>
                               )}
                             </div>
                           );
@@ -1476,13 +1708,55 @@ export default function DMChatArea() {
                           })}
                         </div>
                       )}
+                      {!showHeader && optimisticStatus === 'sending' && (
+                        <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-300">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>{t('chatArea.sending', 'Envoi...')}</span>
+                        </div>
+                      )}
+
+                      {optimisticStatus === 'failed' && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-red-400">
+                          <span>{optimisticError || t('chatArea.sendFailed', "Échec de l'envoi")}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void retryOptimisticMessage({
+                                channelId: selectedDmId!,
+                                tempId: msg.id,
+                                user,
+                                currentUserProfile,
+                                users: otherUsers,
+                                onConfirmed: handleLocalMessageSent,
+                                t,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 font-semibold transition-colors"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {t('chatArea.retrySend', 'Réessayer')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeOptimisticMessage(selectedDmId!, msg.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-700/60 hover:bg-zinc-700 text-zinc-300 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            {t('chatArea.deleteFailed', 'Supprimer')}
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
               </div>
 
               {/* Action Menu */}
-                {!editingMessageId && (
+                {!editingMessageId && !optimisticStatus && (
                   <div 
                     className={clsx(
                       "absolute right-4 -top-3 transition-opacity bg-zinc-800 border border-zinc-700 rounded-md shadow-sm flex items-center overflow-visible z-10",
@@ -1683,6 +1957,7 @@ export default function DMChatArea() {
             setEmojiPickerDirection('up');
             setShowFullEmojiPicker(messageContextMenu.message.id);
           }}
+          onMarkUnread={() => handleMarkMessageUnread(messageContextMenu.message)}
         />
       )}
 

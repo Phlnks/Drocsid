@@ -71,6 +71,44 @@ interface VoiceParticipant {
   joinedAt: string;
 }
 
+export interface OptimisticRetryContext {
+  channelId: string;
+  serverId: string;
+  isDM: boolean;
+  textToSend: string;
+  files: File[];
+  uploadedAttachmentsByIndex: Record<number, any>;
+  gifUrl: string | null;
+  forcedType?: string;
+  pollData?: any;
+  replyingTo?: any | null;
+  previewUrls?: string[];
+}
+
+export interface OptimisticMessageItem {
+  tempId: string;
+  channelId: string;
+  isDM: boolean;
+  status: 'sending' | 'failed';
+  errorMessage?: string;
+  message: {
+    id: string;
+    channel_id?: string;
+    dm_id?: string;
+    server_id?: string;
+    author_id: string;
+    author_name?: string;
+    author_avatar?: string;
+    content: string;
+    attachments: any[];
+    reply_to?: string | null;
+    created_at: string;
+    _optimisticStatus: 'sending' | 'failed';
+    _optimisticError?: string;
+  };
+  retryContext: OptimisticRetryContext;
+}
+
 interface AppState {
   isSoundsLoading: boolean;
   setSoundsLoading: (loading: boolean) => void;
@@ -196,6 +234,10 @@ interface AppState {
   addNotification: (message: string, type?: 'success' | 'error' | 'info') => void;
   removeNotification: (id: string) => void;
   setMobileTab: (tab: 'messages' | 'servers' | 'channels' | 'notifications' | 'profile') => void;
+  optimisticMessages: Record<string, OptimisticMessageItem[]>;
+  addOptimisticMessage: (item: OptimisticMessageItem) => void;
+  updateOptimisticMessage: (channelId: string, tempId: string, updater: (item: OptimisticMessageItem) => OptimisticMessageItem) => void;
+  removeOptimisticMessage: (channelId: string, tempId: string, revokePreviews?: boolean) => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -261,6 +303,7 @@ export const useAppStore = create<AppState>((set) => ({
   keybinds: safeParse('drocsid-keybinds', { mute: 'CommandOrControl+Shift+M', deafen: 'CommandOrControl+Shift+D', pushToTalk: '' }),
   appSettings: safeParse('drocsid-app-settings', { launchAtStartup: false, dateFormat: 'dd/MM/yyyy', timeFormat: 'HH:mm' }),
   serverOrder: safeParse('drocsid-server-order', []),
+  optimisticMessages: {},
   
   setServerOrder: (order, userId) => set(() => {
     localStorage.setItem('drocsid-server-order', JSON.stringify(order));
@@ -568,5 +611,52 @@ export const useAppStore = create<AppState>((set) => ({
   removeNotification: (id) => set((state) => ({
     notifications: state.notifications.filter(n => n.id !== id)
   })),
+  addOptimisticMessage: (item) => set((state) => {
+    const existing = state.optimisticMessages[item.channelId] || [];
+    return {
+      optimisticMessages: {
+        ...state.optimisticMessages,
+        [item.channelId]: [...existing, item],
+      },
+    };
+  }),
+  updateOptimisticMessage: (channelId, tempId, updater) => set((state) => {
+    const existing = state.optimisticMessages[channelId];
+    if (!existing) return state;
+    let changed = false;
+    const next = existing.map((item) => {
+      if (item.tempId !== tempId) return item;
+      changed = true;
+      return updater(item);
+    });
+    if (!changed) return state;
+    return {
+      optimisticMessages: {
+        ...state.optimisticMessages,
+        [channelId]: next,
+      },
+    };
+  }),
+  removeOptimisticMessage: (channelId, tempId, revokePreviews = true) => set((state) => {
+    const existing = state.optimisticMessages[channelId];
+    if (!existing) return state;
+    const target = existing.find((item) => item.tempId === tempId);
+    if (!target) return state;
+    if (revokePreviews && target.retryContext.previewUrls) {
+      target.retryContext.previewUrls.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {}
+      });
+    }
+    const filtered = existing.filter((item) => item.tempId !== tempId);
+    const nextMap = { ...state.optimisticMessages };
+    if (filtered.length === 0) {
+      delete nextMap[channelId];
+    } else {
+      nextMap[channelId] = filtered;
+    }
+    return { optimisticMessages: nextMap };
+  }),
 }));
 

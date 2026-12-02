@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import ServerList from './ServerList';
 import ChannelList from './ChannelList';
@@ -21,12 +21,32 @@ import UserControlPanel from './UserControlPanel';
 import VoicePanel from './VoicePanel';
 import UpdateNotification from './UpdateNotification';
 import MutedMicAlert from './MutedMicAlert';
+import NetworkStatusBanner from './NetworkStatusBanner';
+import QuickSwitcherModal from './QuickSwitcherModal';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { markServerAsRead, markAllDmsAsRead } from '../lib/markAsRead';
 
 export default function Layout() {
   const { user, isImpersonating } = useAuthStore();
   const { selectedServerId, selectedDmId, activeStreamFocus, isRightSidebarOpen, isMobileNavOpen, setVoiceParticipants, connectedVoiceChannelId, mobileTab } = useAppStore();
+  const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsQuickSwitcherOpen((prev) => !prev);
+      }
+    };
+    const handleOpenQuickSwitcher = () => setIsQuickSwitcherOpen(true);
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('drocsid:open-quick-switcher', handleOpenQuickSwitcher);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('drocsid:open-quick-switcher', handleOpenQuickSwitcher);
+    };
+  }, []);
 
   useEscapeKey(
     !!user?.id && !isImpersonating,
@@ -63,7 +83,9 @@ export default function Layout() {
   }, [setVoiceParticipants]);
 
   return (
-    <div className="flex h-full w-full bg-zinc-900 text-zinc-100 overflow-hidden relative overscroll-none">
+    <div className="flex flex-col h-full w-full bg-zinc-900 text-zinc-100 overflow-hidden relative overscroll-none">
+      <NetworkStatusBanner />
+      <div className="flex flex-1 min-h-0 overflow-hidden relative">
       <ServerDataPreloader />
       <WebRTCManager />
       <NotificationManager />
@@ -143,6 +165,11 @@ export default function Layout() {
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
+      <QuickSwitcherModal
+        isOpen={isQuickSwitcherOpen}
+        onClose={() => setIsQuickSwitcherOpen(false)}
+      />
     </div>
   );
 }

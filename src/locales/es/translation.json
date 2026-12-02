@@ -363,7 +363,27 @@
     "originalMessageDeleted": "El mensaje original fue eliminado",
     "containsMedia": "Contiene archivos multimedia",
     "clickToJump": "Haz clic en un mensaje para ir a él",
-    "messageNotFound": "Mensaje original no encontrado."
+    "messageNotFound": "Mensaje original no encontrado.",
+    "markAsUnread": "Marcar como no leído",
+    "markChannelAsRead": "Marcar como leído",
+    "unreadMessagesBanner": "{{count}} mensaje nuevo",
+    "unreadMessagesBannerPlural": "{{count}} mensajes nuevos",
+    "sending": "Enviando...",
+    "sendFailed": "Error al enviar",
+    "retrySend": "Reintentar",
+    "deleteFailed": "Eliminar",
+    "searchWithShortcut": "Buscar (Ctrl+F)...",
+    "searchCurrentChannel": "Canal actual",
+    "searchEntireServer": "Todo el servidor",
+    "searchFiltersTitle": "Filtros de búsqueda",
+    "searchFilterUser": "usuario",
+    "searchFilterFiles": "mensajes con archivos",
+    "searchFilterImages": "mensajes con imágenes",
+    "searching": "Buscando...",
+    "noSearchResults": "No se encontraron resultados",
+    "searchResultsCount": "{{count}} resultado",
+    "searchResultsCount_one": "{{count}} resultado",
+    "searchResultsCount_other": "{{count}} resultados"
   },
   "modals": {
     "addServer": {
@@ -773,7 +793,9 @@
     "uploadConflict": "Ya existe un archivo con ese nombre en el servidor.",
     "uploadGenericDetail": "Error al subir el archivo: {{detail}}",
     "tooManyFiles": "Solo puedes adjuntar un máximo de {{max}} archivos por mensaje.",
-    "directoryNotAllowed": "No se pueden subir carpetas. Por favor, selecciona archivos."
+    "directoryNotAllowed": "No se pueden subir carpetas. Por favor, selecciona archivos.",
+    "offlineSendFailed": "Estás sin conexión. Comprueba tu conexión e inténtalo de nuevo.",
+    "networkSendFailed": "Error de red al enviar el mensaje."
   },
   "logs": {
     "channelCreate": "Canal {{type}} \"{{name}}\" creado",
@@ -930,5 +952,26 @@
     "copyImage": "Copiar imagen",
     "copied": "¡Imagen copiada!",
     "close": "Cerrar"
+  },
+  "quickSwitcher": {
+    "placeholder": "¿A dónde quieres ir? (#canal, @usuario, *servidor)",
+    "noResults": "No se encontró ningún canal, servidor o conversación.",
+    "serverType": "Servidor",
+    "kindChannel": "Canal",
+    "kindVoice": "Voz",
+    "kindServer": "Servidor",
+    "kindDm": "MD",
+    "kindUser": "Usuario",
+    "hintChannels": "Canales",
+    "hintDms": "Mensajes directos",
+    "hintServers": "Servidores",
+    "enterToJump": "Enter para abrir",
+    "openShortcut": "Acceso rápido (Ctrl+K)"
+  },
+  "network": {
+    "offline": "Estás sin conexión. Comprueba tu conexión a Internet.",
+    "realtimeDisconnected": "Conexión en tiempo real interrumpida — reconectando...",
+    "retry": "Reintentar",
+    "reconnected": "Conexión restablecida"
   }
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
-import { MessageSquare, Search, User, Settings, Pin, Save, Database } from 'lucide-react';
+import { MessageSquare, Search, User, Settings, Pin, Save, Database, Command } from 'lucide-react';
 import clsx from 'clsx';
 import UserSettingsModal from './ui/UserSettingsModal';
 import { InstanceSettingsModal } from './InstanceSettingsModal';
@@ -149,12 +149,6 @@ export default function DMSidebar() {
       fetchUnreadCounts(dms);
     }
   }, [currentUserProfile?.last_read, dms]);
-
-  useEffect(() => {
-    if (selectedDmId) {
-      setUnreadCounts(prev => ({ ...prev, [selectedDmId]: 0 }));
-    }
-  }, [selectedDmId]);
 
   useEffect(() => {
     const handleNotificationsRead = (e: Event) => {
@@ -355,8 +349,8 @@ export default function DMSidebar() {
   return (
     <>
       <div className="flex-1 min-h-0 md:w-60 bg-zinc-900 flex flex-col flex-shrink-0">
-        <div className="h-12 border-b border-zinc-800 flex items-center px-4 shadow-sm">
-          <div className="relative w-full">
+        <div className="h-12 border-b border-zinc-800 flex items-center gap-1.5 px-3 shadow-sm">
+          <div className="relative flex-1">
             <input
               type="text"
               placeholder={t('friends.searchPlaceholder')}
@@ -366,6 +360,14 @@ export default function DMSidebar() {
             />
             <Search className="w-4 h-4 text-zinc-400 absolute left-2 top-1.5" />
           </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('drocsid:open-quick-switcher'))}
+            className="p-1.5 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-100 transition-colors shrink-0"
+            title={t('quickSwitcher.openShortcut', 'Accès rapide (Ctrl+K)')}
+          >
+            <Command className="w-4 h-4" />
+          </button>
         </div>
 
         <div className="flex-1 overflow-y-auto min-h-0 py-2 custom-scrollbar">

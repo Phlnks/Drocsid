@@ -363,7 +363,27 @@
     "originalMessageDeleted": "Message d'origine supprimé",
     "containsMedia": "Contient des médias",
     "clickToJump": "Cliquez sur un message pour y accéder",
-    "messageNotFound": "Message d'origine introuvable."
+    "messageNotFound": "Message d'origine introuvable.",
+    "markAsUnread": "Marquer comme non lu",
+    "markChannelAsRead": "Marquer comme lu",
+    "unreadMessagesBanner": "{{count}} nouveau message",
+    "unreadMessagesBannerPlural": "{{count}} nouveaux messages",
+    "sending": "Envoi...",
+    "sendFailed": "Échec de l'envoi",
+    "retrySend": "Réessayer",
+    "deleteFailed": "Supprimer",
+    "searchWithShortcut": "Rechercher (Ctrl+F)...",
+    "searchCurrentChannel": "Salon actuel",
+    "searchEntireServer": "Tout le serveur",
+    "searchFiltersTitle": "Filtres de recherche",
+    "searchFilterUser": "utilisateur",
+    "searchFilterFiles": "messages avec fichiers",
+    "searchFilterImages": "messages avec images",
+    "searching": "Recherche en cours...",
+    "noSearchResults": "Aucun résultat trouvé",
+    "searchResultsCount": "{{count}} résultat",
+    "searchResultsCount_one": "{{count}} résultat",
+    "searchResultsCount_other": "{{count}} résultats"
   },
   "modals": {
     "addServer": {
@@ -776,7 +796,9 @@
     "uploadConflict": "Un fichier portant ce nom existe déjà sur le serveur.",
     "uploadGenericDetail": "Échec de l'envoi du fichier : {{detail}}",
     "tooManyFiles": "Vous ne pouvez joindre que {{max}} fichiers maximum par message.",
-    "directoryNotAllowed": "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers."
+    "directoryNotAllowed": "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers.",
+    "offlineSendFailed": "Vous êtes hors ligne. Vérifiez votre connexion puis réessayez.",
+    "networkSendFailed": "Erreur réseau lors de l'envoi du message."
   },
   "logs": {
     "channelCreate": "Salon {{type}} \"{{name}}\" créé",
@@ -933,5 +955,26 @@
     "copyImage": "Copier l'image",
     "copied": "Image copiée !",
     "close": "Fermer"
+  },
+  "quickSwitcher": {
+    "placeholder": "Où veux-tu aller ? (#salon, @utilisateur, *serveur)",
+    "noResults": "Aucun salon, serveur ou conversation trouvé.",
+    "serverType": "Serveur",
+    "kindChannel": "Salon",
+    "kindVoice": "Vocal",
+    "kindServer": "Serveur",
+    "kindDm": "MP",
+    "kindUser": "Utilisateur",
+    "hintChannels": "Salons",
+    "hintDms": "Messages privés",
+    "hintServers": "Serveurs",
+    "enterToJump": "Entrée pour ouvrir",
+    "openShortcut": "Accès rapide (Ctrl+K)"
+  },
+  "network": {
+    "offline": "Vous êtes hors ligne. Vérifiez votre connexion Internet.",
+    "realtimeDisconnected": "Connexion temps réel interrompue — reconnexion en cours...",
+    "retry": "Réessayer",
+    "reconnected": "Connexion rétablie"
   }
 }
