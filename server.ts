@@ -12,6 +12,9 @@ import WebSocket from "ws";
 globalThis.WebSocket = WebSocket as any;
 import { AccessToken, WebhookReceiver } from "livekit-server-sdk";
 import cors from "cors";
+import dns from "node:dns/promises";
+import net from "node:net";
+import { Readable, Transform } from "node:stream";
 
 dotenv.config();
 
@@ -95,14 +98,19 @@ async function sendPushToUser(
   }
 }
 
-async function requireSuperAdmin(req: express.Request, res: express.Response) {
+async function getAuthenticatedUser(req: express.Request, res: express.Response) {
   const authHeader = req.headers.authorization;
-  if (!authHeader) {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
     res.status(401).json({ error: "Missing auth header" });
     return null;
   }
 
-  const token = authHeader.replace("Bearer ", "");
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    res.status(401).json({ error: "Missing token" });
+    return null;
+  }
+
   const {
     data: { user },
     error: authError,
@@ -112,6 +120,13 @@ async function requireSuperAdmin(req: express.Request, res: express.Response) {
     res.status(401).json({ error: "Invalid token" });
     return null;
   }
+
+  return user;
+}
+
+async function requireSuperAdmin(req: express.Request, res: express.Response) {
+  const user = await getAuthenticatedUser(req, res);
+  if (!user) return null;
 
   const { data: profile } = await supabaseAdmin
     .from("profiles")
@@ -125,6 +140,209 @@ async function requireSuperAdmin(req: express.Request, res: express.Response) {
   }
 
   return user;
+}
+
+async function isSuperAdminUser(userId: string): Promise<boolean> {
+  const { data: profile } = await supabaseAdmin
+    .from("profiles")
+    .select("is_super_admin")
+    .eq("id", userId)
+    .maybeSingle();
+  return !!profile?.is_super_admin;
+}
+
+async function canUserAccessChannel(userId: string, channelId: string): Promise<{
+  allowed: boolean;
+  kind?: "channel" | "dm";
+  serverId?: string | null;
+}> {
+  if (!userId || !channelId || typeof channelId !== "string") {
+    return { allowed: false };
+  }
+
+  const { data: channel } = await supabaseAdmin
+    .from("channels")
+    .select("id, server_id")
+    .eq("id", channelId)
+    .maybeSingle();
+
+  if (channel?.server_id) {
+    const [memberRes, banRes, serverRes] = await Promise.all([
+      supabaseAdmin
+        .from("server_members")
+        .select("user_id")
+        .eq("server_id", channel.server_id)
+        .eq("user_id", userId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from("server_bans")
+        .select("user_id")
+        .eq("server_id", channel.server_id)
+        .eq("user_id", userId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from("servers")
+        .select("owner_id")
+        .eq("id", channel.server_id)
+        .maybeSingle(),
+    ]);
+
+    if (banRes.data) {
+      return { allowed: false, kind: "channel", serverId: channel.server_id };
+    }
+
+    const isMemberOrOwner = !!memberRes.data || serverRes.data?.owner_id === userId;
+    return { allowed: isMemberOrOwner, kind: "channel", serverId: channel.server_id };
+  }
+
+  const { data: dm } = await supabaseAdmin
+    .from("dms")
+    .select("id, participants")
+    .eq("id", channelId)
+    .maybeSingle();
+
+  if (dm) {
+    const allowed = Array.isArray(dm.participants) && dm.participants.includes(userId);
+    return { allowed, kind: "dm" };
+  }
+
+  return { allowed: false };
+}
+
+async function userHasServerModPermission(
+  actorUserId: string,
+  serverId: string,
+  requiredPermissions: string[]
+): Promise<boolean> {
+  if (!actorUserId || !serverId) return false;
+
+  const [serverRes, memberRes, rolesRes, superAdmin] = await Promise.all([
+    supabaseAdmin.from("servers").select("owner_id").eq("id", serverId).maybeSingle(),
+    supabaseAdmin
+      .from("server_members")
+      .select("roles")
+      .eq("server_id", serverId)
+      .eq("user_id", actorUserId)
+      .maybeSingle(),
+    supabaseAdmin.from("roles").select("id, permissions").eq("server_id", serverId),
+    isSuperAdminUser(actorUserId),
+  ]);
+
+  if (superAdmin) return true;
+  if (serverRes.data?.owner_id === actorUserId) return true;
+  if (!memberRes.data) return false;
+
+  const memberRoleIds: string[] = Array.isArray(memberRes.data.roles) ? memberRes.data.roles : [];
+  const roles = rolesRes.data || [];
+  return roles.some(
+    (role: any) =>
+      memberRoleIds.includes(role.id) &&
+      Array.isArray(role.permissions) &&
+      (role.permissions.includes("ADMINISTRATOR") ||
+        requiredPermissions.some((perm) => role.permissions.includes(perm)))
+  );
+}
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24
+  if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return true; // 6to4 relay
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.toLowerCase().split("%")[0];
+  const ipVersion = net.isIP(normalized);
+  if (ipVersion === 4) {
+    return isPrivateOrReservedIpv4(normalized);
+  }
+  if (ipVersion === 6) {
+    if (normalized === "::" || normalized === "::1") return true;
+    if (normalized.startsWith("::ffff:")) {
+      const mappedV4 = normalized.slice(7);
+      if (net.isIP(mappedV4) === 4) {
+        return isPrivateOrReservedIpv4(mappedV4);
+      }
+    }
+    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // ULA fc00::/7
+    if (normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb")) return true; // fe80::/10
+    if (normalized.startsWith("ff")) return true; // multicast
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Unsupported protocol");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Credentials in URL are not allowed");
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    throw new Error("Blocked local hostname");
+  }
+
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error("Blocked private IP address");
+    }
+    return parsed;
+  }
+
+  const records = await dns.lookup(host, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error("DNS resolution failed");
+  }
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error("Blocked resolved private IP address");
+    }
+  }
+
+  return parsed;
+}
+
+function normalizeOrigin(origin: string): string {
+  const trimmed = origin.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.origin;
+    }
+    if (parsed.protocol === "drocsid:" || parsed.protocol === "capacitor:") {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    // Fallback to trimmed string
+  }
+  return trimmed;
 }
 
 function setupRealtimePushNotifications() {
@@ -216,18 +434,59 @@ function setupRealtimePushNotifications() {
 
 async function startServer() {
   setupRealtimePushNotifications();
-  const CORS_ORIGINS = [
-    APP_URL,
-    ...(NODE_ENV !== "production" ? ["http://localhost:3000", "http://localhost:5173"] : []),
-    ...CORS_EXTRA_ORIGINS,
-  ].filter(Boolean);
+  const CORS_ORIGINS = new Set(
+    [
+      APP_URL,
+      ...(NODE_ENV !== "production" ? ["http://localhost:3000", "http://localhost:5173"] : []),
+      "drocsid://app",
+      "capacitor://localhost",
+      "http://localhost",
+      ...CORS_EXTRA_ORIGINS,
+    ]
+      .map(normalizeOrigin)
+      .filter(Boolean)
+  );
+
+  const isOriginAllowed = (origin: string | undefined, requestHost?: string): boolean => {
+    // Native mobile apps / curl / server-to-server requests without Origin header
+    if (!origin) return true;
+    // Never allow literal "null" origin
+    if (origin === "null") return false;
+
+    const normalized = normalizeOrigin(origin);
+    if (CORS_ORIGINS.has(normalized)) return true;
+
+    try {
+      const parsedOrigin = new URL(normalized);
+      if (requestHost && parsedOrigin.host === requestHost) {
+        return true;
+      }
+      if (
+        !IS_PRODUCTION &&
+        (parsedOrigin.hostname === "localhost" ||
+          parsedOrigin.hostname === "127.0.0.1" ||
+          parsedOrigin.hostname.endsWith(".run.app"))
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+
+    return false;
+  };
 
   const app = express();
   const httpServer = createServer(app);
 
   const io = new Server(httpServer, {
     cors: {
-      origin: true,
+      origin: (origin, callback) => {
+        if (isOriginAllowed(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error("Not allowed by CORS"));
+      },
       methods: ["GET", "POST"],
       credentials: true,
     },
@@ -237,12 +496,19 @@ async function startServer() {
 
   app.use(express.json({ limit: "10mb" }));
 
-  app.use(cors({
-    origin: function(origin, callback) {
-      return callback(null, true);
-    },
-    credentials: true,
-  }));
+  app.use(
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      if (!origin) {
+        return callback(null, { origin: false });
+      }
+      const reqHost = (req.headers["x-forwarded-host"] as string) || req.headers.host;
+      if (isOriginAllowed(origin, reqHost)) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      return callback(new Error("Not allowed by CORS"));
+    })
+  );
 
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -252,44 +518,143 @@ async function startServer() {
     next();
   });
 
-  app.use((req, res, next) => {
-    next();
-  });
-
   app.get("/api/download", async (req, res) => {
+    const user = await getAuthenticatedUser(req, res);
+    if (!user) return;
+
     const { url, name } = req.query;
-    if (!url || typeof url !== "string" || !url.startsWith("http")) {
+    if (!url || typeof url !== "string" || (!url.startsWith("http://") && !url.startsWith("https://"))) {
       return res.status(400).send("Invalid URL");
     }
-    const fileName = typeof name === "string" ? name : url.split("/").pop()?.split("?")[0] || "download";
+
+    const rawName = typeof name === "string" ? name : url.split("/").pop()?.split("?")[0] || "download";
+    const fileName = rawName.replace(/[\r\n"\\/]/g, "_").slice(0, 180) || "download";
+    const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024; // 50 MB max
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
 
     try {
-      const response = await fetch(url);
+      let currentUrl = url;
+      let response: Response | null = null;
+
+      for (let redirects = 0; redirects <= 3; redirects++) {
+        const safeUrl = await assertSafeExternalUrl(currentUrl);
+        const hopResponse = await fetch(safeUrl.toString(), {
+          redirect: "manual",
+          signal: controller.signal,
+        });
+
+        if (hopResponse.status >= 300 && hopResponse.status < 400) {
+          const location = hopResponse.headers.get("location");
+          if (!location) {
+            clearTimeout(timeout);
+            return res.status(400).send("Invalid redirect");
+          }
+          currentUrl = new URL(location, safeUrl).toString();
+          continue;
+        }
+
+        response = hopResponse;
+        break;
+      }
+
+      if (!response) {
+        clearTimeout(timeout);
+        return res.status(400).send("Too many redirects");
+      }
+
       if (!response.ok) {
+        clearTimeout(timeout);
         return res.status(response.status).send(`Failed to fetch file: ${response.statusText}`);
+      }
+
+      const contentLengthHeader = response.headers.get("content-length");
+      if (contentLengthHeader && Number(contentLengthHeader) > MAX_DOWNLOAD_BYTES) {
+        clearTimeout(timeout);
+        controller.abort();
+        return res.status(413).send("File too large");
+      }
+
+      if (!response.body) {
+        clearTimeout(timeout);
+        return res.status(502).send("Empty upstream response");
       }
 
       const contentType = response.headers.get("content-type") || "application/octet-stream";
       res.setHeader("Content-Type", contentType);
-
+      res.setHeader("Cache-Control", "private, no-store");
       const safeFileName = fileName.replace(/"/g, '\\"');
       const encodedFileName = encodeURIComponent(fileName);
       res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"; filename*=UTF-8''${encodedFileName}`);
 
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      return res.send(buffer);
+      let totalBytes = 0;
+      const limitStream = new Transform({
+        transform(chunk, _encoding, callback) {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_DOWNLOAD_BYTES) {
+            callback(new Error("File exceeds maximum allowed size"));
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
+
+      const nodeStream = Readable.fromWeb(response.body as any);
+      nodeStream.on("error", () => {
+        clearTimeout(timeout);
+        if (!res.headersSent) res.status(502).send("Upstream stream error");
+        else res.destroy();
+      });
+      limitStream.on("error", () => {
+        clearTimeout(timeout);
+        controller.abort();
+        if (!res.headersSent) res.status(413).send("File too large");
+        else res.destroy();
+      });
+      res.on("close", () => {
+        clearTimeout(timeout);
+        controller.abort();
+      });
+      res.on("finish", () => {
+        clearTimeout(timeout);
+      });
+
+      nodeStream.pipe(limitStream).pipe(res);
     } catch (err: any) {
-      console.error("[Download API Proxy] Error downloading file:", err);
-      return res.status(500).send(`Download failed: ${err.message}`);
+      clearTimeout(timeout);
+      const message = err?.message || "Download failed";
+      const isBlocked =
+        message.startsWith("Blocked") ||
+        message.includes("protocol") ||
+        message.includes("Credentials") ||
+        message.includes("DNS");
+      console.error("[Download API Proxy] Error downloading file:", message);
+      if (!res.headersSent) {
+        return res.status(isBlocked ? 403 : 500).send(isBlocked ? "Forbidden URL" : "Download failed");
+      }
     }
   });
 
-  app.post("/api/livekit/token", express.json({ limit: "50mb" }), async (req, res) => {
+  app.post("/api/livekit/token", express.json({ limit: "100kb" }), async (req, res) => {
+    const user = await getAuthenticatedUser(req, res);
+    if (!user) return;
+
     const { roomName, participantIdentity, participantName, userProfile } = req.body;
 
-    if (!roomName || !participantIdentity) {
-      return res.status(400).json({ error: "roomName and participantIdentity are required" });
+    if (!roomName || typeof roomName !== "string") {
+      return res.status(400).json({ error: "roomName is required" });
+    }
+
+    const requestedIdentity = typeof participantIdentity === "string" ? participantIdentity : user.id;
+    const allowedIdentities = new Set([user.id, `${user.id}-appaudio`]);
+    if (!allowedIdentities.has(requestedIdentity)) {
+      return res.status(403).json({ error: "Forbidden participantIdentity" });
+    }
+
+    const access = await canUserAccessChannel(user.id, roomName);
+    if (!access.allowed) {
+      return res.status(403).json({ error: "Access denied to this voice channel" });
     }
 
     const apiKey = process.env.LIVEKIT_API_KEY;
@@ -300,10 +665,23 @@ async function startServer() {
     }
 
     try {
+      let metadataString: string | undefined;
+      if (userProfile && typeof userProfile === "object") {
+        metadataString = JSON.stringify({
+          id: user.id,
+          name: typeof userProfile.name === "string" ? userProfile.name : undefined,
+          username: typeof userProfile.username === "string" ? userProfile.username : undefined,
+          avatarUrl: typeof userProfile.avatarUrl === "string" ? userProfile.avatarUrl : undefined,
+          isMuted: Boolean(userProfile.isMuted),
+          isDeafened: Boolean(userProfile.isDeafened),
+          isAppAudioPublisher: requestedIdentity.endsWith("-appaudio") ? true : undefined,
+        });
+      }
+
       const at = new AccessToken(apiKey, apiSecret, {
-        identity: participantIdentity,
-        name: participantName || participantIdentity,
-        metadata: userProfile ? JSON.stringify(userProfile) : undefined,
+        identity: requestedIdentity,
+        name: typeof participantName === "string" && participantName ? participantName.slice(0, 80) : requestedIdentity,
+        metadata: metadataString,
       });
 
       at.addGrant({
@@ -923,6 +1301,9 @@ async function startServer() {
   });
 
   app.get("/api/push/test", async (req, res) => {
+    const admin = await requireSuperAdmin(req, res);
+    if (!admin) return;
+
     const userId = req.query.userId as string;
     if (!userId) return res.status(400).json({ error: "Missing userId query parameter" });
     
@@ -968,6 +1349,9 @@ async function startServer() {
   });
 
   app.get("/api/push/test-all", async (req, res) => {
+    const admin = await requireSuperAdmin(req, res);
+    if (!admin) return;
+
     try {
       const { data: expoData, error: expoError } = await supabaseAdmin
         .from("expo_push_tokens")
@@ -1001,8 +1385,7 @@ async function startServer() {
       return res.json({ 
         ok: true, 
         tokens_found: expoData.length, 
-        expo_response: resJson,
-        tokens: expoData
+        expo_response: resJson
       });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1089,32 +1472,79 @@ async function startServer() {
     }
   });
 
-  io.on("connection", (socket) => {
-    console.log("User connected", socket.id);
-    let currentUserId: string | null = null;
-    const pendingJoins = new Set<string>();
+  io.use(async (socket, next) => {
+    try {
+      const authToken =
+        typeof socket.handshake.auth?.token === "string"
+          ? socket.handshake.auth.token.trim()
+          : "";
+      const headerAuth =
+        typeof socket.handshake.headers?.authorization === "string" &&
+        socket.handshake.headers.authorization.startsWith("Bearer ")
+          ? socket.handshake.headers.authorization.slice(7).trim()
+          : "";
 
-    const joinAuthorizedChannel = async (channelId: string) => {
-      if (!currentUserId || typeof channelId !== "string" || !channelId) return;
-
-      if (channelId.length === 36) {
-        const { data: dm } = await supabaseAdmin.from("dms").select("participants").eq("id", channelId).maybeSingle();
-        if (dm?.participants && !dm.participants.includes(currentUserId)) {
-          return;
-        }
+      const token = authToken || headerAuth;
+      if (!token) {
+        return next(new Error("Unauthorized: Missing token"));
       }
 
-      socket.join(channelId);
+      const {
+        data: { user },
+        error,
+      } = await supabaseAdmin.auth.getUser(token);
+
+      if (error || !user) {
+        return next(new Error("Unauthorized: Invalid token"));
+      }
+
+      socket.data.userId = user.id;
+      return next();
+    } catch {
+      return next(new Error("Unauthorized"));
+    }
+  });
+
+  io.on("connection", (socket) => {
+    const currentUserId = socket.data.userId as string;
+    console.log("User connected", socket.id, "user:", currentUserId);
+    const authorizedChannels = new Set<string>();
+
+    if (!onlineUsers.has(currentUserId)) onlineUsers.set(currentUserId, new Set());
+    onlineUsers.get(currentUserId)?.add(socket.id);
+    io.emit("online-users", Array.from(onlineUsers.keys()));
+
+    voiceRooms.forEach((participantsMap, channelId) => {
+      socket.emit("voice-participants-update", {
+        channelId,
+        participants: Array.from(participantsMap.values()),
+      });
+    });
+
+    const ensureChannelAccess = async (channelId: unknown): Promise<boolean> => {
+      if (!currentUserId || typeof channelId !== "string" || !channelId) return false;
+      if (authorizedChannels.has(channelId)) return true;
+
+      const access = await canUserAccessChannel(currentUserId, channelId);
+      if (access.allowed) {
+        authorizedChannels.add(channelId);
+        return true;
+      }
+      return false;
     };
 
-    socket.on("identify", async (userId) => {
-      if (!userId) return;
-      currentUserId = userId;
-      if (!onlineUsers.has(userId)) onlineUsers.set(userId, new Set());
-      onlineUsers.get(userId)?.add(socket.id);
+    const joinAuthorizedChannel = async (channelId: string) => {
+      if (await ensureChannelAccess(channelId)) {
+        socket.join(channelId);
+      }
+    };
 
-      const onlineList = Array.from(onlineUsers.keys());
-      io.emit("online-users", onlineList);
+    // Keep identify as an idempotent state resync, always using verified socket.data.userId
+    socket.on("identify", async () => {
+      if (!onlineUsers.has(currentUserId)) onlineUsers.set(currentUserId, new Set());
+      onlineUsers.get(currentUserId)?.add(socket.id);
+
+      io.emit("online-users", Array.from(onlineUsers.keys()));
 
       voiceRooms.forEach((participantsMap, channelId) => {
         socket.emit("voice-participants-update", {
@@ -1122,14 +1552,6 @@ async function startServer() {
           participants: Array.from(participantsMap.values()),
         });
       });
-
-      if (pendingJoins.size > 0) {
-        const toJoin = Array.from(pendingJoins);
-        pendingJoins.clear();
-        for (const channelId of toJoin) {
-          await joinAuthorizedChannel(channelId);
-        }
-      }
     });
 
     const cleanupVoiceRoom = async (channelId: string) => {
@@ -1140,13 +1562,15 @@ async function startServer() {
     };
 
     socket.on("join-voice-channel", async (data) => {
-      const { channelId, user } = data;
-      if (!channelId || !user?.id) return;
+      const channelId = data?.channelId;
+      const user = data?.user;
+      if (!channelId || typeof channelId !== "string") return;
+      if (!(await ensureChannelAccess(channelId))) return;
 
-      // 1. Règle d'unicité stricte : Nettoyer l'utilisateur de TOUS les autres salons vocaux
+      // 1. Règle d'unicité stricte : Nettoyer l'utilisateur authentifié de TOUS les autres salons vocaux
       voiceRooms.forEach(async (participantsMap, otherChannelId) => {
-        if (otherChannelId !== channelId && participantsMap.has(user.id)) {
-          participantsMap.delete(user.id);
+        if (otherChannelId !== channelId && participantsMap.has(currentUserId)) {
+          participantsMap.delete(currentUserId);
           io.emit("voice-participants-update", {
             channelId: otherChannelId,
             participants: Array.from(participantsMap.values()),
@@ -1162,15 +1586,16 @@ async function startServer() {
         socketVoiceMap.delete(socket.id);
       }
 
-      socketVoiceMap.set(socket.id, { userId: user.id, channelId });
+      socketVoiceMap.set(socket.id, { userId: currentUserId, channelId });
 
       let room = voiceRooms.get(channelId);
       if (!room) {
         room = new Map();
         voiceRooms.set(channelId, room);
       }
-      const existing = room.get(user.id) || {};
-      room.set(user.id, { ...existing, ...user });
+      const existing = room.get(currentUserId) || {};
+      const safeUserPayload = user && typeof user === "object" ? { ...user, id: currentUserId } : { id: currentUserId };
+      room.set(currentUserId, { ...existing, ...safeUserPayload, id: currentUserId });
       
       io.emit("voice-participants-update", {
         channelId,
@@ -1179,13 +1604,14 @@ async function startServer() {
     });
 
     socket.on("leave-voice-channel", async (data) => {
-      const { channelId, userId } = data;
-      
+      const channelId = data?.channelId;
+      if (!channelId || typeof channelId !== "string") return;
+
       const existingVoice = socketVoiceMap.get(socket.id);
       if (existingVoice && existingVoice.channelId === channelId) {
         socketVoiceMap.delete(socket.id);
       }
-      voiceRooms.get(channelId)?.delete(userId);
+      voiceRooms.get(channelId)?.delete(currentUserId);
       const room = voiceRooms.get(channelId);
       if (room) {
         io.emit("voice-participants-update", {
@@ -1196,15 +1622,21 @@ async function startServer() {
       }
     });
 
-    socket.on("voice-state-update", (data) => {
-      const { channelId, userId, updates } = data;
+    socket.on("voice-state-update", async (data) => {
+      const channelId = data?.channelId;
+      const targetUserId = data?.userId;
+      const updates = data?.updates;
+      if (!channelId || typeof channelId !== "string" || !updates || typeof updates !== "object") return;
+      if (targetUserId && targetUserId !== currentUserId) return;
+      if (!(await ensureChannelAccess(channelId))) return;
+
       let room = voiceRooms.get(channelId);
       if (!room) {
         room = new Map();
         voiceRooms.set(channelId, room);
       }
-      const user = room.get(userId) || { id: userId };
-      room.set(userId, { ...user, ...updates });
+      const existingUser = room.get(currentUserId) || { id: currentUserId };
+      room.set(currentUserId, { ...existingUser, ...updates, id: currentUserId });
       io.emit("voice-participants-update", {
         channelId,
         participants: Array.from(room.values()),
@@ -1222,57 +1654,55 @@ async function startServer() {
 
     socket.on("join-channel", async (channelId) => {
       if (typeof channelId !== "string" || !channelId) return;
-
-      if (!currentUserId) {
-        pendingJoins.add(channelId);
-        return;
-      }
-
       await joinAuthorizedChannel(channelId);
     });
 
     socket.on("leave-channel", (channelId) => {
       if (typeof channelId === "string" && channelId) {
-        pendingJoins.delete(channelId);
+        authorizedChannels.delete(channelId);
         socket.leave(channelId);
       }
     });
 
-    socket.on("signal", (data) => {
+    socket.on("signal", async (data) => {
+      if (!data?.channelId || !(await ensureChannelAccess(data.channelId))) return;
       io.to(data.channelId).emit("signal", data);
     });
 
-    socket.on("typing", (data) => {
-      socket.to(data.channelId).emit("typing", data);
+    socket.on("typing", async (data) => {
+      if (!data?.channelId || !(await ensureChannelAccess(data.channelId))) return;
+      socket.to(data.channelId).emit("typing", { ...data, userId: currentUserId });
     });
 
-    socket.on("new-message", (message) => {
+    socket.on("new-message", async (message) => {
+      if (!message?.channel_id || !(await ensureChannelAccess(message.channel_id))) return;
+      if (message.author_id && message.author_id !== currentUserId) return;
       io.to(message.channel_id).emit("message", message);
     });
 
     socket.on("new-dm-message", async (message) => {
-      if (!currentUserId) return;
-
-      const { data: dm } = await supabaseAdmin.from("dms").select("participants").eq("id", message.dm_id).maybeSingle();
-      if (!dm?.participants?.includes(currentUserId)) return;
-
+      if (!message?.dm_id || !(await ensureChannelAccess(message.dm_id))) return;
+      if (message.author_id && message.author_id !== currentUserId) return;
       io.to(message.dm_id).emit("dm-message", message);
     });
 
-    socket.on("update-message", (message) => {
-      const target = message.channel_id || message.dm_id;
+    socket.on("update-message", async (message) => {
+      const target = message?.channel_id || message?.dm_id;
+      if (!target || !(await ensureChannelAccess(target))) return;
       const event = message.dm_id ? "dm-message-updated" : "message-updated";
       io.to(target).emit(event, message);
     });
 
-    socket.on("delete-message", (data) => {
-      const target = data.channelId || data.dmId;
+    socket.on("delete-message", async (data) => {
+      const target = data?.channelId || data?.dmId;
+      if (!target || !(await ensureChannelAccess(target))) return;
       const event = data.isDM ? "dm-message-deleted" : "message-deleted";
       io.to(target).emit(event, data.id);
     });
 
-    socket.on("message-reaction", (data) => {
-      const target = data.channelId || data.dmId;
+    socket.on("message-reaction", async (data) => {
+      const target = data?.channelId || data?.dmId;
+      if (!target || !(await ensureChannelAccess(target))) return;
       const event = data.isDM ? "dm-message-updated" : "message-updated";
       io.to(target).emit(event, {
         id: data.messageId,
@@ -1282,26 +1712,98 @@ async function startServer() {
       });
     });
 
-    socket.on("dm-read", (data) => {
-      socket.to(data.dmId).emit("dm-read", data);
+    socket.on("dm-read", async (data) => {
+      if (!data?.dmId || !(await ensureChannelAccess(data.dmId))) return;
+      if (data.userId && data.userId !== currentUserId) return;
+      socket.to(data.dmId).emit("dm-read", { ...data, userId: currentUserId });
     });
 
-    socket.on("move-user", (data) => {
-      const sockets = onlineUsers.get(data.userId);
-      sockets?.forEach((socketId) => io.to(socketId).emit("force-move", { channelId: data.channelId }));
+    socket.on("move-user", async (data) => {
+      const targetUserId = data?.userId;
+      const targetChannelId = data?.channelId ?? null;
+      if (!targetUserId || typeof targetUserId !== "string") return;
+
+      let serverIdToCheck: string | null = typeof data?.serverId === "string" ? data.serverId : null;
+      if (!serverIdToCheck && typeof targetChannelId === "string" && targetChannelId) {
+        const { data: targetChan } = await supabaseAdmin
+          .from("channels")
+          .select("server_id")
+          .eq("id", targetChannelId)
+          .maybeSingle();
+        serverIdToCheck = targetChan?.server_id || null;
+      }
+      if (!serverIdToCheck) {
+        // Disconnect from voice: locate target user's active voice channel
+        for (const [voiceChannelId, participantsMap] of voiceRooms.entries()) {
+          if (participantsMap.has(targetUserId)) {
+            const { data: voiceChan } = await supabaseAdmin
+              .from("channels")
+              .select("server_id")
+              .eq("id", voiceChannelId)
+              .maybeSingle();
+            if (voiceChan?.server_id) {
+              serverIdToCheck = voiceChan.server_id;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!serverIdToCheck) return;
+      const allowed = await userHasServerModPermission(currentUserId, serverIdToCheck, [
+        "MOVE_MEMBERS",
+        "KICK_MEMBERS",
+        "BAN_MEMBERS",
+      ]);
+      if (!allowed) return;
+
+      const sockets = onlineUsers.get(targetUserId);
+      sockets?.forEach((socketId) => io.to(socketId).emit("force-move", { channelId: targetChannelId }));
     });
 
-    socket.on("force-mute", (data) => {
-      const sockets = onlineUsers.get(data.userId);
-      sockets?.forEach((socketId) => io.to(socketId).emit("force-mute", { mute: data.mute }));
+    socket.on("force-mute", async (data) => {
+      const targetUserId = data?.userId;
+      if (!targetUserId || typeof targetUserId !== "string") return;
+
+      let serverIdToCheck: string | null = typeof data?.serverId === "string" ? data.serverId : null;
+      if (!serverIdToCheck) {
+        for (const [voiceChannelId, participantsMap] of voiceRooms.entries()) {
+          if (participantsMap.has(targetUserId)) {
+            const { data: voiceChan } = await supabaseAdmin
+              .from("channels")
+              .select("server_id")
+              .eq("id", voiceChannelId)
+              .maybeSingle();
+            if (voiceChan?.server_id) {
+              serverIdToCheck = voiceChan.server_id;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!serverIdToCheck) return;
+      const allowed = await userHasServerModPermission(currentUserId, serverIdToCheck, ["MUTE_MEMBERS"]);
+      if (!allowed) return;
+
+      const sockets = onlineUsers.get(targetUserId);
+      sockets?.forEach((socketId) => io.to(socketId).emit("force-mute", { mute: Boolean(data.mute) }));
     });
 
-    socket.on("server-kick", (data) => {
-      const sockets = onlineUsers.get(data.userId);
-      sockets?.forEach((socketId) => io.to(socketId).emit("server-kick", { serverId: data.serverId }));
+    socket.on("server-kick", async (data) => {
+      const targetUserId = data?.userId;
+      const serverId = data?.serverId;
+      if (!targetUserId || !serverId || typeof targetUserId !== "string" || typeof serverId !== "string") return;
+
+      const allowed = await userHasServerModPermission(currentUserId, serverId, ["KICK_MEMBERS", "BAN_MEMBERS"]);
+      if (!allowed) return;
+
+      const sockets = onlineUsers.get(targetUserId);
+      sockets?.forEach((socketId) => io.to(socketId).emit("server-kick", { serverId }));
     });
 
-    socket.on("play-soundboard-sound", (data) => {
+    socket.on("play-soundboard-sound", async (data) => {
+      if (!data?.channelId || !(await ensureChannelAccess(data.channelId))) return;
       io.to(data.channelId).emit("soundboard-sound-played", data);
     });
 

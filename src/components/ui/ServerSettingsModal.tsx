@@ -796,7 +796,7 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
         try {
           const member = members.find(m => m.user_id === userId);
           // Force disconnect from voice only
-          socket.emit('move-user', { userId, channelId: null });
+          socket.emit('move-user', { userId, channelId: null, serverId: server.id });
           if (member) logAction('member_kick', `Membre ${member.user?.username || 'Utilisateur'} déconnecté du vocal`);
           fetchData();
         } catch (error) {

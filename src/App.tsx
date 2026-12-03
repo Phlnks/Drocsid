@@ -605,7 +605,12 @@ export default function App() {
   const userId = user?.id;
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      if (socket.connected) {
+        socket.disconnect();
+      }
+      return;
+    }
 
     const handleConnect = () => {
       socket.emit('identify', userId);
@@ -832,6 +837,9 @@ export default function App() {
       } else {
         setUser(null);
         setCurrentUserProfile(null);
+        if (socket.connected) {
+          socket.disconnect();
+        }
       }
 
       setAuthReady(true);

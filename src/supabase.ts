@@ -97,3 +97,22 @@ export const supabase = createClient(supabaseUrl || DUMMY_URL, supabaseAnonKey |
     lock: inProcessAuthLock
   }
 });
+
+export async function getFreshAccessToken(): Promise<string | null> {
+  try {
+    let { data: { session } } = await supabase.auth.getSession();
+    if (!session) return null;
+
+    const isNearExpiry = session.expires_at ? session.expires_at * 1000 < Date.now() + 60000 : false;
+    if (isNearExpiry) {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (!error && data?.session) {
+        session = data.session;
+      }
+    }
+
+    return session?.access_token || null;
+  } catch {
+    return null;
+  }
+}

@@ -554,19 +554,19 @@ export default function ChannelList() {
   const handleMoveMember = async (userId: string, targetChannelId: string) => {
     if (!hasMoveMembers || !userId) return;
     playMoveSound();
-    socket.emit("move-user", { userId, channelId: targetChannelId });
+    socket.emit("move-user", { userId, channelId: targetChannelId, serverId: selectedServerId });
   };
 
   const handleDisconnectMember = async (userId: string) => {
     if (!hasMoveMembers || !userId) return; // Using move permission for disconnect as well
-    socket.emit("move-user", { userId, channelId: null });
+    socket.emit("move-user", { userId, channelId: null, serverId: selectedServerId });
   };
 
   const handleKickMember = async (userId: string) => {
     if (!hasKickMembers || !selectedServerId) return;
     try {
       // Also disconnect them from voice
-      socket.emit("move-user", { userId, channelId: null });
+      socket.emit("move-user", { userId, channelId: null, serverId: selectedServerId });
     } catch (error) {
       console.error("Error kicking member:", error);
     }
@@ -588,7 +588,7 @@ export default function ChannelList() {
         .eq("server_id", selectedServerId)
         .eq("user_id", userId);
       // Disconnect from voice
-      socket.emit("move-user", { userId, channelId: null });
+      socket.emit("move-user", { userId, channelId: null, serverId: selectedServerId });
     } catch (error) {
       console.error("Error banning member:", error);
     }

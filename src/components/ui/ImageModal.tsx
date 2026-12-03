@@ -2,6 +2,8 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { X, ChevronLeft, ChevronRight, Download, Copy, Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
+import { getFreshAccessToken } from '../../supabase';
+import { useInstanceStore } from '../../store/instanceStore';
 
 interface ImageInfo {
   url: string;
@@ -145,8 +147,17 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
     }
 
     try {
-      const downloadUrl = `/api/download?url=${encodeURIComponent(currentImage.url)}&name=${encodeURIComponent(fileName)}`;
-      const response = await fetch(downloadUrl);
+      const accessToken = await getFreshAccessToken();
+      let baseUrl = useInstanceStore.getState().getCurrentInstance()?.socketUrl || window.location.origin;
+      if (baseUrl.includes('file://') || baseUrl.includes('drocsid://')) {
+        baseUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
+      }
+      baseUrl = baseUrl.replace(/\/+$/, '');
+
+      const downloadUrl = `${baseUrl}/api/download?url=${encodeURIComponent(currentImage.url)}&name=${encodeURIComponent(fileName)}`;
+      const response = await fetch(downloadUrl, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      });
       if (!response.ok) throw new Error('Network response was not ok');
       const blob = await response.blob();
       const blobUrl = window.URL.createObjectURL(blob);
@@ -158,11 +169,17 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
       document.body.removeChild(link);
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      console.warn('Proxy download failed, trying direct link trigger as fallback:', err);
+      console.warn('Proxy download failed, trying direct download link as fallback:', err);
       try {
+        const parsed = new URL(currentImage.url, window.location.origin);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return;
+        }
         const link = document.createElement('a');
-        link.href = `/api/download?url=${encodeURIComponent(currentImage.url)}&name=${encodeURIComponent(fileName)}`;
+        link.href = parsed.toString();
         link.download = fileName;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);

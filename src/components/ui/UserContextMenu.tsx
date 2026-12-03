@@ -181,7 +181,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
       // Force disconnect and redirect
       socket.emit('server-kick', { userId, serverId });
       // Also force disconnect from voice specifically
-      socket.emit('move-user', { userId, channelId: null });
+      socket.emit('move-user', { userId, channelId: null, serverId });
     } catch (error) {
       console.error("Error banning user:", error);
     }
@@ -192,7 +192,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
     onClose();
 
     try {
-      socket.emit('move-user', { userId, channelId: null });
+      socket.emit('move-user', { userId, channelId: null, serverId });
     } catch (error) {
       console.error("Error disconnecting user from voice:", error);
     }
@@ -203,7 +203,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
     onClose();
     const targetVoiceState = Object.values(voiceParticipants).flat().find(p => p.id === userId);
     const currentlyMuted = targetVoiceState?.isMuted || false;
-    socket.emit('force-mute', { userId, mute: !currentlyMuted });
+    socket.emit('force-mute', { userId, mute: !currentlyMuted, serverId });
   };
 
   const handleUpdateUsername = async (newUsername: string) => {

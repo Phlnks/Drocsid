@@ -1,4 +1,5 @@
 import { io } from "socket.io-client";
+import { getFreshAccessToken } from "../supabase";
 
 // Load initial config from localStorage to support instance switching
 const getInitialSocketUrl = () => {
@@ -19,7 +20,7 @@ const getInitialSocketUrl = () => {
 
   if (import.meta.env.VITE_BACKEND_URL) {
     return import.meta.env.VITE_BACKEND_URL;
-  } else if (window.location.origin === 'file://') {
+  } else if (window.location.origin === 'file://' || window.location.origin === 'drocsid://app') {
     // Fallback for built Electron app if VITE_BACKEND_URL is missing
     return 'http://localhost:3000'; 
   }
@@ -29,13 +30,17 @@ const getInitialSocketUrl = () => {
 const backendUrl = getInitialSocketUrl();
 
 const socket = io(backendUrl, {
-  autoConnect: true,
+  autoConnect: false,
   transports: ['websocket'], // FORCE WebSockets
   reconnection: true,
   reconnectionAttempts: Infinity,
   reconnectionDelay: 1000,
   reconnectionDelayMax: 5000,
   timeout: 20000,
+  auth: async (cb) => {
+    const token = await getFreshAccessToken();
+    cb({ token: token || '' });
+  },
 });
 
 socket.on('connect', () => {

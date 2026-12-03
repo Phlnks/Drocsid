@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { supabase } from '../supabase';
+import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
 import { PhoneOff, Mic, MicOff, SignalHigh, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle } from 'lucide-react';
@@ -229,10 +229,17 @@ export default function VoicePanel() {
 
 	  const { currentUserProfile } = useAuthStore.getState();
 	  const { isVoiceMuted, isDeafened } = useAppStore.getState();
+	  const accessToken = await getFreshAccessToken();
+	  if (!accessToken) {
+		throw new Error('Missing authentication token for LiveKit.');
+	  }
 
 	  const res = await fetch(finalTokenEndpoint, {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
+		headers: {
+		  'Content-Type': 'application/json',
+		  'Authorization': `Bearer ${accessToken}`,
+		},
 		body: JSON.stringify({
 		  roomName: connectedVoiceChannelId,
 		  participantIdentity: `${currentUser.id}-appaudio`,

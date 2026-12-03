@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { supabase } from '../supabase';
+import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
 import { useInstanceStore } from '../store/instanceStore';
@@ -1049,10 +1049,18 @@ export default function WebRTCManager() {
 
         const { currentUserProfile } = useAuthStore.getState();
         const { isVoiceMuted, isDeafened } = useAppStore.getState();
+        const accessToken = await getFreshAccessToken();
+        if (!accessToken) {
+          console.error("Failed to fetch LiveKit token: missing Supabase access token");
+          return;
+        }
 
         const res = await fetch(finalTokenEndpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${accessToken}`,
+          },
           body: JSON.stringify({
             roomName: connectedVoiceChannelId,
             participantIdentity: currentUser.id,
