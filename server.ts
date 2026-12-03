@@ -485,13 +485,22 @@ async function startServer() {
         if (isOriginAllowed(origin)) {
           return callback(null, true);
         }
-        return callback(new Error("Not allowed by CORS"));
+        return callback(null, false);
       },
       methods: ["GET", "POST"],
       credentials: true,
     },
     pingInterval: 60000,
     pingTimeout: 120000,
+  });
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    const reqHost = (req.headers["x-forwarded-host"] as string) || req.headers.host;
+    if (origin && !isOriginAllowed(origin, reqHost)) {
+      return res.status(403).json({ error: "CORS origin not allowed" });
+    }
+    next();
   });
 
   app.use(express.json({ limit: "10mb" }));
@@ -506,7 +515,7 @@ async function startServer() {
       if (isOriginAllowed(origin, reqHost)) {
         return callback(null, { origin: true, credentials: true });
       }
-      return callback(new Error("Not allowed by CORS"));
+      return callback(null, { origin: false });
     })
   );
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAppStore } from '../store/appStore';
 import { useAuthStore } from '../store/authStore';
-import { MicOff, MonitorUp } from 'lucide-react';
+import { MicOff, Headphones, MonitorUp } from 'lucide-react';
 import clsx from 'clsx';
 import UserContextMenu from './ui/UserContextMenu';
 import UserProfileModal from './ui/UserProfileModal';
@@ -135,9 +135,15 @@ export default function VoiceParticipants({ channelId }: VoiceParticipantsProps)
             </span>
 
             <div className="absolute -top-2 -right-2 flex gap-1">
-              {p.isMuted && (
+              {isMutedUser && (
                 <div className="bg-zinc-800 rounded-full p-1 border border-zinc-900">
                   <MicOff className="w-3 h-3 text-red-500" />
+                </div>
+              )}
+
+              {isDeafenedUser && (
+                <div className="bg-zinc-800 rounded-full p-1 border border-zinc-900">
+                  <Headphones className="w-3 h-3 text-red-500" />
                 </div>
               )}
 
