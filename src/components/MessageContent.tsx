@@ -1,6 +1,5 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeRaw from "rehype-raw";
 import LinkPreview from "./ui/LinkPreview";
 import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import UserContextMenu from "./ui/UserContextMenu";
@@ -8,12 +7,165 @@ import { useAppStore } from "../store/appStore";
 
 const CodeBlock = lazy(() => import("./ui/CodeBlock"));
 
-const REMARK_PLUGINS = [remarkGfm];
-const REHYPE_PLUGINS = [rehypeRaw];
+type MdastNode = {
+  type: string;
+  value?: string;
+  url?: string;
+  children?: MdastNode[];
+  data?: {
+    hName?: string;
+    hProperties?: Record<string, unknown>;
+  };
+};
 
+const SPOILER_MARKER = Symbol("spoiler-marker");
+type SpoilerToken = MdastNode | { type: typeof SPOILER_MARKER };
+
+const SKIP_SPOILER_DESCEND = new Set(["code", "inlineCode", "html"]);
+const PHRASING_SPOILER_CONTAINERS = new Set([
+  "paragraph",
+  "heading",
+  "tableCell",
+  "emphasis",
+  "strong",
+  "delete",
+  "link",
+]);
+
+function mergeAdjacentTextNodes(nodes: MdastNode[]): MdastNode[] {
+  const result: MdastNode[] = [];
+  for (const node of nodes) {
+    const prev = result[result.length - 1];
+    if (
+      prev &&
+      prev.type === "text" &&
+      node.type === "text" &&
+      typeof prev.value === "string" &&
+      typeof node.value === "string"
+    ) {
+      prev.value += node.value;
+    } else {
+      result.push(node);
+    }
+  }
+  return result;
+}
+
+function applySpoilersToChildren(children: MdastNode[]): MdastNode[] {
+  const tokens: SpoilerToken[] = [];
+  let markerCount = 0;
+
+  for (const child of children) {
+    if (child.type === "text" && typeof child.value === "string" && child.value.includes("||")) {
+      const parts = child.value.split("||");
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].length > 0) {
+          tokens.push({ type: "text", value: parts[i] });
+        }
+        if (i < parts.length - 1) {
+          tokens.push({ type: SPOILER_MARKER });
+          markerCount++;
+        }
+      }
+    } else {
+      tokens.push(child);
+    }
+  }
+
+  if (markerCount < 2) {
+    return children;
+  }
+
+  const output: MdastNode[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (token.type === SPOILER_MARKER) {
+      let closeIdx = -1;
+      for (let j = i + 1; j < tokens.length; j++) {
+        if (tokens[j].type === SPOILER_MARKER) {
+          closeIdx = j;
+          break;
+        }
+      }
+
+      if (closeIdx !== -1) {
+        const innerNodes = tokens.slice(i + 1, closeIdx) as MdastNode[];
+        if (innerNodes.length > 0) {
+          output.push({
+            type: "spoiler",
+            data: {
+              hName: "span",
+              hProperties: { className: ["spoiler-tag"] },
+            },
+            children: innerNodes,
+          });
+        } else {
+          output.push({ type: "text", value: "||||" });
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+
+      output.push({ type: "text", value: "||" });
+      i++;
+      continue;
+    }
+
+    output.push(token as MdastNode);
+    i++;
+  }
+
+  return mergeAdjacentTextNodes(output);
+}
+
+function transformSpoilers(node: MdastNode): void {
+  if (!Array.isArray(node.children) || SKIP_SPOILER_DESCEND.has(node.type)) {
+    return;
+  }
+
+  if (
+    node.type === "link" &&
+    node.children.length === 1 &&
+    node.children[0].type === "text" &&
+    node.children[0].value === node.url
+  ) {
+    return;
+  }
+
+  for (const child of node.children) {
+    transformSpoilers(child);
+  }
+
+  if (PHRASING_SPOILER_CONTAINERS.has(node.type)) {
+    node.children = applySpoilersToChildren(node.children);
+  }
+}
+
+function remarkSpoilers() {
+  return (tree: MdastNode) => {
+    transformSpoilers(tree);
+  };
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkSpoilers];
+
+const YOUTUBE_ID_REGEX = /^[a-zA-Z0-9_-]{6,20}$/;
 const YOUTUBE_TEST_REGEX =
-  /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([^& \n<]+)/i;
+  /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{6,20})(?=[?&#/\s<>"']|$)/i;
 const IMAGE_TEST_REGEX = /^https?:\/\/.*\.(?:png|jpg|jpeg|gif|webp)$/i;
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsedUrl = new URL(rawUrl);
+    return (
+      (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") &&
+      parsedUrl.hostname !== "mention.local"
+    );
+  } catch {
+    return false;
+  }
+}
 
 const Spoiler = ({ children }: { children: React.ReactNode }) => {
   const [revealed, setRevealed] = useState(false);
@@ -96,15 +248,16 @@ function MessageContentInner({
       ).length === 0;
 
     const youtubeRegex =
-      /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([^& \n<]+)(?:[^ \n<]+)?/g;
-    const imageRegex = /(https?:\/\/.*\.(?:png|jpg|jpeg|gif|webp))/gi;
-    const urlRegex = /(https?:\/\/[^\s]+)/g;
+      /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{6,20})(?:[^\s<]*)?/g;
+    const imageRegex = /(https?:\/\/[^\s<>"']*\.(?:png|jpg|jpeg|gif|webp))/gi;
+    const urlRegex = /(https?:\/\/[^\s<>"']+)/g;
 
     const youtubeIds: string[] = [];
     let match: RegExpExecArray | null;
     while ((match = youtubeRegex.exec(content)) !== null) {
-      if (!youtubeIds.includes(match[1])) {
-        youtubeIds.push(match[1]);
+      const candidateId = match[1];
+      if (YOUTUBE_ID_REGEX.test(candidateId) && !youtubeIds.includes(candidateId)) {
+        youtubeIds.push(candidateId);
       }
     }
 
@@ -113,8 +266,9 @@ function MessageContentInner({
       const isMarkdownImage =
         match.index > 1 &&
         content.substring(match.index - 2, match.index) === "](";
-      if (!isMarkdownImage && !imageUrls.includes(match[1])) {
-        imageUrls.push(match[1]);
+      const url = match[1];
+      if (!isMarkdownImage && isSafeHttpUrl(url) && !imageUrls.includes(url)) {
+        imageUrls.push(url);
       }
     }
 
@@ -126,6 +280,7 @@ function MessageContentInner({
       const url = match[1];
       if (
         !isMarkdownImage &&
+        isSafeHttpUrl(url) &&
         !YOUTUBE_TEST_REGEX.test(url) &&
         !IMAGE_TEST_REGEX.test(url) &&
         !genericUrls.includes(url)
@@ -135,19 +290,14 @@ function MessageContentInner({
     }
 
     // Pre-process content for mentions - handle @username and @"user name"
-    let processedContent = content.replace(
-      /@(?:"([^"]+)"|([a-zA-Z0-9_.\-]+))/g,
+    const processedContent = content.replace(
+      /@(?:"([^"\n\r]+)"|([a-zA-Z0-9_.\-]+))/g,
       (_match, p1, p2) => {
         const username = p1 || p2;
+        const safeLabel = username.replace(/[[\]\\]/g, "\\$&");
         const encodedUsername = encodeURIComponent(username);
-        return `[@${username}](https://mention.local/${encodedUsername})`;
+        return `[@${safeLabel}](https://mention.local/${encodedUsername})`;
       }
-    );
-
-    // Pre-process spoilers: replace ||...|| with <span class="spoiler-tag">...</span>
-    processedContent = processedContent.replace(
-      /\|\|([\s\S]*?)\|\|/g,
-      '<span class="spoiler-tag">$1</span>'
     );
 
     return {
@@ -164,7 +314,13 @@ function MessageContentInner({
       e.preventDefault();
       e.stopPropagation();
 
-      const decodedUsername = decodeURIComponent(username).toLowerCase();
+      let decodedUsername: string;
+      try {
+        decodedUsername = decodeURIComponent(username).toLowerCase();
+      } catch {
+        return;
+      }
+
       const matchUser = (u: any) =>
         u?.username?.toLowerCase() === decodedUsername ||
         u?.display_name?.toLowerCase() === decodedUsername;
@@ -205,7 +361,11 @@ function MessageContentInner({
         </p>
       ),
       span: ({ node, className, children, ...props }: any) => {
-        if (className === "spoiler-tag") {
+        const isSpoiler =
+          className === "spoiler-tag" ||
+          (Array.isArray(className) && className.includes("spoiler-tag")) ||
+          (typeof className === "string" && className.split(/\s+/).includes("spoiler-tag"));
+        if (isSpoiler) {
           return <Spoiler>{children}</Spoiler>;
         }
         return (
@@ -260,6 +420,9 @@ function MessageContentInner({
             </span>
           );
         }
+        if (!href) {
+          return <span className="text-zinc-300">{children}</span>;
+        }
         return (
           <a
             href={href}
@@ -273,6 +436,7 @@ function MessageContentInner({
         );
       },
       img: ({ node, src, alt }: any) => {
+        if (!src) return null;
         if (alt?.startsWith("custom_emoji:")) {
           return (
             <img
@@ -311,7 +475,6 @@ function MessageContentInner({
       >
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
           components={components as any}
         >
           {processedContent}

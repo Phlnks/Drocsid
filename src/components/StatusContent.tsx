@@ -1,18 +1,18 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeRaw from "rehype-raw";
 import React, { useMemo } from "react";
+
+const STATUS_REMARK_PLUGINS = [remarkGfm];
 
 interface StatusContentProps {
   content: string;
 }
 
 export default function StatusContent({ content }: StatusContentProps) {
-  if (!content) return null;
-
   const components = useMemo(() => ({
     p: ({ children }: any) => <span className="inline">{children}</span>,
     img: ({ node, src, alt, ...props }: any) => {
+      if (!src) return null;
       if (alt?.startsWith("custom_emoji:")) {
         return (
           <img
@@ -42,11 +42,12 @@ export default function StatusContent({ content }: StatusContentProps) {
     }
   }), []);
 
+  if (!content) return null;
+
   return (
     <div className="inline">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw]}
+        remarkPlugins={STATUS_REMARK_PLUGINS}
         components={components as any}
       >
         {content}
