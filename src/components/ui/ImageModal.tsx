@@ -155,9 +155,17 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
       baseUrl = baseUrl.replace(/\/+$/, '');
 
       const downloadUrl = `${baseUrl}/api/download?url=${encodeURIComponent(currentImage.url)}&name=${encodeURIComponent(fileName)}`;
-      const response = await fetch(downloadUrl, {
+      let response = await fetch(downloadUrl, {
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
       });
+      if (response.status === 401) {
+        const refreshedToken = await getFreshAccessToken(true);
+        if (refreshedToken) {
+          response = await fetch(downloadUrl, {
+            headers: { Authorization: `Bearer ${refreshedToken}` },
+          });
+        }
+      }
       if (!response.ok) throw new Error('Network response was not ok');
       const blob = await response.blob();
       const blobUrl = window.URL.createObjectURL(blob);

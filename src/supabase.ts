@@ -98,16 +98,22 @@ export const supabase = createClient(supabaseUrl || DUMMY_URL, supabaseAnonKey |
   }
 });
 
-export async function getFreshAccessToken(): Promise<string | null> {
+export async function getFreshAccessToken(forceRefresh = false): Promise<string | null> {
   try {
     let { data: { session } } = await supabase.auth.getSession();
     if (!session) return null;
 
-    const isNearExpiry = session.expires_at ? session.expires_at * 1000 < Date.now() + 60000 : false;
-    if (isNearExpiry) {
+    const isNearExpiry = session.expires_at ? session.expires_at * 1000 < Date.now() + 120000 : false;
+    if (forceRefresh || isNearExpiry) {
       const { data, error } = await supabase.auth.refreshSession();
       if (!error && data?.session) {
         session = data.session;
+      } else if (error) {
+        console.warn('[Auth] refreshSession failed:', error.message);
+        const status = (error as any)?.status;
+        if (forceRefresh && (status === 400 || status === 401 || status === 403 || /refresh|session/i.test(error.message))) {
+          return null;
+        }
       }
     }
 

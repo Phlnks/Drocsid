@@ -29,6 +29,8 @@ const getInitialSocketUrl = () => {
 
 const backendUrl = getInitialSocketUrl();
 
+let forceRefreshNextConnect = false;
+
 const socket = io(backendUrl, {
   autoConnect: false,
   transports: ['websocket'], // FORCE WebSockets
@@ -38,16 +40,22 @@ const socket = io(backendUrl, {
   reconnectionDelayMax: 5000,
   timeout: 20000,
   auth: async (cb) => {
-    const token = await getFreshAccessToken();
+    const shouldForce = forceRefreshNextConnect;
+    forceRefreshNextConnect = false;
+    const token = await getFreshAccessToken(shouldForce);
     cb({ token: token || '' });
   },
 });
 
 socket.on('connect', () => {
+  forceRefreshNextConnect = false;
   console.log('Socket connected successfully to:', backendUrl);
 });
 
 socket.on('connect_error', (error) => {
+  if (error?.message?.includes('Unauthorized')) {
+    forceRefreshNextConnect = true;
+  }
   console.error('Socket connection error:', error.message, 'URL:', backendUrl);
 });
 

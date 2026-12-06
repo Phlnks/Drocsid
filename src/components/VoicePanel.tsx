@@ -229,34 +229,53 @@ export default function VoicePanel() {
 
 	  const { currentUserProfile } = useAuthStore.getState();
 	  const { isVoiceMuted, isDeafened } = useAppStore.getState();
-	  const accessToken = await getFreshAccessToken();
+	  const payloadBody = JSON.stringify({
+		roomName: connectedVoiceChannelId,
+		participantIdentity: `${currentUser.id}-appaudio`,
+		participantName: `${(currentUser as any).user_metadata?.username || 'Utilisateur'} (App Audio)`,
+		userProfile: {
+		  ...currentUserProfile,
+		  name:
+			currentUserProfile?.username ||
+			(currentUser as any).user_metadata?.username ||
+			'Utilisateur',
+		  avatarUrl: currentUserProfile?.avatar_url,
+		  isMuted: isVoiceMuted,
+		  isDeafened: isDeafened,
+		  isAppAudioPublisher: true,
+		},
+	  });
+
+	  let accessToken = await getFreshAccessToken();
+	  if (!accessToken) {
+		accessToken = await getFreshAccessToken(true);
+	  }
 	  if (!accessToken) {
 		throw new Error('Missing authentication token for LiveKit.');
 	  }
 
-	  const res = await fetch(finalTokenEndpoint, {
+	  let res = await fetch(finalTokenEndpoint, {
 		method: 'POST',
 		headers: {
 		  'Content-Type': 'application/json',
 		  'Authorization': `Bearer ${accessToken}`,
 		},
-		body: JSON.stringify({
-		  roomName: connectedVoiceChannelId,
-		  participantIdentity: `${currentUser.id}-appaudio`,
-		  participantName: `${(currentUser as any).user_metadata?.username || 'Utilisateur'} (App Audio)`,
-		  userProfile: {
-			...currentUserProfile,
-			name:
-			  currentUserProfile?.username ||
-			  (currentUser as any).user_metadata?.username ||
-			  'Utilisateur',
-			avatarUrl: currentUserProfile?.avatar_url,
-			isMuted: isVoiceMuted,
-			isDeafened: isDeafened,
-			isAppAudioPublisher: true,
-		  },
-		}),
+		body: payloadBody,
 	  });
+
+	  if (res.status === 401) {
+		const refreshedToken = await getFreshAccessToken(true);
+		if (refreshedToken) {
+		  res = await fetch(finalTokenEndpoint, {
+			method: 'POST',
+			headers: {
+			  'Content-Type': 'application/json',
+			  'Authorization': `Bearer ${refreshedToken}`,
+			},
+			body: payloadBody,
+		  });
+		}
+	  }
 
 	  if (!res.ok) {
 		throw new Error(await res.text());

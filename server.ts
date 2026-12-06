@@ -117,6 +117,7 @@ async function getAuthenticatedUser(req: express.Request, res: express.Response)
   } = await supabaseAdmin.auth.getUser(token);
 
   if (authError || !user) {
+    console.warn("[Auth] Token validation failed:", authError?.message || "No user found");
     res.status(401).json({ error: "Invalid token" });
     return null;
   }
@@ -1504,6 +1505,7 @@ async function startServer() {
       } = await supabaseAdmin.auth.getUser(token);
 
       if (error || !user) {
+        console.warn("[Socket Auth] Token validation failed:", error?.message || "No user found");
         return next(new Error("Unauthorized: Invalid token"));
       }
 

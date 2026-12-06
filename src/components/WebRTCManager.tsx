@@ -1049,33 +1049,68 @@ export default function WebRTCManager() {
 
         const { currentUserProfile } = useAuthStore.getState();
         const { isVoiceMuted, isDeafened } = useAppStore.getState();
-        const accessToken = await getFreshAccessToken();
+        const requestTokenPayload = JSON.stringify({
+          roomName: connectedVoiceChannelId,
+          participantIdentity: currentUser.id,
+          participantName: (currentUser as any).user_metadata?.username || 'Utilisateur',
+          userProfile: {
+            ...currentUserProfile,
+            name: currentUserProfile?.username || (currentUser as any).user_metadata?.username || 'Utilisateur',
+            avatarUrl: currentUserProfile?.avatar_url,
+            isMuted: isVoiceMuted,
+            isDeafened: isDeafened
+          }
+        });
+
+        let accessToken = await getFreshAccessToken();
+        if (!accessToken) {
+          accessToken = await getFreshAccessToken(true);
+        }
         if (!accessToken) {
           console.error("Failed to fetch LiveKit token: missing Supabase access token");
+          useAppStore.getState().addNotification("Session expirée : veuillez vous reconnecter pour rejoindre le vocal.", "error");
+          useAppStore.getState().setConnectedVoiceChannelId(null);
           return;
         }
 
-        const res = await fetch(finalTokenEndpoint, {
+        let res = await fetch(finalTokenEndpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${accessToken}`,
           },
-          body: JSON.stringify({
-            roomName: connectedVoiceChannelId,
-            participantIdentity: currentUser.id,
-            participantName: (currentUser as any).user_metadata?.username || 'Utilisateur',
-            userProfile: {
-              ...currentUserProfile,
-              name: currentUserProfile?.username || (currentUser as any).user_metadata?.username || 'Utilisateur',
-              avatarUrl: currentUserProfile?.avatar_url,
-              isMuted: isVoiceMuted,
-              isDeafened: isDeafened
-            }
-          })
+          body: requestTokenPayload,
         });
+
+        if (res.status === 401) {
+          const refreshedToken = await getFreshAccessToken(true);
+          if (refreshedToken) {
+            res = await fetch(finalTokenEndpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${refreshedToken}`,
+              },
+              body: requestTokenPayload,
+            });
+          }
+        }
+
         console.warn('[LK 0b] 📡 Token status:', res.status, res.ok ? '✅' : '❌');
-        if (!res.ok) { console.error("Failed to fetch LiveKit token:", await res.text()); return; }
+        if (!res.ok) {
+          const errText = await res.text();
+          console.error("Failed to fetch LiveKit token:", errText);
+          if (res.status === 401 || res.status === 403) {
+            useAppStore.getState().addNotification(
+              res.status === 401
+                ? "Session expirée ou invalide : déconnectez-vous puis reconnectez-vous."
+                : "Accès refusé à ce salon vocal.",
+              "error"
+            );
+            useAppStore.getState().setConnectedVoiceChannelId(null);
+          }
+          return;
+        }
 
         const data = await res.json();
         const token = data.participantToken || data.token;
