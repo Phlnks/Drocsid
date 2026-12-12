@@ -177,6 +177,9 @@ interface AppState {
   remoteScreenShareAudioTracks: Record<string, any>;
   viewingScreenShares: Set<string>;
   activeStreamFocus: string | null;
+  isStreamChatOpen: boolean;
+  streamSplitLayout: 'horizontal' | 'vertical';
+  streamChatSplitPct: number;
   isRightSidebarOpen: boolean;
   isMobileNavOpen: boolean;
   mobileTab: 'messages' | 'servers' | 'channels' | 'notifications' | 'profile';
@@ -246,6 +249,9 @@ interface AppState {
   setRemoteScreenShareAudioTracks: (tracks: Record<string, any> | ((prev: Record<string, any>) => Record<string, any>)) => void;
   setViewingScreenShares: (shares: Set<string> | ((prev: Set<string>) => Set<string>)) => void;
   setActiveStreamFocus: (uid: string | null) => void;
+  setIsStreamChatOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  setStreamSplitLayout: (layout: 'horizontal' | 'vertical') => void;
+  setStreamChatSplitPct: (pct: number) => void;
   setActiveShareSource: (source: DesktopSourceInfo | null) => void;
   setLoopbackStatus: (status: 'idle' | 'launching' | 'process_running' | 'stopping' | 'error') => void;
   setLoopbackOutputPath: (path: string | null) => void;
@@ -322,6 +328,9 @@ export const useAppStore = create<AppState>((set) => ({
   remoteScreenShareAudioTracks: {},
   viewingScreenShares: new Set(),
   activeStreamFocus: null,
+  isStreamChatOpen: safeParse('drocsid-stream-chat-open', true),
+  streamSplitLayout: safeParse<'horizontal' | 'vertical'>('drocsid-stream-split-layout', 'horizontal'),
+  streamChatSplitPct: safeParse('drocsid-stream-split-pct', 36),
   isRightSidebarOpen: false,
   isMobileNavOpen: true,
   mobileTab: 'messages',
@@ -372,8 +381,19 @@ export const useAppStore = create<AppState>((set) => ({
     if (state.selectedServerId === id && id !== null) return state;
     return { selectedServerId: id, selectedChannelId: null, selectedDmId: null, activeStreamFocus: null, isMobileNavOpen: true };
   }),
-  setSelectedChannelId: (id) => set({ selectedChannelId: id, selectedDmId: null, activeStreamFocus: null, isMobileNavOpen: false }),
-  setSelectedDmId: (id) => set({ selectedDmId: id, selectedServerId: null, selectedChannelId: null, activeStreamFocus: null, isMobileNavOpen: false }),
+  setSelectedChannelId: (id) => set((state) => ({
+    selectedChannelId: id,
+    selectedDmId: null,
+    activeStreamFocus: state.isStreamChatOpen ? state.activeStreamFocus : null,
+    isMobileNavOpen: false,
+  })),
+  setSelectedDmId: (id) => set((state) => ({
+    selectedDmId: id,
+    selectedServerId: null,
+    selectedChannelId: null,
+    activeStreamFocus: state.isStreamChatOpen ? state.activeStreamFocus : null,
+    isMobileNavOpen: false,
+  })),
   setConnectedVoiceChannelId: (id, serverId = null) => {
     const state = useAppStore.getState();
     // Reset call joined sound flag and speaking indicators when joining or leaving
@@ -489,6 +509,20 @@ export const useAppStore = create<AppState>((set) => ({
     viewingScreenShares: typeof shares === 'function' ? shares(state.viewingScreenShares) : shares
   })),
   setActiveStreamFocus: (uid) => set({ activeStreamFocus: uid }),
+  setIsStreamChatOpen: (open) => set((state) => {
+    const next = typeof open === 'function' ? open(state.isStreamChatOpen) : open;
+    localStorage.setItem('drocsid-stream-chat-open', JSON.stringify(next));
+    return { isStreamChatOpen: next };
+  }),
+  setStreamSplitLayout: (layout) => set(() => {
+    localStorage.setItem('drocsid-stream-split-layout', JSON.stringify(layout));
+    return { streamSplitLayout: layout };
+  }),
+  setStreamChatSplitPct: (pct) => set(() => {
+    const clamped = Math.max(22, Math.min(65, Math.round(pct)));
+    localStorage.setItem('drocsid-stream-split-pct', JSON.stringify(clamped));
+    return { streamChatSplitPct: clamped };
+  }),
   setIsRightSidebarOpen: (isOpen) => set((state) => ({
     isRightSidebarOpen: typeof isOpen === 'function' ? isOpen(state.isRightSidebarOpen) : isOpen
   })),

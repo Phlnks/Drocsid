@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import ServerList from './ServerList';
 import ChannelList from './ChannelList';
@@ -27,8 +27,30 @@ import { markServerAsRead, markAllDmsAsRead } from '../lib/markAsRead';
 
 export default function Layout() {
   const { user, isImpersonating } = useAuthStore();
-  const { selectedServerId, selectedDmId, activeStreamFocus, isRightSidebarOpen, isMobileNavOpen, setVoiceParticipants, connectedVoiceChannelId, mobileTab } = useAppStore();
+  const {
+    selectedServerId,
+    selectedDmId,
+    activeStreamFocus,
+    isStreamChatOpen,
+    streamSplitLayout,
+    streamChatSplitPct,
+    setStreamChatSplitPct,
+    localScreenShareStream,
+    remoteScreenShares,
+    isRightSidebarOpen,
+    isMobileNavOpen,
+    setVoiceParticipants,
+    connectedVoiceChannelId,
+    mobileTab,
+  } = useAppStore();
   const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+
+  const focusedStream = activeStreamFocus
+    ? (activeStreamFocus === user?.id ? localScreenShareStream : remoteScreenShares[activeStreamFocus])
+    : null;
+  const hasFocusedStream = Boolean(activeStreamFocus && focusedStream);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -140,12 +162,92 @@ export default function Layout() {
 
       <MobileBottomNav />
 
-      {/* Main Content (ChatArea/DMChatArea/FriendsDashboard) */}
-      <div className={`flex-1 h-full min-w-0 min-h-0 ${!isMobileNavOpen ? 'flex' : 'hidden'} md:flex`}>
-        {selectedServerId === null ? (
-          activeStreamFocus ? <FocusedScreenShare /> : (selectedDmId ? <DMChatArea key={`dm-${selectedDmId}`} /> : <FriendsDashboard />)
-        ) : (
-          activeStreamFocus ? <FocusedScreenShare /> : <ChatArea key={`server-${selectedServerId}`} />
+      {/* Main Content (ChatArea/DMChatArea/FriendsDashboard + optional FocusedScreenShare split) */}
+      <div
+        ref={splitContainerRef}
+        className={`flex-1 h-full min-w-0 min-h-0 ${!isMobileNavOpen ? 'flex' : 'hidden'} md:flex flex-col ${
+          hasFocusedStream && isStreamChatOpen && streamSplitLayout === 'horizontal'
+            ? 'md:flex-row'
+            : 'md:flex-col'
+        } ${isResizingSplit ? 'select-none' : ''}`}
+      >
+        {hasFocusedStream && (
+          <div
+            className={
+              isStreamChatOpen
+                ? 'flex flex-col min-w-0 min-h-0 h-[38%] min-h-[180px] shrink-0 md:h-auto md:min-h-0 md:flex-1 md:shrink'
+                : 'flex flex-col flex-1 min-w-0 min-h-0'
+            }
+          >
+            <FocusedScreenShare />
+          </div>
+        )}
+
+        {hasFocusedStream && isStreamChatOpen && (
+          <div
+            role="separator"
+            aria-orientation={streamSplitLayout === 'horizontal' ? 'vertical' : 'horizontal'}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setIsResizingSplit(true);
+              const handleMove = (ev: PointerEvent) => {
+                const container = splitContainerRef.current;
+                if (!container) return;
+                const rect = container.getBoundingClientRect();
+                if (streamSplitLayout === 'horizontal') {
+                  if (rect.width <= 0) return;
+                  const chatWidth = rect.right - ev.clientX;
+                  setStreamChatSplitPct((chatWidth / rect.width) * 100);
+                } else {
+                  if (rect.height <= 0) return;
+                  const chatHeight = rect.bottom - ev.clientY;
+                  setStreamChatSplitPct((chatHeight / rect.height) * 100);
+                }
+              };
+              const handleUp = () => {
+                setIsResizingSplit(false);
+                window.removeEventListener('pointermove', handleMove);
+                window.removeEventListener('pointerup', handleUp);
+              };
+              window.addEventListener('pointermove', handleMove);
+              window.addEventListener('pointerup', handleUp);
+            }}
+            className={`hidden md:flex items-center justify-center bg-zinc-900 hover:bg-indigo-500/70 transition-colors shrink-0 z-10 ${
+              streamSplitLayout === 'horizontal'
+                ? 'w-1.5 cursor-col-resize border-l border-zinc-800'
+                : 'h-1.5 cursor-row-resize border-t border-zinc-800'
+            }`}
+            title="Redimensionner le panneau"
+          >
+            <div
+              className={`rounded-full bg-zinc-600 ${
+                streamSplitLayout === 'horizontal' ? 'w-0.5 h-8' : 'h-0.5 w-8'
+              }`}
+            />
+          </div>
+        )}
+
+        {(!hasFocusedStream || isStreamChatOpen) && (
+          <div
+            style={
+              hasFocusedStream
+                ? ({ ['--stream-chat-size' as any]: `${streamChatSplitPct}%` } as React.CSSProperties)
+                : undefined
+            }
+            className={
+              hasFocusedStream
+                ? streamSplitLayout === 'horizontal'
+                  ? 'flex flex-1 min-w-0 min-h-0 md:flex-none md:w-[var(--stream-chat-size)] md:min-w-[280px] md:max-w-[65%] border-t md:border-t-0 border-zinc-800'
+                  : 'flex flex-1 min-w-0 min-h-0 md:flex-none md:h-[var(--stream-chat-size)] md:min-h-[220px] md:max-h-[65%] border-t md:border-t-0 border-zinc-800'
+                : 'flex flex-1 min-w-0 min-h-0'
+            }
+          >
+            {selectedServerId === null ? (
+              selectedDmId ? <DMChatArea key={`dm-${selectedDmId}`} /> : <FriendsDashboard />
+            ) : (
+              <ChatArea key={`server-${selectedServerId}`} />
+            )}
+          </div>
         )}
       </div>
 

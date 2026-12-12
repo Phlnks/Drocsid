@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Volume2, VolumeX, Maximize, Minimize } from 'lucide-react';
 import clsx from 'clsx';
 
 export default function VideoPlayer({
@@ -12,6 +12,8 @@ export default function VideoPlayer({
   onVolumeChange,
   onToggleMuted,
   controlsMode = 'hover',
+  showFullscreenButton = true,
+  allowDoubleClickFullscreen = false,
 }: {
   stream: MediaStream;
   muted?: boolean;
@@ -22,17 +24,60 @@ export default function VideoPlayer({
   onVolumeChange?: (value: number) => void;
   onToggleMuted?: () => void;
   controlsMode?: 'hover' | 'always';
+  showFullscreenButton?: boolean;
+  allowDoubleClickFullscreen?: boolean;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showControls, setShowControls] = useState(false);
   const [hasAudio, setHasAudio] = useState(false);
   const [internalVolume, setInternalVolume] = useState(1);
   const [internalMuted, setInternalMuted] = useState(muted);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const effectiveMuted = typeof externalMuted === 'boolean' ? externalMuted : internalMuted;
   const effectiveVolume = typeof externalVolume === 'number' ? externalVolume : internalVolume;
   const shouldShowAudioUi = showVolumeControls && !muted && (hasAudio || forceHasAudio);
   const controlsVisible = controlsMode === 'always' ? true : showControls;
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      setIsFullscreen(Boolean(containerRef.current && fsEl === containerRef.current));
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
+  const toggleFullscreen = async (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const container = containerRef.current as any;
+    const video = videoRef.current as any;
+    const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+
+    try {
+      if (fsEl) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if ((document as any).webkitExitFullscreen) {
+          (document as any).webkitExitFullscreen();
+        }
+      } else if (container?.requestFullscreen) {
+        await container.requestFullscreen();
+      } else if (container?.webkitRequestFullscreen) {
+        container.webkitRequestFullscreen();
+      } else if (video?.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+      }
+    } catch (err) {
+      console.warn('[VideoPlayer] fullscreen toggle failed:', err);
+    }
+  };
 
   useEffect(() => {
     setInternalMuted(muted);
@@ -188,9 +233,11 @@ export default function VideoPlayer({
 
   return (
     <div
-      className="relative w-full h-full bg-black group"
+      ref={containerRef}
+      className="relative w-full h-full bg-black group select-none"
       onMouseEnter={() => setShowControls(true)}
       onMouseLeave={() => setShowControls(false)}
+      onDoubleClick={allowDoubleClickFullscreen ? (e) => toggleFullscreen(e) : undefined}
     >
       <video
         ref={videoRef}
@@ -200,57 +247,79 @@ export default function VideoPlayer({
         className="w-full h-full object-contain"
       />
 
-      {shouldShowAudioUi && (
+      {(shouldShowAudioUi || showFullscreenButton) && (
         <div
           className={clsx(
-            'absolute bottom-4 right-4 bg-zinc-900/90 backdrop-blur-sm p-2 rounded-lg flex items-center gap-2 border border-zinc-700/50 transition-all duration-300 shadow-xl z-30',
-            controlsVisible
+            'absolute bottom-3 right-3 bg-zinc-900/90 backdrop-blur-sm p-1.5 rounded-lg flex items-center gap-1.5 border border-zinc-700/50 transition-all duration-300 shadow-xl z-30',
+            controlsVisible || isFullscreen
               ? 'opacity-100 translate-y-0'
               : 'opacity-0 translate-y-2 pointer-events-none'
           )}
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            onClick={() => {
-              if (onToggleMuted) {
-                onToggleMuted();
-              } else {
-                setInternalMuted(!internalMuted);
-              }
-            }}
-            className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-300 hover:text-white transition-colors"
-            title={effectiveMuted ? 'Réactiver le son' : 'Couper le son'}
-          >
-            {effectiveMuted || effectiveVolume === 0 ? (
-              <VolumeX className="w-5 h-5 text-red-400" />
-            ) : (
-              <Volume2 className="w-5 h-5 text-indigo-400" />
-            )}
-          </button>
+          {shouldShowAudioUi && (
+            <>
+              <button
+                onClick={() => {
+                  if (onToggleMuted) {
+                    onToggleMuted();
+                  } else {
+                    setInternalMuted(!internalMuted);
+                  }
+                }}
+                className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-300 hover:text-white transition-colors"
+                title={effectiveMuted ? 'Réactiver le son' : 'Couper le son'}
+              >
+                {effectiveMuted || effectiveVolume === 0 ? (
+                  <VolumeX className="w-4 h-4 text-red-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-indigo-400" />
+                )}
+              </button>
 
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            value={effectiveMuted ? 0 : effectiveVolume}
-            onChange={(e) => {
-              const val = parseFloat(e.target.value);
-              if (onVolumeChange) {
-                onVolumeChange(val);
-              } else {
-                setInternalVolume(val);
-                if (val > 0 && internalMuted) setInternalMuted(false);
-              }
-            }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-24 accent-indigo-500 cursor-pointer"
-          />
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={effectiveMuted ? 0 : effectiveVolume}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (onVolumeChange) {
+                    onVolumeChange(val);
+                  } else {
+                    setInternalVolume(val);
+                    if (val > 0 && internalMuted) setInternalMuted(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-20 sm:w-24 accent-indigo-500 cursor-pointer"
+              />
+
+              {showFullscreenButton && (
+                <div className="w-px h-4 bg-zinc-700/80 mx-0.5" />
+              )}
+            </>
+          )}
+
+          {showFullscreenButton && (
+            <button
+              onClick={toggleFullscreen}
+              className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-300 hover:text-white transition-colors"
+              title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+            >
+              {isFullscreen ? (
+                <Minimize className="w-4 h-4" />
+              ) : (
+                <Maximize className="w-4 h-4" />
+              )}
+            </button>
+          )}
         </div>
       )}
 
-      {shouldShowAudioUi && (effectiveMuted || effectiveVolume === 0) && !controlsVisible && (
-        <div className="absolute top-4 right-4 bg-black/60 backdrop-blur-sm p-1.5 rounded-full border border-white/10 z-20">
+      {shouldShowAudioUi && (effectiveMuted || effectiveVolume === 0) && !controlsVisible && !isFullscreen && (
+        <div className="absolute top-3 right-3 bg-black/60 backdrop-blur-sm p-1.5 rounded-full border border-white/10 z-20">
           <VolumeX className="w-4 h-4 text-red-400/80" />
         </div>
       )}

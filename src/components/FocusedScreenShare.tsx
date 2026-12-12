@@ -3,8 +3,9 @@ import { useAppStore } from '../store/appStore';
 import { useAuthStore } from '../store/authStore';
 import { supabase } from '../supabase';
 import VideoPlayer from './VideoPlayer';
-import { Minimize2, X } from 'lucide-react';
+import { Minimize2, X, Columns2, Rows2, MessageSquare, PanelRightClose, PanelBottomClose } from 'lucide-react';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import clsx from 'clsx';
 
 export default function FocusedScreenShare() {
   const { user: currentUser } = useAuthStore();
@@ -20,6 +21,10 @@ export default function FocusedScreenShare() {
     isDeafened,
     setStreamVolume,
     setIsStreamVolumeMuted,
+    isStreamChatOpen,
+    setIsStreamChatOpen,
+    streamSplitLayout,
+    setStreamSplitLayout,
   } = useAppStore();
 
   const [streamerName, setStreamerName] = useState('Utilisateur');
@@ -74,6 +79,9 @@ export default function FocusedScreenShare() {
   };
 
   useEscapeKey(Boolean(stream && activeStreamFocus), () => {
+    if (document.fullscreenElement || (document as any).webkitFullscreenElement) {
+      return;
+    }
     if (window.innerWidth < 768) {
       handleClose();
     } else {
@@ -83,34 +91,112 @@ export default function FocusedScreenShare() {
 
   if (!stream || !activeStreamFocus) return null;
 
+  const CollapseChatIcon = streamSplitLayout === 'vertical' ? PanelBottomClose : PanelRightClose;
+
   return (
-    <div className="flex-1 bg-black flex flex-col min-w-0 relative">
-      <div className="absolute top-0 left-0 right-0 p-4 bg-gradient-to-b from-black/80 to-transparent z-20 flex items-center justify-between md:opacity-0 md:hover:opacity-100 opacity-100 transition-opacity">
-        <div className="text-white font-medium drop-shadow-md truncate mr-2">
-          Stream de {streamerName}
+    <div className="flex-1 bg-black flex flex-col min-w-0 min-h-0 relative group/focus">
+      <div className="absolute top-0 left-0 right-0 p-3 md:p-4 bg-gradient-to-b from-black/85 via-black/45 to-transparent z-20 flex items-center justify-between gap-2 md:opacity-0 md:group-hover/focus:opacity-100 focus-within:opacity-100 opacity-100 transition-opacity duration-200">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
+          <span className="text-white text-sm md:text-base font-medium drop-shadow-md truncate">
+            Stream de {streamerName}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Disposition vue scindée (desktop) */}
+          <div className="hidden md:flex items-center bg-black/55 border border-white/10 rounded-full p-0.5 backdrop-blur-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setStreamSplitLayout('horizontal');
+                if (!isStreamChatOpen) setIsStreamChatOpen(true);
+              }}
+              className={clsx(
+                'p-1.5 rounded-full transition-colors',
+                isStreamChatOpen && streamSplitLayout === 'horizontal'
+                  ? 'bg-indigo-500 text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              )}
+              title="Vue scindée côte à côte (chat à droite)"
+            >
+              <Columns2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStreamSplitLayout('vertical');
+                if (!isStreamChatOpen) setIsStreamChatOpen(true);
+              }}
+              className={clsx(
+                'p-1.5 rounded-full transition-colors',
+                isStreamChatOpen && streamSplitLayout === 'vertical'
+                  ? 'bg-indigo-500 text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              )}
+              title="Vue scindée empilée (chat en bas)"
+            >
+              <Rows2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Bouton Replier / Déplier le chat */}
           <button
-            onClick={handleMinimize}
-            className="hidden md:block p-2 rounded-full bg-black/50 text-white hover:bg-black/80 transition-colors"
-            title="Réduire"
+            type="button"
+            onClick={() => setIsStreamChatOpen(!isStreamChatOpen)}
+            className={clsx(
+              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border backdrop-blur-sm transition-colors',
+              isStreamChatOpen
+                ? 'bg-black/55 border-white/15 text-zinc-100 hover:bg-black/80'
+                : 'bg-indigo-500 border-indigo-400 text-white hover:bg-indigo-600'
+            )}
+            title={isStreamChatOpen ? 'Replier le panneau de chat' : 'Afficher le panneau de chat'}
           >
-            <Minimize2 className="w-5 h-5" />
+            {isStreamChatOpen ? (
+              <CollapseChatIcon className="w-4 h-4" />
+            ) : (
+              <MessageSquare className="w-4 h-4" />
+            )}
+            <span className="hidden sm:inline">
+              {isStreamChatOpen ? 'Masquer chat' : 'Afficher chat'}
+            </span>
           </button>
 
           <button
+            type="button"
+            onClick={handleMinimize}
+            className="hidden md:flex p-2 rounded-full bg-black/55 border border-white/10 text-white hover:bg-black/80 transition-colors backdrop-blur-sm"
+            title="Réduire en vignette flottante"
+          >
+            <Minimize2 className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={handleClose}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg"
             title="Fermer le stream"
           >
             <span className="text-xs font-bold md:hidden">Quitter</span>
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 relative">
+      {/* Bouton discret pour rouvrir le chat si replié (desktop quand non survolé) */}
+      {!isStreamChatOpen && (
+        <button
+          type="button"
+          onClick={() => setIsStreamChatOpen(true)}
+          className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-900/85 hover:bg-indigo-500 text-zinc-100 border border-zinc-700/80 shadow-lg text-xs font-medium backdrop-blur-sm absolute top-3 right-3 z-10 opacity-90 group-hover/focus:opacity-0 pointer-events-auto group-hover/focus:pointer-events-none transition-all"
+          title="Afficher le panneau de chat"
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          Chat
+        </button>
+      )}
+
+      <div className="flex-1 relative min-w-0 min-h-0">
         <VideoPlayer
           stream={stream}
           muted={isOwnStream}
@@ -121,6 +207,8 @@ export default function FocusedScreenShare() {
           onVolumeChange={setStreamVolume}
           onToggleMuted={() => setIsStreamVolumeMuted(!isStreamVolumeMuted)}
           controlsMode="always"
+          showFullscreenButton={true}
+          allowDoubleClickFullscreen={true}
         />
       </div>
     </div>
