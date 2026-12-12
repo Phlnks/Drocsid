@@ -1269,7 +1269,7 @@ export default function DMChatArea() {
   }
 
   return (
-    <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
+    <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0 overflow-x-clip relative">
       <AnimatePresence mode="wait">
         <motion.div
           key={selectedDmId}

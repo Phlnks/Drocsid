@@ -1356,7 +1356,7 @@ export default function ChatArea() {
   }
 
   return (
-    <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0 overflow-hidden">
+    <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0 overflow-x-clip">
       <AnimatePresence mode="wait">
         <motion.div
           key={selectedChannelId}
