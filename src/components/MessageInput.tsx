@@ -454,6 +454,20 @@ export default function MessageInput({
   }, [replyingTo]);
 
   useEffect(() => {
+    const handleFocusInput = () => {
+      if (!isRecording && !pendingVoice) {
+        requestAnimationFrame(() => {
+          inputRef.current?.focus();
+        });
+      }
+    };
+    window.addEventListener("drocsid:focus-message-input", handleFocusInput);
+    return () => {
+      window.removeEventListener("drocsid:focus-message-input", handleFocusInput);
+    };
+  }, [isRecording, pendingVoice]);
+
+  useEffect(() => {
     setContent(useAppStore.getState().drafts[channelId] || "");
     setAutocomplete(null);
     setAutocompleteIndex(0);
@@ -1020,7 +1034,20 @@ export default function MessageInput({
       }
     }
 
-    if (e.key === "ArrowUp" && !content && onEditLastMessage) {
+    if (
+      e.key === "ArrowUp" &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !content &&
+      pendingFiles.length === 0 &&
+      !pendingVoice &&
+      !isRecording &&
+      !showEmojiPicker &&
+      !showGifPicker &&
+      onEditLastMessage
+    ) {
       e.preventDefault();
       onEditLastMessage();
       return;

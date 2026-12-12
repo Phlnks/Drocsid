@@ -67,17 +67,40 @@ export default function ChatArea() {
   const [editContent, setEditContent] = useState('');
   const editInputRef = useRef<HTMLTextAreaElement>(null);
 
+  const editingMessageIdRef = useRef(editingMessageId);
+  editingMessageIdRef.current = editingMessageId;
+
   useEffect(() => {
-    if (editingMessageId && editInputRef.current) {
-      editInputRef.current.focus();
-      // Set cursor to end
-      const length = editInputRef.current.value.length;
-      editInputRef.current.setSelectionRange(length, length);
-      
-      // Initial auto-resize
-      editInputRef.current.style.height = "auto";
-      editInputRef.current.style.height = `${editInputRef.current.scrollHeight}px`;
-    }
+    if (!editingMessageId) return;
+    let rafId = 0;
+    let attempts = 0;
+
+    const focusEditBox = () => {
+      const el = editInputRef.current;
+      if (el) {
+        el.focus();
+        const length = el.value.length;
+        el.setSelectionRange(length, length);
+        el.style.height = "auto";
+        el.style.height = `${el.scrollHeight}px`;
+        requestAnimationFrame(() => {
+          document.getElementById(`message-${editingMessageId}`)?.scrollIntoView({
+            block: 'nearest',
+            behavior: 'smooth',
+          });
+        });
+        return;
+      }
+      if (attempts < 12) {
+        attempts += 1;
+        rafId = requestAnimationFrame(focusEditBox);
+      }
+    };
+
+    focusEditBox();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, [editingMessageId]);
 
   const handleEditContentChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -494,13 +517,59 @@ export default function ChatArea() {
     };
   }, [messages, selectedChannelId, usersMap]);
 
-  const handleEditLastMessage = () => {
-    const userMessages = messages.filter(m => m.author_id === user?.id);
-    if (userMessages.length > 0) {
-      const lastMsg = userMessages[userMessages.length - 1];
-      handleEditStart(lastMsg);
+  const handleEditStart = useCallback((msg: any) => {
+    if (!msg || msg._localStatus || msg.is_system) return;
+    const isNonTextAttachmentOnly =
+      msg.type === 'poll' ||
+      msg.type === 'audio' ||
+      (Array.isArray(msg.attachments) &&
+        msg.attachments.some((a: any) => a?.type === 'poll' || a?.type === 'voice'));
+    if (isNonTextAttachmentOnly && (!msg.content || !msg.content.trim())) return;
+
+    setEditingMessageId(msg.id);
+    setEditContent(msg.content || '');
+  }, []);
+
+  const handleEditCancel = useCallback(() => {
+    setEditingMessageId(null);
+    window.dispatchEvent(new CustomEvent('drocsid:focus-message-input'));
+  }, []);
+
+  const handleEditLastMessage = useCallback(() => {
+    const activeUserId = user?.id;
+    if (!activeUserId) return;
+
+    if (editingMessageIdRef.current) {
+      editInputRef.current?.focus();
+      return;
     }
-  };
+
+    const list = displayMessagesRef.current;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      const hasNonEditableType =
+        m.type === 'poll' ||
+        m.type === 'audio' ||
+        (Array.isArray(m.attachments) &&
+          m.attachments.some((a: any) => a?.type === 'poll' || a?.type === 'voice'));
+      if (
+        m.author_id === activeUserId &&
+        !m._localStatus &&
+        !m.is_system &&
+        !hasNonEditableType &&
+        typeof m.content === 'string' &&
+        m.content.trim().length > 0
+      ) {
+        handleEditStart(m);
+        virtuosoRef.current?.scrollToIndex({
+          index: i,
+          align: i >= list.length - 5 ? 'end' : 'center',
+          behavior: 'smooth',
+        });
+        return;
+      }
+    }
+  }, [user?.id, handleEditStart]);
 
   useEscapeKey(showVolumeSlider, () => setShowVolumeSlider(false), 40);
   useEscapeKey(!!(showEmojiPicker || showFullEmojiPicker), () => {
@@ -508,7 +577,7 @@ export default function ChatArea() {
     setShowFullEmojiPicker(null);
   }, 40);
   useEscapeKey(!!mobileActionMessageId, () => setMobileActionMessageId(null), 20);
-  useEscapeKey(!!editingMessageId, () => setEditingMessageId(null), 10);
+  useEscapeKey(!!editingMessageId, handleEditCancel, 10);
   useEscapeKey(!!replyingTo, () => setReplyingTo(null), 5);
 
   const userId = user?.id;
@@ -535,6 +604,8 @@ export default function ChatArea() {
     setMessages([]);
     setRepliedMessagesMap({});
     setHighlightedMessageId(null);
+    setEditingMessageId(null);
+    setEditContent('');
     setReplyingTo(null);
     setShowPins(false);
     setTypingUsers([]);
@@ -963,25 +1034,32 @@ export default function ChatArea() {
     setDeleteConfirmMsg(targetMsg);
   }, [executeDelete]);
 
-  const handleEditStart = useCallback((msg: any) => {
-    setEditingMessageId(msg.id);
-    setEditContent(msg.content || '');
-  }, []);
-
   const handleEditSave = useCallback(async (msgId: string) => {
     const trimmedContent = editContentRef.current.trim();
     if (!trimmedContent) return;
+    const originalMsg = messagesRef.current.find((m) => m.id === msgId);
+    if (originalMsg && trimmedContent === (originalMsg.content || '').trim()) {
+      setEditingMessageId(null);
+      window.dispatchEvent(new CustomEvent('drocsid:focus-message-input'));
+      return;
+    }
     try {
-      const { data } = await supabase.from('messages').update({
+      const { data, error } = await supabase.from('messages').update({
         content: trimmedContent,
         is_edited: true
       }).eq('id', msgId).select().single();
+
+      if (error) {
+        console.error("Error updating message:", error);
+        return;
+      }
 
       if (data) {
         setMessages(prev => prev.map(m => m.id === data.id ? { ...m, ...data } : m));
         socket.emit('update-message', data);
       }
       setEditingMessageId(null);
+      window.dispatchEvent(new CustomEvent('drocsid:focus-message-input'));
     } catch (error) {
       console.error("Error updating message:", error);
     }
@@ -1195,10 +1273,6 @@ export default function ChatArea() {
   const handleCloseEmojiPickers = useCallback(() => {
     setShowEmojiPicker(null);
     setShowFullEmojiPicker(null);
-  }, []);
-
-  const handleEditCancel = useCallback(() => {
-    setEditingMessageId(null);
   }, []);
 
   const handleRetryOptimistic = useCallback((tempId: string) => {
