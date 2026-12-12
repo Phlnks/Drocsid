@@ -11,6 +11,7 @@ interface Props {
   confirmText?: string;
   cancelText?: string;
   danger?: boolean;
+  children?: React.ReactNode;
 }
 
 export default function ConfirmModal({ 
@@ -21,7 +22,8 @@ export default function ConfirmModal({
   description, 
   confirmText, 
   cancelText,
-  danger = false
+  danger = false,
+  children,
 }: Props) {
   const { t } = useTranslation();
   const cText = confirmText || t('modals.confirm.confirm', 'Confirmer');
@@ -40,7 +42,8 @@ export default function ConfirmModal({
             <X className="w-5 h-5" />
           </button>
         </div>
-        <p className="text-zinc-300 text-sm mb-6">{description}</p>
+        <p className="text-zinc-300 text-sm mb-4">{description}</p>
+        {children && <div className="mb-5">{children}</div>}
         <div className="flex justify-end gap-3">
           <button onClick={onClose} className="px-4 py-2 text-zinc-300 hover:underline">
             {xText}

@@ -80,7 +80,7 @@ export interface ChatMessageRowProps {
   onEditSave: (msgId: string) => void;
   onEditCancel: () => void;
   onReport: (msg: any) => void;
-  onDelete: (msgId: string) => void;
+  onDelete: (msgId: string, skipConfirm?: boolean) => void;
   onPreviewImage: (url: string) => void;
   onPreviewFile?: (file: PreviewableFileInfo) => void;
   onRetryOptimistic: (tempId: string) => void;
@@ -733,9 +733,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
               {canDelete && (
                 <button
-                  onClick={() => onDelete(msg.id)}
+                  onClick={(e) => onDelete(msg.id, e.shiftKey)}
                   className="p-1.5 text-red-400 hover:text-red-300 hover:bg-zinc-700 transition-colors rounded-r-md"
-                  title={t('chatArea.deleteMessage')}
+                  title={t('chatArea.deleteMessageWithShift', 'Supprimer (Maj + Clic pour supprimer sans confirmation)')}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

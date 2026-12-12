@@ -19,6 +19,7 @@ import DMMessageRow from './DMMessageRow';
 import VoiceParticipants from './VoiceParticipants';
 import ImageModal from './ui/ImageModal';
 import FilePreviewModal from './ui/FilePreviewModal';
+import ConfirmModal from './ui/ConfirmModal';
 import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound, playConnectSound } from '../lib/sounds';
 import socket from '../lib/socket';
@@ -159,6 +160,7 @@ export default function DMChatArea() {
 
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<PreviewableFileInfo | null>(null);
+  const [deleteConfirmMsg, setDeleteConfirmMsg] = useState<any | null>(null);
   const [lastReadTimestamp, setLastReadTimestamp] = useState<number | null>(null);
   const [unreadBannerDismissed, setUnreadBannerDismissed] = useState(false);
   const [manualUnreadMessageId, setManualUnreadMessageId] = useState<string | null>(null);
@@ -967,7 +969,11 @@ export default function DMChatArea() {
   const mobileActionMessageIdRef = useRef(mobileActionMessageId);
   mobileActionMessageIdRef.current = mobileActionMessageId;
 
-  const handleDelete = useCallback(async (msgId: string) => {
+  useEffect(() => {
+    setDeleteConfirmMsg(null);
+  }, [selectedDmId]);
+
+  const executeDelete = useCallback(async (msgId: string) => {
     try {
       const { error } = await supabase.from('dm_messages').delete().eq('id', msgId);
       if (!error) {
@@ -978,6 +984,15 @@ export default function DMChatArea() {
       console.error("Error deleting message:", error);
     }
   }, []);
+
+  const handleDelete = useCallback((msgId: string, skipConfirm = false) => {
+    if (skipConfirm) {
+      void executeDelete(msgId);
+      return;
+    }
+    const targetMsg = messagesRef.current.find((m) => m.id === msgId) || { id: msgId };
+    setDeleteConfirmMsg(targetMsg);
+  }, [executeDelete]);
 
   const handleEditStart = useCallback((msg: any) => {
     setEditingMessageId(msg.id);
@@ -1625,7 +1640,7 @@ export default function DMChatArea() {
           onClose={() => setMessageContextMenu(null)}
           onReply={() => setReplyingTo(messageContextMenu.message)}
           onEdit={() => handleEditStart(messageContextMenu.message)}
-          onDelete={() => handleDelete(messageContextMenu.message.id)}
+          onDelete={(skipConfirm) => handleDelete(messageContextMenu.message.id, skipConfirm)}
           onTogglePin={() => handlePin(messageContextMenu.message.id, messageContextMenu.message.is_pinned)}
           onReaction={(emoji) => handleReaction(messageContextMenu.message.id, emoji, messageContextMenu.message.reactions)}
           onOpenFullEmojiPicker={() => {
@@ -1655,6 +1670,47 @@ export default function DMChatArea() {
         file={previewFile}
         onClose={() => setPreviewFile(null)}
       />
+
+      <ConfirmModal
+        isOpen={Boolean(deleteConfirmMsg)}
+        onClose={() => setDeleteConfirmMsg(null)}
+        onConfirm={() => {
+          if (deleteConfirmMsg?.id) {
+            void executeDelete(deleteConfirmMsg.id);
+          }
+        }}
+        title={t('chatArea.deleteConfirmTitle', 'Supprimer le message')}
+        description={t('chatArea.deleteConfirmDesc', 'Voulez-vous vraiment supprimer ce message ? Cette action est irréversible.')}
+        confirmText={t('chatArea.deleteMessage', 'Supprimer')}
+        danger
+      >
+        {deleteConfirmMsg && (
+          <div className="space-y-3">
+            {(deleteConfirmMsg.content || (Array.isArray(deleteConfirmMsg.attachments) && deleteConfirmMsg.attachments.length > 0)) && (
+              <div className="rounded-lg bg-zinc-900/90 border border-zinc-700/80 px-3 py-2.5 text-sm">
+                <div className="text-xs font-semibold text-zinc-200 mb-1">
+                  {usersMap[deleteConfirmMsg.author_id]?.username || deleteConfirmMsg.author_name || t('common.user', 'Utilisateur')}
+                </div>
+                {deleteConfirmMsg.content ? (
+                  <p className="text-zinc-300 text-xs line-clamp-3 break-words whitespace-pre-wrap">
+                    {deleteConfirmMsg.content}
+                  </p>
+                ) : (
+                  <p className="text-zinc-400 text-xs italic">
+                    {t('chatArea.attachmentPreviewCount', {
+                      count: deleteConfirmMsg.attachments.length,
+                      defaultValue: '{{count}} pièce(s) jointe(s)',
+                    })}
+                  </p>
+                )}
+              </div>
+            )}
+            <p className="text-[11px] text-zinc-400">
+              {t('chatArea.deleteShiftTip', 'Astuce : maintenez Maj (Shift) + Clic sur Supprimer pour supprimer instantanément sans confirmation.')}
+            </p>
+          </div>
+        )}
+      </ConfirmModal>
     </div>
   );
 }

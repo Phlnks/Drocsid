@@ -39,7 +39,7 @@ export interface MessageContextMenuProps {
   onClose: () => void;
   onReply?: () => void;
   onEdit?: () => void;
-  onDelete?: () => void;
+  onDelete?: (skipConfirm?: boolean) => void;
   onTogglePin?: () => void;
   onReaction?: (emoji: string) => void;
   onOpenFullEmojiPicker?: () => void;
@@ -313,10 +313,11 @@ export default function MessageContextMenu({
           <div className="px-1">
             <button
               type="button"
-              onClick={() => {
-                onDelete();
+              onClick={(e) => {
+                onDelete(e.shiftKey);
                 onClose();
               }}
+              title={t('chatArea.deleteMessageWithShift', 'Supprimer (Maj + Clic pour supprimer sans confirmation)')}
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded text-red-400 hover:bg-red-600 hover:text-white transition-colors group"
             >
               <span className="flex items-center gap-2.5">
