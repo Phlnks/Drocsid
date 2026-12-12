@@ -3,7 +3,7 @@ import remarkGfm from "remark-gfm";
 import React, { useMemo } from "react";
 
 const STATUS_REMARK_PLUGINS = [remarkGfm];
-export const MAX_CUSTOM_STATUS_LENGTH = 50;
+export const MAX_CUSTOM_STATUS_LENGTH = 25;
 
 interface StatusContentProps {
   content: string;

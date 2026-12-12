@@ -774,7 +774,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                         'text-[11px] font-mono tabular-nums shrink-0 min-w-[2ch] text-right select-none',
                         remaining === 0
                           ? 'text-red-400 font-semibold'
-                          : remaining <= 10
+                          : remaining <= 5
                           ? 'text-amber-400 font-medium'
                           : 'text-zinc-500'
                       )}

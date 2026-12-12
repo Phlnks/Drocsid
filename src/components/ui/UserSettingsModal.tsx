@@ -1328,7 +1328,7 @@ export default function UserSettingsModal({
                                   className={`text-xs font-mono tabular-nums shrink-0 min-w-[2.5ch] text-right select-none ${
                                     remaining === 0
                                       ? "text-red-400 font-semibold"
-                                      : remaining <= 10
+                                      : remaining <= 5
                                       ? "text-amber-400 font-medium"
                                       : "text-zinc-400"
                                   }`}
