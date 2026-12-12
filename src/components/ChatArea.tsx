@@ -1798,18 +1798,18 @@ export default function ChatArea() {
         }}
         title={t('chatArea.deleteConfirmTitle', 'Supprimer le message')}
         description={t('chatArea.deleteConfirmDesc', 'Voulez-vous vraiment supprimer ce message ? Cette action est irréversible.')}
-        confirmText={t('chatArea.deleteMessage', 'Supprimer')}
+        confirmText={t('common.delete', 'Supprimer')}
         danger
       >
         {deleteConfirmMsg && (
           <div className="space-y-3">
             {(deleteConfirmMsg.content || (Array.isArray(deleteConfirmMsg.attachments) && deleteConfirmMsg.attachments.length > 0)) && (
-              <div className="rounded-lg bg-zinc-900/90 border border-zinc-700/80 px-3 py-2.5 text-sm">
-                <div className="text-xs font-semibold text-zinc-200 mb-1">
+              <div className="rounded-lg bg-zinc-900/90 border border-zinc-700/80 px-3 py-2.5 text-sm min-w-0">
+                <div className="text-xs font-semibold text-zinc-200 mb-1 truncate">
                   {usersMap[deleteConfirmMsg.author_id]?.username || deleteConfirmMsg.author_name || t('common.user', 'Utilisateur')}
                 </div>
                 {deleteConfirmMsg.content ? (
-                  <p className="text-zinc-300 text-xs line-clamp-3 break-words whitespace-pre-wrap">
+                  <p className="text-zinc-300 text-xs leading-4 max-h-12 overflow-y-auto custom-scrollbar pr-1.5 break-words whitespace-pre-wrap">
                     {deleteConfirmMsg.content}
                   </p>
                 ) : (
