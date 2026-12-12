@@ -33,7 +33,10 @@ export default function VoicePanel() {
     localScreenShareStream,
     setSelectedDmId,
     setSelectedServerId,
+    setSelectedChannelId,
     selectedServerId,
+    connectedVoiceServerId,
+    setIsMobileNavOpen,
 
     activeShareSource,
     setActiveShareSource,
@@ -50,6 +53,7 @@ export default function VoicePanel() {
   } = useAppStore();
 
   const [channelName, setChannelName] = useState('Voice Channel');
+  const [channelServerId, setChannelServerId] = useState<string | null>(null);
   const [callDuration, setCallDuration] = useState(0);
   const [isCall, setIsCall] = useState(false);
   const [showQualityMenu, setShowQualityMenu] = useState(false);
@@ -92,10 +96,15 @@ export default function VoicePanel() {
     if (!connectedVoiceChannelId || !currentUser) return;
     setCallDuration(0);
     setIsCall(false);
+    setChannelServerId(null);
     const fetchChannelInfo = async () => {
-      const { data: channel } = await supabase.from('channels').select('name').eq('id', connectedVoiceChannelId).maybeSingle();
-      if (channel) { setChannelName(channel.name); setIsCall(false); }
-      else {
+      const { data: channel } = await supabase.from('channels').select('name, server_id').eq('id', connectedVoiceChannelId).maybeSingle();
+      if (channel) {
+        setChannelName(channel.name);
+        setChannelServerId(channel.server_id || null);
+        setIsCall(false);
+      } else {
+        setChannelServerId(null);
         const { data: dm } = await supabase.from('dms').select('*').eq('id', connectedVoiceChannelId).maybeSingle();
         if (dm) {
           setIsCall(true);
@@ -532,8 +541,22 @@ export default function VoicePanel() {
 
   if (!connectedVoiceChannelId) return null;
 
+  const targetServerId = channelServerId || connectedVoiceServerId;
+  const canNavigateToChannel = Boolean(connectedVoiceChannelId && (isCall || targetServerId));
+
   const handlePanelClick = () => {
-    if (isCall && connectedVoiceChannelId) { setSelectedServerId(null); setSelectedDmId(connectedVoiceChannelId); }
+    if (!connectedVoiceChannelId) return;
+    if (isCall) {
+      setSelectedServerId(null);
+      setSelectedDmId(connectedVoiceChannelId);
+      setIsMobileNavOpen(false);
+      return;
+    }
+    if (targetServerId) {
+      setSelectedServerId(targetServerId);
+      setSelectedChannelId(connectedVoiceChannelId);
+      setIsMobileNavOpen(false);
+    }
   };
 
   const isAfk = channelName.endsWith(' [AFK]');
@@ -681,15 +704,33 @@ export default function VoicePanel() {
 
       <div className="hidden md:flex items-center justify-between px-2">
         <div
-          className={clsx("relative group/net flex items-center gap-2", networkMeta.colorClass, isCall && "cursor-pointer hover:opacity-80 transition-opacity")}
+          className={clsx(
+            "relative group/net flex items-center gap-2 min-w-0",
+            networkMeta.colorClass,
+            canNavigateToChannel && "cursor-pointer"
+          )}
           onClick={handlePanelClick}
+          title={
+            canNavigateToChannel
+              ? isCall
+                ? t('voice.goToCall', 'Revenir à l’appel')
+                : t('voice.goToChannel', 'Aller au salon vocal')
+              : undefined
+          }
         >
           <NetworkIcon className="w-4 h-4 shrink-0" />
-          <div className="flex flex-col">
-            <span className="text-xs font-bold">
+          <div className="flex flex-col min-w-0">
+            <span className="text-xs font-bold leading-tight">
               {isCall ? t('voice.inCall', { duration: formatDuration(callDuration) }) : t('voice.voiceConnected')}
             </span>
-            <span className="text-[10px] text-zinc-400 truncate max-w-[120px]">{displayChannelName}</span>
+            <span
+              className={clsx(
+                "text-[10px] text-zinc-400 truncate max-w-[145px] leading-tight transition-colors",
+                canNavigateToChannel && "hover:text-zinc-100 hover:underline underline-offset-2"
+              )}
+            >
+              {displayChannelName}
+            </span>
           </div>
 
           {/* Infobulle réseau LiveKit au survol */}

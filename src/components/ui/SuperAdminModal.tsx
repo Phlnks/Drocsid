@@ -10,6 +10,8 @@ import { buildInviteUrl } from '../../lib/inviteUtils';
 import clsx from 'clsx';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 import { useEscapeKey } from '../../lib/useEscapeKey';
+import ConfirmModal from './ConfirmModal';
+import PromptModal from './PromptModal';
 
 function formatBytes(bytes: number, decimals = 2) {
   if (!+bytes) return '0 Bytes';
@@ -45,6 +47,24 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description: string;
+    confirmText?: string;
+    danger?: boolean;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+  const [resetPwdTarget, setResetPwdTarget] = useState<any>(null);
+  const [editUserTarget, setEditUserTarget] = useState<{
+    user: any;
+    username: string;
+    resetAvatar: boolean;
+  } | null>(null);
+  const [editServerTarget, setEditServerTarget] = useState<{
+    server: any;
+    name: string;
+    ownerId: string;
+  } | null>(null);
 
   const getFreshSessionAndBaseUrl = async () => {
     let { data: { session } } = await supabase.auth.getSession();
@@ -71,7 +91,18 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     return { session, baseUrl };
   };
 
-  useEscapeKey(isOpen && !!currentUserProfile?.is_super_admin, onClose, 50);
+  useEscapeKey(
+    isOpen &&
+      !!currentUserProfile?.is_super_admin &&
+      !confirmDialog &&
+      !resetPwdTarget &&
+      !editUserTarget &&
+      !editServerTarget,
+    onClose,
+    50
+  );
+  useEscapeKey(!!editUserTarget, () => setEditUserTarget(null), 80);
+  useEscapeKey(!!editServerTarget, () => setEditServerTarget(null), 80);
 
   useEffect(() => {
     if (isOpen && currentUserProfile?.is_super_admin) {
@@ -156,84 +187,110 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     }
   };
 
-  const handleGlobalAnnounce = async () => {
+  const handleGlobalAnnounce = () => {
     if (!announcement.trim()) return;
-    if (!confirm("Are you sure you want to send this global announcement to ALL servers?")) return;
-    try {
-      const { session, baseUrl } = await getFreshSessionAndBaseUrl();
-      if (!session) return;
-      
-      const res = await fetch(`${baseUrl}/api/admin/announce`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ message: announcement })
-      });
-      
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-      
-      addNotification(`Global announcement sent to ${data.serversReached} servers!`, "success");
-      setAnnouncement('');
-    } catch (err: any) {
-      addNotification("Failed to send announcement: " + err.message, "error");
-    }
+    setConfirmDialog({
+      title: 'Send Global Announcement',
+      description: 'Are you sure you want to send this global announcement to ALL servers?',
+      confirmText: 'Send Announcement',
+      onConfirm: async () => {
+        try {
+          const { session, baseUrl } = await getFreshSessionAndBaseUrl();
+          if (!session) return;
+
+          const res = await fetch(`${baseUrl}/api/admin/announce`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ message: announcement })
+          });
+
+          if (!res.ok) throw new Error(await res.text());
+          const data = await res.json();
+
+          addNotification(`Global announcement sent to ${data.serversReached} servers!`, "success");
+          setAnnouncement('');
+        } catch (err: any) {
+          addNotification("Failed to send announcement: " + err.message, "error");
+        }
+      }
+    });
   };
 
   const handleImpersonate = (u: any) => {
-    if (confirm(`Are you sure you want to impersonate ${u.username}? You will see the app as them temporarily.`)) {
-      const mockUser = {
-        id: u.id,
-        email: u.email,
-        user_metadata: { username: u.username, avatar_url: u.avatar_url },
-        app_metadata: {},
-        aud: 'authenticated',
-        created_at: u.created_at || new Date().toISOString(),
-        role: 'authenticated',
-        updated_at: u.updated_at || new Date().toISOString()
-      };
-      startImpersonation(mockUser as any, u);
-      addNotification(`Started impersonating ${u.username}`, "success");
-      onClose();
-    }
+    setConfirmDialog({
+      title: 'Impersonate User',
+      description: `Are you sure you want to impersonate ${u.username}? You will see the app as them temporarily.`,
+      confirmText: 'Impersonate',
+      onConfirm: () => {
+        const mockUser = {
+          id: u.id,
+          email: u.email,
+          user_metadata: { username: u.username, avatar_url: u.avatar_url },
+          app_metadata: {},
+          aud: 'authenticated',
+          created_at: u.created_at || new Date().toISOString(),
+          role: 'authenticated',
+          updated_at: u.updated_at || new Date().toISOString()
+        };
+        startImpersonation(mockUser as any, u);
+        addNotification(`Started impersonating ${u.username}`, "success");
+        onClose();
+      }
+    });
   };
 
-  const handleUserEdit = async (u: any) => {
-    const newUsername = prompt("New username:", u.username);
-    const resetAvatar = confirm("Do you want to reset their avatar?");
-    
-    if (newUsername === null && !resetAvatar) return; // cancelled
-    if (newUsername?.trim() === '' && !resetAvatar) return;
+  const handleUserEdit = (u: any) => {
+    setEditUserTarget({
+      user: u,
+      username: u.username || '',
+      resetAvatar: false
+    });
+  };
+
+  const submitUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUserTarget) return;
+    const { user: u, username, resetAvatar } = editUserTarget;
+    const trimmedUsername = username.trim();
+    if (!trimmedUsername && !resetAvatar) {
+      addNotification("Please enter a username or select avatar reset.", "error");
+      return;
+    }
 
     try {
       const { session, baseUrl } = await getFreshSessionAndBaseUrl();
       if (!session) return;
       const res = await fetch(`${baseUrl}/api/admin/user/${u.id}`, {
         method: 'PUT',
-        headers: { 
+        headers: {
           'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ 
-          username: newUsername !== u.username ? newUsername : undefined, 
-          resetAvatar 
+        body: JSON.stringify({
+          username: trimmedUsername && trimmedUsername !== u.username ? trimmedUsername : undefined,
+          resetAvatar
         })
       });
       if (!res.ok) throw new Error(await res.text());
       addNotification("User profile updated", "success");
+      setEditUserTarget(null);
       loadData();
-    } catch (e: any) {
-      addNotification("Failed to edit user: " + e.message, "error");
+    } catch (err: any) {
+      addNotification("Failed to edit user: " + err.message, "error");
     }
   };
 
-  const handleResetPassword = async (u: any) => {
-    const newPassword = prompt(`Enter a new password for ${u.username} (minimum 6 characters):`);
-    if (newPassword === null) return; // cancelled
+  const handleResetPassword = (u: any) => {
+    setResetPwdTarget(u);
+  };
+
+  const executeResetPassword = async (newPassword: string) => {
+    if (!resetPwdTarget) return;
     if (newPassword.trim().length < 6) {
-      alert("Password must be at least 6 characters long.");
+      addNotification("Password must be at least 6 characters long.", "error");
       return;
     }
 
@@ -242,47 +299,58 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
       if (!session) return;
       const res = await fetch(`${baseUrl}/api/admin/reset-password`, {
         method: 'POST',
-        headers: { 
+        headers: {
           'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ 
-          userId: u.id, 
-          newPassword: newPassword.trim() 
+        body: JSON.stringify({
+          userId: resetPwdTarget.id,
+          newPassword: newPassword.trim()
         })
       });
       if (!res.ok) throw new Error(await res.text());
-      addNotification(`Password for ${u.username} has been successfully reset.`, "success");
+      addNotification(`Password for ${resetPwdTarget.username} has been successfully reset.`, "success");
     } catch (e: any) {
       addNotification("Failed to reset password: " + e.message, "error");
     }
   };
 
-  const handleServerEdit = async (s: any) => {
-    const newName = prompt("New server name:", s.name);
-    const newOwnerId = prompt("New Owner ID (uuid):", s.owner_id);
-    
-    if (!newName && !newOwnerId) return;
+  const handleServerEdit = (s: any) => {
+    setEditServerTarget({
+      server: s,
+      name: s.name || '',
+      ownerId: s.owner_id || ''
+    });
+  };
+
+  const submitServerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editServerTarget) return;
+    const { server: s, name, ownerId } = editServerTarget;
+    const trimmedName = name.trim();
+    const trimmedOwnerId = ownerId.trim();
+    if (!trimmedName && !trimmedOwnerId) return;
 
     try {
       const { session, baseUrl } = await getFreshSessionAndBaseUrl();
       if (!session) return;
       const res = await fetch(`${baseUrl}/api/admin/server/${s.id}`, {
         method: 'PUT',
-        headers: { 
+        headers: {
           'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ 
-          name: newName !== s.name ? newName : undefined, 
-          owner_id: newOwnerId !== s.owner_id ? newOwnerId : undefined 
+        body: JSON.stringify({
+          name: trimmedName && trimmedName !== s.name ? trimmedName : undefined,
+          owner_id: trimmedOwnerId && trimmedOwnerId !== s.owner_id ? trimmedOwnerId : undefined
         })
       });
       if (!res.ok) throw new Error(await res.text());
       addNotification("Server updated", "success");
+      setEditServerTarget(null);
       loadData();
-    } catch (e: any) {
-      addNotification("Failed to edit server: " + e.message, "error");
+    } catch (err: any) {
+      addNotification("Failed to edit server: " + err.message, "error");
     }
   };
 
@@ -307,21 +375,28 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     }
   };
 
-  const handleDeleteMessage = async (msgId: string) => {
-    if (!confirm("Are you sure you want to forcibly delete this message?")) return;
-    try {
-      const { session, baseUrl } = await getFreshSessionAndBaseUrl();
-      if (!session) return;
-      const res = await fetch(`${baseUrl}/api/admin/messages/${msgId}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${session.access_token}` },
-      });
-      if (!res.ok) throw new Error(await res.text());
-      addNotification("Message deleted successfully", "success");
-      setMessages(messages.filter(m => m.id !== msgId));
-    } catch (e: any) {
-      addNotification("Failed to delete message: " + e.message, "error");
-    }
+  const handleDeleteMessage = (msgId: string) => {
+    setConfirmDialog({
+      title: 'Delete Message',
+      description: 'Are you sure you want to forcibly delete this message?',
+      confirmText: 'Delete',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const { session, baseUrl } = await getFreshSessionAndBaseUrl();
+          if (!session) return;
+          const res = await fetch(`${baseUrl}/api/admin/messages/${msgId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${session.access_token}` },
+          });
+          if (!res.ok) throw new Error(await res.text());
+          addNotification("Message deleted successfully", "success");
+          setMessages(prev => prev.filter(m => m.id !== msgId));
+        } catch (e: any) {
+          addNotification("Failed to delete message: " + e.message, "error");
+        }
+      }
+    });
   };
 
   const handleReportStatus = async (reportId: string, status: string) => {
@@ -359,54 +434,67 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     }
   };
 
-  const handleBulkBan = async (ban: boolean) => {
+  const handleBulkBan = (ban: boolean) => {
     if (selectedUserIds.size === 0) return;
-    if (!confirm(`Are you sure you want to ${ban ? 'ban' : 'unban'} ${selectedUserIds.size} user(s)?`)) return;
-    
-    try {
-      const { session, baseUrl } = await getFreshSessionAndBaseUrl();
-      if (!session) return;
-      
-      const res = await fetch(`${baseUrl}/api/admin/ban`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ userIds: Array.from(selectedUserIds), ban })
-      });
-      
-      if (!res.ok) throw new Error(await res.text());
-      
-      addNotification(`Users ${ban ? 'banned' : 'unbanned'} successfully`, "success");
-      loadData();
-    } catch (err: any) {
-      addNotification("Failed to update ban status: " + err.message, "error");
-    }
+    setConfirmDialog({
+      title: ban ? 'Ban Users' : 'Unban Users',
+      description: `Are you sure you want to ${ban ? 'ban' : 'unban'} ${selectedUserIds.size} user(s)?`,
+      confirmText: ban ? 'Ban' : 'Unban',
+      danger: ban,
+      onConfirm: async () => {
+        try {
+          const { session, baseUrl } = await getFreshSessionAndBaseUrl();
+          if (!session) return;
+
+          const res = await fetch(`${baseUrl}/api/admin/ban`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ userIds: Array.from(selectedUserIds), ban })
+          });
+
+          if (!res.ok) throw new Error(await res.text());
+
+          addNotification(`Users ${ban ? 'banned' : 'unbanned'} successfully`, "success");
+          loadData();
+        } catch (err: any) {
+          addNotification("Failed to update ban status: " + err.message, "error");
+        }
+      }
+    });
   };
 
-  const handleSingleBan = async (userId: string, ban: boolean) => {
-    if (!confirm(`Are you sure you want to ${ban ? 'ban' : 'unban'} this user?`)) return;
-    try {
-      const { session, baseUrl } = await getFreshSessionAndBaseUrl();
-      if (!session) return;
-      
-      const res = await fetch(`${baseUrl}/api/admin/ban`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ userIds: [userId], ban })
-      });
-      
-      if (!res.ok) throw new Error(await res.text());
-      
-      addNotification(`User ${ban ? 'banned' : 'unbanned'} successfully`, "success");
-      loadData();
-    } catch (err: any) {
-      addNotification("Failed to update ban status: " + err.message, "error");
-    }
+  const handleSingleBan = (userId: string, ban: boolean) => {
+    setConfirmDialog({
+      title: ban ? 'Ban User' : 'Unban User',
+      description: `Are you sure you want to ${ban ? 'ban' : 'unban'} this user?`,
+      confirmText: ban ? 'Ban' : 'Unban',
+      danger: ban,
+      onConfirm: async () => {
+        try {
+          const { session, baseUrl } = await getFreshSessionAndBaseUrl();
+          if (!session) return;
+
+          const res = await fetch(`${baseUrl}/api/admin/ban`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ userIds: [userId], ban })
+          });
+
+          if (!res.ok) throw new Error(await res.text());
+
+          addNotification(`User ${ban ? 'banned' : 'unbanned'} successfully`, "success");
+          loadData();
+        } catch (err: any) {
+          addNotification("Failed to update ban status: " + err.message, "error");
+        }
+      }
+    });
   };
 
   const toggleUserSelection = (userId: string) => {
@@ -425,20 +513,27 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     }
   };
 
-  const deleteServer = async (serverId: string) => {
-    if (!confirm("Are you sure you want to delete this server as a Super Admin?")) return;
-    try {
-      const { error } = await supabase
-        .from('servers')
-        .delete()
-        .eq('id', serverId);
-      if (error) throw error;
-      
-      setServers(servers.filter(s => s.id !== serverId));
-      addNotification("Server deleted successfully", "success");
-    } catch (err: any) {
-      addNotification("Failed to delete server: " + err.message, "error");
-    }
+  const deleteServer = (serverId: string) => {
+    setConfirmDialog({
+      title: 'Delete Server',
+      description: 'Are you sure you want to delete this server as a Super Admin?',
+      confirmText: 'Delete Server',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const { error } = await supabase
+            .from('servers')
+            .delete()
+            .eq('id', serverId);
+          if (error) throw error;
+
+          setServers(prev => prev.filter(s => s.id !== serverId));
+          addNotification("Server deleted successfully", "success");
+        } catch (err: any) {
+          addNotification("Failed to delete server: " + err.message, "error");
+        }
+      }
+    });
   };
 
   const joinServer = async (serverId: string) => {
@@ -999,6 +1094,134 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={!!confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={() => {
+          confirmDialog?.onConfirm();
+        }}
+        title={confirmDialog?.title || ''}
+        description={confirmDialog?.description || ''}
+        confirmText={confirmDialog?.confirmText}
+        danger={confirmDialog?.danger}
+      />
+
+      <PromptModal
+        isOpen={!!resetPwdTarget}
+        onClose={() => setResetPwdTarget(null)}
+        onSubmit={executeResetPassword}
+        title="Reset Password"
+        description={resetPwdTarget ? `Enter a new password for ${resetPwdTarget.username} (minimum 6 characters):` : ''}
+        inputLabel="New Password"
+        inputType="password"
+        placeholder="••••••"
+        submitText="Reset Password"
+      />
+
+      {editUserTarget && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[90] p-4">
+          <div className="bg-zinc-800 rounded-xl w-full max-w-md p-6 shadow-xl border border-zinc-700">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-xl font-bold text-zinc-100">Edit User</h2>
+              <button onClick={() => setEditUserTarget(null)} className="text-zinc-400 hover:text-zinc-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={submitUserEdit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">
+                  Username
+                </label>
+                <input
+                  type="text"
+                  value={editUserTarget.username}
+                  onChange={(e) => setEditUserTarget({ ...editUserTarget, username: e.target.value })}
+                  className="w-full bg-zinc-900 text-zinc-100 rounded-md px-3 py-2 outline-none border border-zinc-700 focus:border-indigo-500"
+                  autoFocus
+                />
+              </div>
+              <label className="flex items-center gap-2.5 text-sm text-zinc-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={editUserTarget.resetAvatar}
+                  onChange={(e) => setEditUserTarget({ ...editUserTarget, resetAvatar: e.target.checked })}
+                  className="w-4 h-4 rounded border-zinc-600 bg-zinc-900 accent-indigo-500"
+                />
+                <span>Reset user avatar</span>
+              </label>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditUserTarget(null)}
+                  className="px-4 py-2 text-zinc-300 hover:underline"
+                >
+                  {t('common.cancel', 'Annuler')}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white rounded font-medium"
+                >
+                  {t('common.save', 'Enregistrer')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editServerTarget && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[90] p-4">
+          <div className="bg-zinc-800 rounded-xl w-full max-w-md p-6 shadow-xl border border-zinc-700">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-xl font-bold text-zinc-100">Edit Server</h2>
+              <button onClick={() => setEditServerTarget(null)} className="text-zinc-400 hover:text-zinc-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={submitServerEdit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">
+                  Server Name
+                </label>
+                <input
+                  type="text"
+                  value={editServerTarget.name}
+                  onChange={(e) => setEditServerTarget({ ...editServerTarget, name: e.target.value })}
+                  className="w-full bg-zinc-900 text-zinc-100 rounded-md px-3 py-2 outline-none border border-zinc-700 focus:border-indigo-500"
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">
+                  Owner ID (UUID)
+                </label>
+                <input
+                  type="text"
+                  value={editServerTarget.ownerId}
+                  onChange={(e) => setEditServerTarget({ ...editServerTarget, ownerId: e.target.value })}
+                  className="w-full bg-zinc-900 text-zinc-100 rounded-md px-3 py-2 outline-none border border-zinc-700 focus:border-indigo-500 font-mono text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditServerTarget(null)}
+                  className="px-4 py-2 text-zinc-300 hover:underline"
+                >
+                  {t('common.cancel', 'Annuler')}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white rounded font-medium"
+                >
+                  {t('common.save', 'Enregistrer')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

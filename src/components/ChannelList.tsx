@@ -24,6 +24,7 @@ import CreateChannelModal from "./ui/CreateChannelModal";
 import UserSettingsModal from "./ui/UserSettingsModal";
 import ServerSettingsModal from "./ui/ServerSettingsModal";
 import RenameChannelModal from "./ui/RenameChannelModal";
+import ConfirmModal from "./ui/ConfirmModal";
 import { InstanceSettingsModal } from "./InstanceSettingsModal";
 import VoiceChannelItem from "./VoiceChannelItem";
 import UserAvatar from "./ui/UserAvatar";
@@ -68,6 +69,7 @@ export default function ChannelList() {
   );
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isServerMenuOpen, setIsServerMenuOpen] = useState(false);
+  const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
   const [channelContextMenu, setChannelContextMenu] = useState<{
     x: number;
     y: number;
@@ -822,31 +824,34 @@ export default function ChannelList() {
     );
   });
 
-  const handleLeaveServer = async () => {
+  const handleLeaveServer = () => {
     if (!selectedServerId || !user) return;
-    if (window.confirm(t("channelList.leaveServerConfirm"))) {
-      try {
-        await supabase
-          .from("server_members")
-          .delete()
-          .eq("server_id", selectedServerId)
-          .eq("user_id", user.id);
+    setIsLeaveConfirmOpen(true);
+  };
 
-        await supabase.from("server_logs").insert({
-          server_id: selectedServerId,
-          action: "member_leave",
-          details: t("logs.memberLeave", {
-            username: user.user_metadata?.username || t("common.user"),
-          }),
-          user_id: user.id,
+  const executeLeaveServer = async () => {
+    if (!selectedServerId || !user) return;
+    try {
+      await supabase
+        .from("server_members")
+        .delete()
+        .eq("server_id", selectedServerId)
+        .eq("user_id", user.id);
+
+      await supabase.from("server_logs").insert({
+        server_id: selectedServerId,
+        action: "member_leave",
+        details: t("logs.memberLeave", {
           username: user.user_metadata?.username || t("common.user"),
-        });
+        }),
+        user_id: user.id,
+        username: user.user_metadata?.username || t("common.user"),
+      });
 
-        setSelectedChannelId(null);
-        useAppStore.getState().setSelectedServerId(null);
-      } catch (error) {
-        console.error("Error leaving server:", error);
-      }
+      setSelectedChannelId(null);
+      useAppStore.getState().setSelectedServerId(null);
+    } catch (error) {
+      console.error("Error leaving server:", error);
     }
   };
 
@@ -1154,6 +1159,15 @@ export default function ChannelList() {
           initialTab={serverSettingsModal.initialTab || "overview"}
         />
       )}
+      <ConfirmModal
+        isOpen={isLeaveConfirmOpen}
+        onClose={() => setIsLeaveConfirmOpen(false)}
+        onConfirm={executeLeaveServer}
+        title={t("channelList.leaveServer")}
+        description={t("channelList.leaveServerConfirm")}
+        confirmText={t("channelList.leaveServer")}
+        danger
+      />
       {channelContextMenu &&
         createPortal(
           <div

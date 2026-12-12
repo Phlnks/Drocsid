@@ -17,12 +17,15 @@ import UserContextMenu from './ui/UserContextMenu';
 import MessageContextMenu from './ui/MessageContextMenu';
 import ChatMessageRow from './ChatMessageRow';
 import ImageModal from './ui/ImageModal';
+import FilePreviewModal from './ui/FilePreviewModal';
+import PromptModal from './ui/PromptModal';
 import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound } from '../lib/sounds';
 import socket from '../lib/socket';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { retryOptimisticMessage } from '../lib/sendMessage';
+import type { PreviewableFileInfo } from '../lib/downloadFile';
 
 export default function ChatArea() {
   const { t, i18n } = useTranslation();
@@ -152,6 +155,8 @@ export default function ChatArea() {
   }, [showScrollButton]);
 
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewableFileInfo | null>(null);
+  const [reportTargetMsg, setReportTargetMsg] = useState<any | null>(null);
   const [lastReadTimestamp, setLastReadTimestamp] = useState<number | null>(null);
   const [unreadBannerDismissed, setUnreadBannerDismissed] = useState(false);
   const [manualUnreadMessageId, setManualUnreadMessageId] = useState<string | null>(null);
@@ -1292,11 +1297,8 @@ export default function ChatArea() {
     return format(date, appSettings.dateFormat, { locale: dateLocale });
   };
 
-  const handleReport = useCallback(async (msg: any) => {
-    if (reportedMessagesRef.current[msg.id]) return;
-    
-    const reason = prompt(t('reports.reasonPrompt'));
-    if (!reason || !reason.trim()) return;
+  const submitReport = useCallback(async (msg: any, reason: string) => {
+    if (!msg || !reason.trim()) return;
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -1316,7 +1318,7 @@ export default function ChatArea() {
         body: JSON.stringify({ 
           messageId: msg.id, 
           serverId: selectedServerIdRef.current, 
-          reason,
+          reason: reason.trim(),
           content: msg.content,
           authorName
         })
@@ -1332,6 +1334,11 @@ export default function ChatArea() {
       addNotification(t('reports.reportError') + e.message, "error");
     }
   }, [addNotification, t]);
+
+  const handleReport = useCallback((msg: any) => {
+    if (reportedMessagesRef.current[msg.id]) return;
+    setReportTargetMsg(msg);
+  }, []);
 
 
   const MessageSkeleton = () => (
@@ -1623,6 +1630,7 @@ export default function ChatArea() {
                       onReport={handleReport}
                       onDelete={handleDelete}
                       onPreviewImage={setPreviewImage}
+                      onPreviewFile={setPreviewFile}
                       onRetryOptimistic={handleRetryOptimistic}
                       onRemoveOptimistic={handleRemoveOptimistic}
                       onTouchStartMessage={handleTouchStartMessage}
@@ -1744,6 +1752,26 @@ export default function ChatArea() {
           onClose={() => setPreviewImage(null)} 
         />
       )}
+
+      <FilePreviewModal
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
+      />
+
+      <PromptModal
+        isOpen={Boolean(reportTargetMsg)}
+        onClose={() => setReportTargetMsg(null)}
+        onSubmit={(reason) => {
+          if (reportTargetMsg) {
+            void submitReport(reportTargetMsg, reason);
+          }
+        }}
+        title={t('reports.title', 'Signaler ce message')}
+        description={t('reports.reasonPrompt', 'Indiquez la raison du signalement :')}
+        inputLabel={t('reports.reasonLabel', 'Raison')}
+        placeholder={t('reports.reasonPlaceholder', 'Ex : spam, comportement inapproprié...')}
+        submitText={t('reports.submit', 'Signaler')}
+      />
     </div>
   );
 }

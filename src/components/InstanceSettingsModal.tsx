@@ -5,6 +5,7 @@ import { X, Plus, Star, Trash2, Edit2, Check, AlertTriangle, Database, Globe, Ke
 import { useInstanceStore, Instance, exportInstanceToJSON, parseInstanceConfig } from '../store/instanceStore';
 import { copyToClipboard, readFromClipboard } from '../lib/utils';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import ConfirmModal from './ui/ConfirmModal';
 
 interface InstanceSettingsModalProps {
   isOpen: boolean;
@@ -20,6 +21,7 @@ export const InstanceSettingsModal: React.FC<InstanceSettingsModalProps> = ({ is
   const [isImporting, setIsImporting] = useState(false);
   const [importText, setImportText] = useState('');
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  const [pendingSwitchInstance, setPendingSwitchInstance] = useState<Instance | null>(null);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -93,10 +95,7 @@ export const InstanceSettingsModal: React.FC<InstanceSettingsModalProps> = ({ is
   const handleSwitch = (id: string) => {
     const instance = instances.find(i => i.id === id);
     if (!instance) return;
-    
-    if (window.confirm(t('instances.switchConfirm', { name: instance.name }))) {
-      selectInstance(id);
-    }
+    setPendingSwitchInstance(instance);
   };
 
   const parsedImport = importText.trim() ? parseInstanceConfig(importText) : null;
@@ -140,7 +139,7 @@ export const InstanceSettingsModal: React.FC<InstanceSettingsModalProps> = ({ is
     }
   };
 
-  useEscapeKey(isOpen, () => {
+  useEscapeKey(isOpen && !pendingSwitchInstance, () => {
     if (isImporting) {
       setIsImporting(false);
       setImportText('');
@@ -446,6 +445,19 @@ export const InstanceSettingsModal: React.FC<InstanceSettingsModalProps> = ({ is
           )}
         </div>
       </motion.div>
+
+      <ConfirmModal
+        isOpen={!!pendingSwitchInstance}
+        onClose={() => setPendingSwitchInstance(null)}
+        onConfirm={() => {
+          if (pendingSwitchInstance) {
+            selectInstance(pendingSwitchInstance.id);
+          }
+        }}
+        title={t('instances.switch', "Changer d'instance")}
+        description={pendingSwitchInstance ? t('instances.switchConfirm', { name: pendingSwitchInstance.name }) : ''}
+        confirmText={t('instances.switch', "Changer d'instance")}
+      />
     </div>
   );
 };

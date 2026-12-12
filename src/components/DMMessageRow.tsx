@@ -15,6 +15,7 @@ import {
   Bell,
   Plus,
   RotateCcw,
+  Eye,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import UserAvatar from './ui/UserAvatar';
@@ -22,6 +23,11 @@ import VoicePlayer from './VoicePlayer';
 import PollDisplay from './PollDisplay';
 import MessageContent from './MessageContent';
 import type { ResolvedRowUser } from './ChatMessageRow';
+import {
+  detectPreviewableKind,
+  downloadFile,
+  type PreviewableFileInfo,
+} from '../lib/downloadFile';
 
 const EmojiPicker = lazy(() => import('emoji-picker-react'));
 
@@ -66,6 +72,7 @@ export interface DMMessageRowProps {
   onEditCancel: () => void;
   onDelete: (msgId: string) => void;
   onPreviewImage: (url: string) => void;
+  onPreviewFile?: (file: PreviewableFileInfo) => void;
   onRetryOptimistic: (tempId: string) => void;
   onRemoveOptimistic: (tempId: string) => void;
   onTouchStartMessage: (msgId: string) => void;
@@ -167,6 +174,7 @@ const DMMessageRow = React.memo(function DMMessageRow({
   onEditCancel,
   onDelete,
   onPreviewImage,
+  onPreviewFile,
   onRetryOptimistic,
   onRemoveOptimistic,
   onTouchStartMessage,
@@ -418,28 +426,81 @@ const DMMessageRow = React.memo(function DMMessageRow({
                                 isDM={true}
                                 isAuthor={isOwner}
                               />
-                            ) : attachment.url ? (
-                              <a
-                                href={attachment.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                download={attachment.name || true}
-                                className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm hover:bg-zinc-900 transition-colors border border-zinc-700"
-                              >
-                                <div className="bg-indigo-500/20 p-2 rounded shrink-0">
-                                  <FileIcon className="w-6 h-6 text-indigo-400" />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="text-sm font-medium text-zinc-200 truncate">
-                                    {attachment.name || t('chatArea.attachedFile')}
+                            ) : attachment.url ? (() => {
+                              const fileName = attachment.name || t('chatArea.attachedFile');
+                              const previewKind = detectPreviewableKind(
+                                attachment.name,
+                                attachment.mimeType,
+                                attachment.url
+                              );
+                              const canPreview = Boolean(previewKind && onPreviewFile);
+                              const handleOpenPreview = () => {
+                                if (!previewKind || !onPreviewFile) return;
+                                onPreviewFile({
+                                  url: attachment.url,
+                                  name: fileName,
+                                  size: attachment.size,
+                                  mimeType: attachment.mimeType,
+                                  kind: previewKind,
+                                });
+                              };
+                              const handleDownloadClick = (e: React.MouseEvent) => {
+                                e.stopPropagation();
+                                void downloadFile(attachment.url, attachment.name || 'download');
+                              };
+
+                              return (
+                                <div
+                                  onClick={canPreview ? handleOpenPreview : handleDownloadClick}
+                                  className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm hover:bg-zinc-900 transition-colors border border-zinc-700 cursor-pointer group/file"
+                                  title={canPreview ? 'Aperçu du fichier' : 'Télécharger le fichier'}
+                                >
+                                  <div className="bg-indigo-500/20 p-2 rounded shrink-0">
+                                    <FileIcon className="w-6 h-6 text-indigo-400" />
                                   </div>
-                                  <div className="text-xs text-zinc-500">
-                                    {attachment.size ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB' : t('chatArea.unknown')}
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-sm font-medium text-zinc-200 truncate group-hover/file:text-white">
+                                      {fileName}
+                                    </div>
+                                    <div className="text-xs text-zinc-500 flex items-center gap-2">
+                                      <span>
+                                        {attachment.size
+                                          ? (attachment.size / 1024 / 1024).toFixed(2) + ' MB'
+                                          : t('chatArea.unknown')}
+                                      </span>
+                                      {canPreview && (
+                                        <span className="text-[10px] font-medium text-indigo-400">
+                                          • Aperçu
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {canPreview && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleOpenPreview();
+                                        }}
+                                        className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-indigo-400 transition-colors"
+                                        title="Prévisualiser"
+                                      >
+                                        <Eye className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={handleDownloadClick}
+                                      className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 transition-colors"
+                                      title="Télécharger"
+                                    >
+                                      <Download className="w-4 h-4" />
+                                    </button>
                                   </div>
                                 </div>
-                                <Download className="w-5 h-5 text-zinc-400 shrink-0" />
-                              </a>
-                            ) : (
+                              );
+                            })() : (
                               <div className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm border border-zinc-700/80">
                                 <div className="bg-indigo-500/20 p-2 rounded shrink-0">
                                   <FileIcon className="w-6 h-6 text-indigo-400" />

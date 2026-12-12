@@ -447,7 +447,6 @@ export default function ScreenShareViewer() {
     activeStreamFocus,
     streamVolume,
     isStreamVolumeMuted,
-    isDeafened,
     voiceSettings,
     connectedVoiceChannelId,
     setStreamVolume,
@@ -563,7 +562,7 @@ export default function ScreenShareViewer() {
             ownerId={uid}
             track={audioTrack}
             volume={streamVolume}
-            muted={isDeafened || isStreamVolumeMuted}
+            muted={isStreamVolumeMuted}
             selectedSpeakerId={voiceSettings.selectedSpeakerId}
           />
         );
@@ -583,7 +582,7 @@ export default function ScreenShareViewer() {
             isOwnStream={isOwnStream}
             hasSeparateRemoteAudio={hasSeparateRemoteAudio}
             streamVolume={streamVolume}
-            isMuted={isStreamVolumeMuted || isDeafened}
+            isMuted={isStreamVolumeMuted}
             onVolumeChange={setStreamVolume}
             onToggleMuted={() => setIsStreamVolumeMuted(!isStreamVolumeMuted)}
             onFocus={() => {
@@ -656,7 +655,7 @@ export default function ScreenShareViewer() {
                     showVolumeControls={!isOwnStream}
                     forceHasAudio={hasSeparateRemoteAudio}
                     externalVolume={streamVolume}
-                    externalMuted={isStreamVolumeMuted || isDeafened}
+                    externalMuted={isStreamVolumeMuted}
                     onVolumeChange={setStreamVolume}
                     onToggleMuted={() => setIsStreamVolumeMuted(!isStreamVolumeMuted)}
                   />

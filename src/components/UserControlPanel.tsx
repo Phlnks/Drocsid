@@ -12,6 +12,7 @@ import {
   SmilePlus,
   Loader2,
   ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore } from '../store/authStore';
@@ -57,13 +58,20 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
     connectedVoiceChannelId,
     connectedVoiceServerId,
     serverChannels,
+    voiceSettings,
+    setVoiceSettings,
     addNotification,
   } = useAppStore();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'account' | 'voice'>('account');
   const [isInstanceSettingsOpen, setIsInstanceSettingsOpen] = useState(false);
   const [isSuperAdminOpen, setIsSuperAdminOpen] = useState(false);
   const [isQuickMenuOpen, setIsQuickMenuOpen] = useState(false);
+  const [audioMenu, setAudioMenu] = useState<'input' | 'output' | null>(null);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [isLoadingDevices, setIsLoadingDevices] = useState(false);
   const [customStatusDraft, setCustomStatusDraft] = useState(
     currentUserProfile?.custom_status || ''
   );
@@ -72,10 +80,56 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
 
   const quickMenuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
+  const audioMenuRef = useRef<HTMLDivElement>(null);
+  const audioControlsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setCustomStatusDraft(currentUserProfile?.custom_status || '');
   }, [currentUserProfile?.custom_status, isQuickMenuOpen]);
+
+  const loadAudioDevices = async (requestPermissionIfUnlabeled = false) => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    setIsLoadingDevices(true);
+    try {
+      let devices = await navigator.mediaDevices.enumerateDevices();
+      const hasLabels = devices.some(
+        (d) =>
+          (d.kind === 'audioinput' || d.kind === 'audiooutput') &&
+          d.label.trim().length > 0
+      );
+      if (
+        !hasLabels &&
+        requestPermissionIfUnlabeled &&
+        navigator.mediaDevices.getUserMedia
+      ) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((track) => track.stop());
+          devices = await navigator.mediaDevices.enumerateDevices();
+        } catch {
+          // Ignore permission denial; fallback labels will be used
+        }
+      }
+      setAudioInputs(devices.filter((d) => d.kind === 'audioinput' && d.deviceId));
+      setAudioOutputs(devices.filter((d) => d.kind === 'audiooutput' && d.deviceId));
+    } catch (err) {
+      console.error('[UserControlPanel] Failed to enumerate audio devices:', err);
+    } finally {
+      setIsLoadingDevices(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!audioMenu) return;
+    loadAudioDevices(true);
+    const handleDeviceChange = () => {
+      loadAudioDevices(false);
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+    };
+  }, [audioMenu]);
 
   useEffect(() => {
     if (!isQuickMenuOpen) {
@@ -97,6 +151,23 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isQuickMenuOpen]);
 
+  useEffect(() => {
+    if (!audioMenu) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        audioMenuRef.current &&
+        !audioMenuRef.current.contains(target) &&
+        audioControlsRef.current &&
+        !audioControlsRef.current.contains(target)
+      ) {
+        setAudioMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [audioMenu]);
+
   useEscapeKey(
     isQuickMenuOpen,
     () => {
@@ -108,6 +179,8 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
     },
     45
   );
+
+  useEscapeKey(!!audioMenu, () => setAudioMenu(null), 46);
 
   if (!user) return null;
 
@@ -217,9 +290,120 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
   const currentStatusMeta =
     STATUS_OPTIONS.find((opt) => opt.value === currentStatus) || STATUS_OPTIONS[0];
 
+  const AudioChevron = menuPlacement === 'bottom' ? ChevronDown : ChevronUp;
+  const activeDeviceList = audioMenu === 'input' ? audioInputs : audioOutputs;
+  const selectedDeviceId =
+    audioMenu === 'input'
+      ? voiceSettings.selectedMicrophoneId || ''
+      : voiceSettings.selectedSpeakerId || '';
+
+  const handleToggleAudioMenu = (kind: 'input' | 'output') => {
+    setIsQuickMenuOpen(false);
+    setAudioMenu((prev) => (prev === kind ? null : kind));
+  };
+
+  const handleSelectDevice = (deviceId: string) => {
+    if (audioMenu === 'input') {
+      setVoiceSettings({ selectedMicrophoneId: deviceId });
+    } else if (audioMenu === 'output') {
+      setVoiceSettings({ selectedSpeakerId: deviceId });
+    }
+    setAudioMenu(null);
+  };
+
   return (
     <>
       <div className="relative h-14 bg-zinc-950 flex items-center px-2 gap-1.5 shrink-0 border-t border-zinc-900/50">
+        {audioMenu && (
+          <div
+            ref={audioMenuRef}
+            className={clsx(
+              'absolute right-2 w-64 bg-zinc-900 border border-zinc-700/90 rounded-xl shadow-2xl z-50 overflow-hidden',
+              menuPlacement === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2'
+            )}
+          >
+            <div className="px-3 py-2 border-b border-zinc-800 bg-zinc-950/60 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 truncate">
+                {audioMenu === 'input'
+                  ? t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")
+                  : t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')}
+              </span>
+              {isLoadingDevices && (
+                <Loader2 className="w-3.5 h-3.5 text-zinc-400 animate-spin shrink-0" />
+              )}
+            </div>
+
+            <div className="max-h-56 overflow-y-auto custom-scrollbar p-1.5 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => handleSelectDevice('')}
+                className={clsx(
+                  'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors',
+                  !selectedDeviceId
+                    ? 'bg-indigo-500/20 text-indigo-200 font-medium'
+                    : 'text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100'
+                )}
+              >
+                <span className="truncate">
+                  {t('settings.voiceVideo.default', 'Par défaut')}
+                </span>
+                {!selectedDeviceId && (
+                  <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                )}
+              </button>
+
+              {activeDeviceList.map((device, index) => {
+                const isSelected = selectedDeviceId === device.deviceId;
+                const fallbackLabel =
+                  audioMenu === 'input'
+                    ? `${t('settings.voiceVideo.inputDevice', 'Microphone')} ${index + 1}`
+                    : `${t('settings.voiceVideo.outputDevice', 'Haut-parleur')} ${index + 1}`;
+                const label = device.label?.trim() || fallbackLabel;
+                return (
+                  <button
+                    key={device.deviceId}
+                    type="button"
+                    onClick={() => handleSelectDevice(device.deviceId)}
+                    className={clsx(
+                      'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors',
+                      isSelected
+                        ? 'bg-indigo-500/20 text-indigo-200 font-medium'
+                        : 'text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100'
+                    )}
+                    title={label}
+                  >
+                    <span className="truncate">{label}</span>
+                    {isSelected && (
+                      <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+
+              {!isLoadingDevices && activeDeviceList.length === 0 && (
+                <div className="px-2.5 py-2 text-[11px] text-zinc-500">
+                  {t('voice.noDevicesFound', 'Aucun autre périphérique détecté')}
+                </div>
+              )}
+            </div>
+
+            <div className="p-1.5 border-t border-zinc-800 bg-zinc-950/30">
+              <button
+                type="button"
+                onClick={() => {
+                  setAudioMenu(null);
+                  setSettingsInitialTab('voice');
+                  setIsSettingsOpen(true);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-colors"
+              >
+                <Settings className="w-3.5 h-3.5 text-zinc-400" />
+                <span>{t('settings.voiceVideo.title', 'Paramètres vocaux')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {isQuickMenuOpen && (
           <div
             ref={quickMenuRef}
@@ -393,6 +577,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                 type="button"
                 onClick={() => {
                   setIsQuickMenuOpen(false);
+                  setSettingsInitialTab('account');
                   setIsSettingsOpen(true);
                 }}
                 className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-colors"
@@ -409,7 +594,10 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
         {/* Clickable profile info block -> Quick Status/Profile Menu */}
         <div
           ref={triggerRef}
-          onClick={() => setIsQuickMenuOpen((prev) => !prev)}
+          onClick={() => {
+            setAudioMenu(null);
+            setIsQuickMenuOpen((prev) => !prev);
+          }}
           className={clsx(
             'flex items-center gap-2 flex-1 min-w-0 rounded-lg px-1.5 py-1 cursor-pointer transition-colors group',
             isQuickMenuOpen ? 'bg-zinc-800/90' : 'hover:bg-zinc-900'
@@ -484,62 +672,119 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={toggleMute}
-            disabled={isAfk}
-            className={clsx(
-              'p-1.5 rounded-md transition-colors',
-              isVoiceMuted || isDeafened
-                ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
-                : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
-              isAfk && 'opacity-50 cursor-not-allowed'
-            )}
-            title={
-              isAfk
-                ? t('voice.afkRestricted', 'Restreint dans le salon AFK')
-                : isVoiceMuted || isDeafened
-                ? t('voice.unmute', 'Réactiver le micro')
-                : t('voice.mute', 'Couper le micro')
-            }
-          >
-            {isVoiceMuted || isDeafened ? (
-              <MicOff className="w-4 h-4" />
-            ) : (
-              <Mic className="w-4 h-4" />
-            )}
-          </button>
+          <div ref={audioControlsRef} className="flex items-center gap-0.5 shrink-0">
+            <div className="inline-flex items-center rounded-md">
+              <button
+                type="button"
+                onClick={toggleMute}
+                disabled={isAfk}
+                className={clsx(
+                  'p-1.5 rounded-l-md transition-colors',
+                  isVoiceMuted || isDeafened
+                    ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
+                  isAfk && 'opacity-50 cursor-not-allowed'
+                )}
+                title={
+                  isAfk
+                    ? t('voice.afkRestricted', 'Restreint dans le salon AFK')
+                    : isVoiceMuted || isDeafened
+                    ? t('voice.unmute', 'Réactiver le micro')
+                    : t('voice.mute', 'Couper le micro')
+                }
+              >
+                {isVoiceMuted || isDeafened ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleAudioMenu('input');
+                }}
+                className={clsx(
+                  'px-0.5 py-1.5 rounded-r-md transition-colors flex items-center justify-center',
+                  audioMenu === 'input'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : isVoiceMuted || isDeafened
+                    ? 'bg-red-500/10 text-red-400/80 hover:bg-red-500/20 hover:text-red-300'
+                    : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800'
+                )}
+                title={t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")}
+                aria-label={t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")}
+              >
+                <AudioChevron
+                  className={clsx(
+                    'w-3 h-3 transition-transform',
+                    audioMenu === 'input' && 'rotate-180'
+                  )}
+                />
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={toggleDeafen}
-            disabled={isAfk}
-            className={clsx(
-              'p-1.5 rounded-md transition-colors',
-              isDeafened
-                ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
-                : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
-              isAfk && 'opacity-50 cursor-not-allowed'
-            )}
-            title={
-              isAfk
-                ? t('voice.afkRestricted', 'Restreint dans le salon AFK')
-                : isDeafened
-                ? t('voice.undeafen', 'Quitter la sourdine')
-                : t('voice.deafen', 'Activer la sourdine')
-            }
-          >
-            {isDeafened ? (
-              <HeadphoneOff className="w-4 h-4" />
-            ) : (
-              <Headphones className="w-4 h-4" />
-            )}
-          </button>
+            <div className="inline-flex items-center rounded-md">
+              <button
+                type="button"
+                onClick={toggleDeafen}
+                disabled={isAfk}
+                className={clsx(
+                  'p-1.5 rounded-l-md transition-colors',
+                  isDeafened
+                    ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
+                  isAfk && 'opacity-50 cursor-not-allowed'
+                )}
+                title={
+                  isAfk
+                    ? t('voice.afkRestricted', 'Restreint dans le salon AFK')
+                    : isDeafened
+                    ? t('voice.undeafen', 'Quitter la sourdine')
+                    : t('voice.deafen', 'Activer la sourdine')
+                }
+              >
+                {isDeafened ? (
+                  <HeadphoneOff className="w-4 h-4" />
+                ) : (
+                  <Headphones className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleAudioMenu('output');
+                }}
+                className={clsx(
+                  'px-0.5 py-1.5 rounded-r-md transition-colors flex items-center justify-center',
+                  audioMenu === 'output'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : isDeafened
+                    ? 'bg-red-500/10 text-red-400/80 hover:bg-red-500/20 hover:text-red-300'
+                    : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800'
+                )}
+                title={t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')}
+                aria-label={t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')}
+              >
+                <AudioChevron
+                  className={clsx(
+                    'w-3 h-3 transition-transform',
+                    audioMenu === 'output' && 'rotate-180'
+                  )}
+                />
+              </button>
+            </div>
+          </div>
 
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              setAudioMenu(null);
+              setIsQuickMenuOpen(false);
+              setSettingsInitialTab('account');
               setIsSettingsOpen(true);
             }}
             className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-400 hover:text-zinc-100 transition-colors"
@@ -553,6 +798,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
       <UserSettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        initialTab={settingsInitialTab}
       />
       <InstanceSettingsModal
         isOpen={isInstanceSettingsOpen}

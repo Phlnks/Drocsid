@@ -9,6 +9,7 @@ import socket from '../../lib/socket';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import PromptModal from './PromptModal';
+import ConfirmModal from './ConfirmModal';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { markDmAsRead } from '../../lib/markAsRead';
 
@@ -31,6 +32,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
   const [serverRoles, setServerRoles] = useState<any[]>([]);
   const [serverInfo, setServerInfo] = useState<any>(null);
   const [showUsernamePrompt, setShowUsernamePrompt] = useState(false);
+  const [showBanConfirm, setShowBanConfirm] = useState(false);
   const [isUpdatingUsername, setIsUpdatingUsername] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   
@@ -90,11 +92,11 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
     fetchData();
   }, [userId, serverId, user?.id]);
 
-  useEscapeKey(!showUsernamePrompt, onClose, 70);
+  useEscapeKey(!(showUsernamePrompt || showBanConfirm), onClose, 70);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (showUsernamePrompt) return;
+      if (showUsernamePrompt || showBanConfirm) return;
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -104,7 +106,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [onClose, showUsernamePrompt]);
+  }, [onClose, showUsernamePrompt, showBanConfirm]);
 
 
   useEffect(() => {
@@ -166,9 +168,13 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
     }
   };
 
-  const handleBan = async () => {
+  const handleBan = () => {
     if (!serverId || !userId) return;
-    if (!window.confirm(t('modals.userContextMenu.banConfirm', { username }))) return;
+    setShowBanConfirm(true);
+  };
+
+  const executeBan = async () => {
+    if (!serverId || !userId) return;
     onClose();
 
     try {
@@ -349,7 +355,7 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
         ref={menuRef}
         className={clsx(
           "fixed z-[9999] bg-zinc-950 border border-zinc-800 rounded-md shadow-2xl py-1 w-[200px] animate-in fade-in zoom-in duration-100",
-          showUsernamePrompt && "opacity-0 pointer-events-none"
+          (showUsernamePrompt || showBanConfirm) && "opacity-0 pointer-events-none"
         )}
         style={{ left: x, top: y }}
       >
@@ -515,6 +521,16 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
         inputLabel={t('modals.userContextMenu.newUsername', 'Nouveau username')}
         placeholder={username}
         submitText={isUpdatingUsername ? t('common.saving') : t('common.save')}
+      />
+
+      <ConfirmModal
+        isOpen={showBanConfirm}
+        onClose={() => setShowBanConfirm(false)}
+        onConfirm={executeBan}
+        title={t('modals.userContextMenu.ban')}
+        description={t('modals.userContextMenu.banConfirm', { username })}
+        confirmText={t('modals.userContextMenu.ban')}
+        danger
       />
     </>,
     document.body

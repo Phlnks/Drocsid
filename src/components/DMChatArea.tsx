@@ -18,11 +18,13 @@ import AddFriendsToDMModal from './ui/AddFriendsToDMModal';
 import DMMessageRow from './DMMessageRow';
 import VoiceParticipants from './VoiceParticipants';
 import ImageModal from './ui/ImageModal';
+import FilePreviewModal from './ui/FilePreviewModal';
 import PinnedMessagesPopover from './PinnedMessagesPopover';
 import { playMessageSound, playConnectSound } from '../lib/sounds';
 import socket from '../lib/socket';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { retryOptimisticMessage } from '../lib/sendMessage';
+import type { PreviewableFileInfo } from '../lib/downloadFile';
 
 export default function DMChatArea() {
   const { t, i18n } = useTranslation();
@@ -156,6 +158,7 @@ export default function DMChatArea() {
   }, [showScrollButton]);
 
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewableFileInfo | null>(null);
   const [lastReadTimestamp, setLastReadTimestamp] = useState<number | null>(null);
   const [unreadBannerDismissed, setUnreadBannerDismissed] = useState(false);
   const [manualUnreadMessageId, setManualUnreadMessageId] = useState<string | null>(null);
@@ -1529,6 +1532,7 @@ export default function DMChatArea() {
                   onEditCancel={handleEditCancel}
                   onDelete={handleDelete}
                   onPreviewImage={setPreviewImage}
+                  onPreviewFile={setPreviewFile}
                   onRetryOptimistic={handleRetryOptimistic}
                   onRemoveOptimistic={handleRemoveOptimistic}
                   onTouchStartMessage={handleTouchStartMessage}
@@ -1646,6 +1650,11 @@ export default function DMChatArea() {
           onClose={() => setPreviewImage(null)} 
         />
       )}
+
+      <FilePreviewModal
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
+      />
     </div>
   );
 }

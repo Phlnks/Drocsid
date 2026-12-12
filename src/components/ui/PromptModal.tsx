@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 
 interface Props {
@@ -10,7 +11,10 @@ interface Props {
   description?: string;
   inputLabel: string;
   placeholder?: string;
+  defaultValue?: string;
+  inputType?: 'text' | 'password';
   submitText?: string;
+  cancelText?: string;
 }
 
 export default function PromptModal({ 
@@ -21,13 +25,17 @@ export default function PromptModal({
   description, 
   inputLabel, 
   placeholder, 
-  submitText = 'Create' 
+  defaultValue = '',
+  inputType = 'text',
+  submitText = 'Create',
+  cancelText,
 }: Props) {
-  const [value, setValue] = useState('');
+  const { t } = useTranslation();
+  const [value, setValue] = useState(defaultValue);
 
   useEffect(() => {
-    if (isOpen) setValue('');
-  }, [isOpen]);
+    if (isOpen) setValue(defaultValue);
+  }, [isOpen, defaultValue]);
 
   useEscapeKey(isOpen, onClose, 80);
 
@@ -42,11 +50,11 @@ export default function PromptModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[90] p-4">
       <div className="bg-zinc-800 rounded-xl w-full max-w-md p-6 shadow-xl border border-zinc-700">
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-bold text-zinc-100">{title}</h2>
-          <button onClick={onClose} className="text-zinc-400 hover:text-zinc-100">
+          <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-100">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -57,7 +65,7 @@ export default function PromptModal({
               {inputLabel}
             </label>
             <input
-              type="text"
+              type={inputType}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               className="w-full bg-zinc-900 border border-zinc-950 rounded p-2 text-zinc-100 focus:outline-none focus:border-indigo-500"
@@ -67,7 +75,7 @@ export default function PromptModal({
           </div>
           <div className="flex justify-end gap-3 mt-6">
             <button type="button" onClick={onClose} className="px-4 py-2 text-zinc-300 hover:underline">
-              Cancel
+              {cancelText || t('common.cancel', 'Annuler')}
             </button>
             <button type="submit" disabled={!value.trim()} className="bg-indigo-500 hover:bg-indigo-600 text-white px-4 py-2 rounded font-medium disabled:opacity-50 disabled:cursor-not-allowed">
               {submitText}

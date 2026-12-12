@@ -35,26 +35,29 @@ import { createVoiceActivityMeter } from "../../lib/audio/voiceActivity";
 import { APP_VERSION } from "../../version";
 import { useEscapeKey } from "../../lib/useEscapeKey";
 
+type SettingsTab =
+  | "voice"
+  | "account"
+  | "appearance"
+  | "notifications"
+  | "keybinds"
+  | "language"
+  | "application"
+  | "about";
+
 interface UserSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: SettingsTab;
 }
 
 export default function UserSettingsModal({
   isOpen,
   onClose,
+  initialTab = "account",
 }: UserSettingsModalProps) {
   const { t, i18n } = useTranslation();
-  const [activeTab, setActiveTab] = useState<
-    | "voice"
-    | "account"
-    | "appearance"
-    | "notifications"
-    | "keybinds"
-    | "language"
-    | "application"
-    | "about"
-  >("account");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const {
     voiceSettings,
     setVoiceSettings,
@@ -185,6 +188,12 @@ export default function UserSettingsModal({
       };
     }
   }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   useEffect(() => {
     if (isOpen && user) {

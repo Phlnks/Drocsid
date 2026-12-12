@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { getFreshAccessToken } from '../../supabase';
 import { useInstanceStore } from '../../store/instanceStore';
+import { downloadFile } from '../../lib/downloadFile';
 
 interface ImageInfo {
   url: string;
@@ -131,70 +132,7 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
     e.preventDefault();
     if (!currentImage) return;
     const fileName = currentImage.name || currentImage.url.split('/').pop()?.split('?')[0] || 'image.png';
-    
-    // Check if running in Electron environment
-    const electron = (window as any).electron;
-    if (electron && typeof electron.downloadFile === 'function') {
-      try {
-        const result = await electron.downloadFile({ url: currentImage.url, fileName });
-        if (result && !result.ok && !result.canceled) {
-          console.error('Electron download failed:', result.error);
-        }
-      } catch (err) {
-        console.error('Electron download IPC error:', err);
-      }
-      return;
-    }
-
-    try {
-      const accessToken = await getFreshAccessToken();
-      let baseUrl = useInstanceStore.getState().getCurrentInstance()?.socketUrl || window.location.origin;
-      if (baseUrl.includes('file://') || baseUrl.includes('drocsid://')) {
-        baseUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
-      }
-      baseUrl = baseUrl.replace(/\/+$/, '');
-
-      const downloadUrl = `${baseUrl}/api/download?url=${encodeURIComponent(currentImage.url)}&name=${encodeURIComponent(fileName)}`;
-      let response = await fetch(downloadUrl, {
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-      });
-      if (response.status === 401) {
-        const refreshedToken = await getFreshAccessToken(true);
-        if (refreshedToken) {
-          response = await fetch(downloadUrl, {
-            headers: { Authorization: `Bearer ${refreshedToken}` },
-          });
-        }
-      }
-      if (!response.ok) throw new Error('Network response was not ok');
-      const blob = await response.blob();
-      const blobUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      console.warn('Proxy download failed, trying direct download link as fallback:', err);
-      try {
-        const parsed = new URL(currentImage.url, window.location.origin);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          return;
-        }
-        const link = document.createElement('a');
-        link.href = parsed.toString();
-        link.download = fileName;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      } catch (fallbackErr) {
-        console.error('All download attempts failed:', fallbackErr);
-      }
-    }
+    await downloadFile(currentImage.url, fileName);
   };
 
   if (!currentImage) return null;

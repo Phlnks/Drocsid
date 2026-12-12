@@ -18,7 +18,6 @@ export default function FocusedScreenShare() {
     setViewingScreenShares,
     streamVolume,
     isStreamVolumeMuted,
-    isDeafened,
     setStreamVolume,
     setIsStreamVolumeMuted,
     isStreamChatOpen,
@@ -203,7 +202,7 @@ export default function FocusedScreenShare() {
           showVolumeControls={!isOwnStream}
           forceHasAudio={hasSeparateRemoteAudio}
           externalVolume={streamVolume}
-          externalMuted={isStreamVolumeMuted || isDeafened}
+          externalMuted={isStreamVolumeMuted}
           onVolumeChange={setStreamVolume}
           onToggleMuted={() => setIsStreamVolumeMuted(!isStreamVolumeMuted)}
           controlsMode="always"

@@ -37,6 +37,9 @@ export default function VideoPlayer({
 
   const effectiveMuted = typeof externalMuted === 'boolean' ? externalMuted : internalMuted;
   const effectiveVolume = typeof externalVolume === 'number' ? externalVolume : internalVolume;
+  const actualVideoMuted = Boolean(muted || effectiveMuted);
+  const actualVideoMutedRef = useRef(actualVideoMuted);
+  actualVideoMutedRef.current = actualVideoMuted;
   const shouldShowAudioUi = showVolumeControls && !muted && (hasAudio || forceHasAudio);
   const controlsVisible = controlsMode === 'always' ? true : showControls;
 
@@ -87,8 +90,8 @@ export default function VideoPlayer({
   useEffect(() => {
     if (!videoRef.current) return;
     videoRef.current.volume = Math.max(0, Math.min(1, effectiveVolume));
-    videoRef.current.muted = muted;
-  }, [effectiveVolume, muted]);
+    videoRef.current.muted = actualVideoMuted;
+  }, [effectiveVolume, actualVideoMuted]);
 
   // Bind stream — NE dépend PAS du volume pour éviter les rebinds
   useEffect(() => {
@@ -160,7 +163,7 @@ export default function VideoPlayer({
 
     video.autoplay = true;
     video.playsInline = true;
-    video.muted = muted;
+    video.muted = actualVideoMutedRef.current;
     video.volume = Math.max(0, Math.min(1, typeof externalVolume === 'number' ? externalVolume : 1));
 
     const videoTrack = stream.getVideoTracks()[0];
@@ -243,7 +246,7 @@ export default function VideoPlayer({
         ref={videoRef}
         autoPlay
         playsInline
-        muted={muted}
+        muted={actualVideoMuted}
         className="w-full h-full object-contain"
       />
 
@@ -287,6 +290,9 @@ export default function VideoPlayer({
                   const val = parseFloat(e.target.value);
                   if (onVolumeChange) {
                     onVolumeChange(val);
+                    if (val > 0 && effectiveMuted && onToggleMuted) {
+                      onToggleMuted();
+                    }
                   } else {
                     setInternalVolume(val);
                     if (val > 0 && internalMuted) setInternalMuted(false);
