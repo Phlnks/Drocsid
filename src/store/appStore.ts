@@ -20,7 +20,18 @@ function participantsSig(arr: any[] | undefined): string {
     .join('|');
 }
 
-const isTechnicalParticipant = (id?: string) => !!id && id.endsWith('-appaudio');
+const isTechnicalParticipant = (
+  participantOrId?: string | { id?: string; isAppAudioPublisher?: boolean }
+) => {
+  if (!participantOrId) return false;
+  if (typeof participantOrId === 'string') {
+    return participantOrId.endsWith('-appaudio');
+  }
+  return (
+    (typeof participantOrId.id === 'string' && participantOrId.id.endsWith('-appaudio')) ||
+    Boolean(participantOrId.isAppAudioPublisher)
+  );
+};
 
 interface VoiceSettings {
   echoCancellation: boolean;
@@ -575,12 +586,24 @@ export const useAppStore = create<AppState>((set) => ({
   }),
   setOnlineUserIds: (ids: string[]) => set({ onlineUserIds: ids }),
   setVoiceParticipants: (channelId: string, participants: any[]) => set((state) => {
-  const sanitized = participants.filter(p => !isTechnicalParticipant(p.id));
+  const sanitizedMap = new Map<string, any>();
+  for (const p of participants || []) {
+    if (!p || !p.id || isTechnicalParticipant(p)) continue;
+    const prev = sanitizedMap.get(p.id);
+    if (!prev) {
+      sanitizedMap.set(p.id, p);
+    } else {
+      sanitizedMap.set(p.id, {
+        ...prev,
+        ...p,
+        isStreaming: Boolean(prev.isStreaming || p.isStreaming),
+        isMuted: Boolean(p.isMuted ?? prev.isMuted),
+        isDeafened: Boolean(p.isDeafened ?? prev.isDeafened),
+      });
+    }
+  }
   const current = state.voiceParticipants[channelId];
-  
-  const finalParticipants = sanitized;
-  const socketIds = new Set(sanitized.map(p => p.id));
-  const missingLiveKitUsers = Array.from(state.livekitParticipantIdentities).filter(id => !socketIds.has(id));
+  const finalParticipants = Array.from(sanitizedMap.values());
 
   if (participantsSig(current) === participantsSig(finalParticipants)) return state;
 
@@ -631,15 +654,24 @@ export const useAppStore = create<AppState>((set) => ({
     return { joinedServerIds: ids };
   }),
   syncVoiceParticipantsWithLiveKit: (channelId, identities) => set((state) => {
-    const cleanIdentities = identities.filter(id => !isTechnicalParticipant(id));
-	const current = state.voiceParticipants[channelId] || [];
+    const cleanIdentities = Array.from(
+      new Set(identities.filter(id => !!id && !isTechnicalParticipant(id)))
+    );
+    const current = state.voiceParticipants[channelId] || [];
     const activeIds = new Set(cleanIdentities);
     
-    // 1. Filter out participants who are definitely not in LiveKit anymore
-    const filtered = current.filter(p => activeIds.has(p.id));
+    // 1. Filter out participants who are technical, duplicated, or definitely not in LiveKit anymore
+    const existingIds = new Set<string>();
+    const filtered: VoiceParticipant[] = [];
+    for (const p of current) {
+      if (!p?.id || isTechnicalParticipant(p) || !activeIds.has(p.id) || existingIds.has(p.id)) {
+        continue;
+      }
+      existingIds.add(p.id);
+      filtered.push(p);
+    }
     
     // 2. Identify missing participants
-    const existingIds = new Set(filtered.map(p => p.id));
     const missingIds = cleanIdentities.filter(id => !existingIds.has(id));
     
     // Update the "Truth" set

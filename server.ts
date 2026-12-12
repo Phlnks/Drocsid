@@ -1426,6 +1426,18 @@ async function startServer() {
         const identity = event.participant?.identity;
         if (!identity) return res.status(200).send();
 
+        let metadataObj: Record<string, any> = {};
+        try {
+          if (event.participant?.metadata) {
+            metadataObj = JSON.parse(event.participant.metadata);
+          }
+        } catch(e) {}
+
+        // Participant technique dédié à la capture audio d'application (ne doit jamais apparaître dans voiceRooms)
+        if (identity.endsWith("-appaudio") || metadataObj?.isAppAudioPublisher) {
+          return res.status(200).send();
+        }
+
         // Si ce participant était présent dans d'autres salons vocaux, on le nettoie immédiatement
         voiceRooms.forEach((participantsMap, otherRoom) => {
           if (otherRoom !== roomName && participantsMap.has(identity)) {
@@ -1439,23 +1451,15 @@ async function startServer() {
             }
           }
         });
-
-        let metadataObj = {};
-        try {
-          if (event.participant?.metadata) {
-            metadataObj = JSON.parse(event.participant.metadata);
-          }
-        } catch(e) {}
         
         if (!voiceRooms.has(roomName)) voiceRooms.set(roomName, new Map());
         
         const existingData = voiceRooms.get(roomName)?.get(identity) || {};
-        voiceRooms.get(roomName)?.set(identity, { id: identity, ...metadataObj, ...existingData });
+        voiceRooms.get(roomName)?.set(identity, { ...metadataObj, ...existingData, id: identity });
         updated = true;
       } else if (event.event === "participant_left") {
         const identity = event.participant?.identity;
-        if (identity) {
-          voiceRooms.get(roomName)?.delete(identity);
+        if (identity && voiceRooms.get(roomName)?.delete(identity)) {
           updated = true;
         }
       } else if (event.event === "room_finished") {

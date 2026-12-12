@@ -384,12 +384,14 @@ export default function WebRTCManager() {
 	  const syncPresenceOnly = () => {
 		if (!roomRef.current || !connectedVoiceChannelId) return;
 
-		const identities = [
-		  currentUser.id,
-		  ...Array.from(roomRef.current.remoteParticipants.values())
-			.map(p => p.identity)
-			.filter((id): id is string => !!id && !id.endsWith('-appaudio'))
-		];
+		const identities = Array.from(
+		  new Set([
+			currentUser.id,
+			...Array.from(roomRef.current.remoteParticipants.values())
+			  .map(p => p.identity)
+			  .filter((id): id is string => !!id && !id.endsWith('-appaudio'))
+		  ])
+		);
 
 		syncVoiceParticipantsWithLiveKit(connectedVoiceChannelId, identities);
 	  };
