@@ -18,7 +18,10 @@ import {
   RefreshCw,
   CheckCircle2,
   Download,
+  AlertTriangle,
+  RotateCcw,
 } from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
 import type { UpdaterStatusData } from "../../vite-env";
 import { supabase } from "../../supabase";
 import { useAppStore } from "../../store/appStore";
@@ -81,7 +84,23 @@ export default function UserSettingsModal({
     custom_status: "",
     bio: "",
   });
+  const [savedProfile, setSavedProfile] = useState<{
+    username: string;
+    avatar_url: string;
+    status: string;
+    custom_status: string;
+    bio: string;
+  }>({
+    username: "",
+    avatar_url: "",
+    status: "online",
+    custom_status: "",
+    bio: "",
+  });
   const [isSaving, setIsSaving] = useState(false);
+  const [unsavedShakeCount, setUnsavedShakeCount] = useState(0);
+  const [isUnsavedHighlighted, setIsUnsavedHighlighted] = useState(false);
+  const highlightTimerRef = useRef<number | null>(null);
   // Password change states
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -169,25 +188,37 @@ export default function UserSettingsModal({
 
   useEffect(() => {
     if (isOpen && user) {
+      setIsUnsavedHighlighted(false);
+      setUnsavedShakeCount(0);
       const fetchProfile = async () => {
-        const { data, error } = await supabase
+        const { data } = await supabase
           .from("profiles")
           .select("*")
           .eq("id", user.id)
           .maybeSingle();
         if (data) {
-          setProfile({
+          const loaded = {
             username: data.username || "",
             avatar_url: data.avatar_url || "",
             status: data.status || "online",
             custom_status: data.custom_status || "",
             bio: data.bio || "",
-          });
+          };
+          setProfile(loaded);
+          setSavedProfile(loaded);
         }
       };
       fetchProfile();
     }
   }, [isOpen, user]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -337,6 +368,47 @@ export default function UserSettingsModal({
     setTheme("custom");
   };
 
+  const hasUnsavedProfileChanges =
+    profile.username !== savedProfile.username ||
+    profile.avatar_url !== savedProfile.avatar_url ||
+    profile.status !== savedProfile.status ||
+    profile.custom_status !== savedProfile.custom_status ||
+    profile.bio !== savedProfile.bio;
+
+  const triggerUnsavedWarning = () => {
+    setUnsavedShakeCount((c) => c + 1);
+    setIsUnsavedHighlighted(true);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setIsUnsavedHighlighted(false);
+    }, 1500);
+  };
+
+  const attemptClose = () => {
+    if (hasUnsavedProfileChanges) {
+      triggerUnsavedWarning();
+      return;
+    }
+    onClose();
+  };
+
+  const attemptTabChange = (nextTab: typeof activeTab) => {
+    if (nextTab === activeTab) return;
+    if (hasUnsavedProfileChanges) {
+      triggerUnsavedWarning();
+      return;
+    }
+    setActiveTab(nextTab);
+  };
+
+  const handleResetProfile = () => {
+    setProfile({ ...savedProfile });
+    setShowEmojiPicker(false);
+    setIsUnsavedHighlighted(false);
+  };
+
   useEscapeKey(
     isOpen && !isPromptOpen,
     () => {
@@ -344,7 +416,7 @@ export default function UserSettingsModal({
         setShowEmojiPicker(false);
         return;
       }
-      onClose();
+      attemptClose();
     },
     50
   );
@@ -417,6 +489,14 @@ export default function UserSettingsModal({
 
       if (error) throw error;
 
+      const savedSnapshot = { ...profile };
+      setSavedProfile(savedSnapshot);
+      setIsUnsavedHighlighted(false);
+      useAuthStore.getState().setCurrentUserProfile((prev: any) =>
+        prev ? { ...prev, ...savedSnapshot } : { id: user.id, ...savedSnapshot }
+      );
+      useAppStore.getState().setGlobalProfile({ id: user.id, ...savedSnapshot });
+
       addNotification(t("common.profileUpdated"), "success");
     } catch (error: any) {
       console.error("Error updating profile:", error);
@@ -473,7 +553,7 @@ export default function UserSettingsModal({
     <div 
       id="user-settings-overlay"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-0 md:p-4"
-      onClick={onClose}
+      onClick={attemptClose}
     >
       <div 
         id="user-settings-modal"
@@ -487,7 +567,7 @@ export default function UserSettingsModal({
           </div>
 
           <button
-            onClick={() => setActiveTab("account")}
+            onClick={() => attemptTabChange("account")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "account"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -499,7 +579,7 @@ export default function UserSettingsModal({
           </button>
 
           <button
-            onClick={() => setActiveTab("appearance")}
+            onClick={() => attemptTabChange("appearance")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "appearance"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -515,7 +595,7 @@ export default function UserSettingsModal({
           </div>
 
           <button
-            onClick={() => setActiveTab("voice")}
+            onClick={() => attemptTabChange("voice")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "voice"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -527,7 +607,7 @@ export default function UserSettingsModal({
           </button>
 
           <button
-            onClick={() => setActiveTab("notifications")}
+            onClick={() => attemptTabChange("notifications")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "notifications"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -539,7 +619,7 @@ export default function UserSettingsModal({
           </button>
 
           <button
-            onClick={() => setActiveTab("application")}
+            onClick={() => attemptTabChange("application")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "application"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -551,7 +631,7 @@ export default function UserSettingsModal({
           </button>
 
           <button
-            onClick={() => setActiveTab("language")}
+            onClick={() => attemptTabChange("language")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "language"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -565,7 +645,7 @@ export default function UserSettingsModal({
           </button>
 
           <button
-            onClick={() => setActiveTab("keybinds")}
+            onClick={() => attemptTabChange("keybinds")}
             className={`hidden md:flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "keybinds"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -577,7 +657,7 @@ export default function UserSettingsModal({
           </button>
 
           <button
-            onClick={() => setActiveTab("about")}
+            onClick={() => attemptTabChange("about")}
             className={`flex items-center gap-2 md:gap-3 px-3 py-2 rounded-md transition-colors whitespace-nowrap ${
               activeTab === "about"
                 ? "bg-zinc-700/50 text-zinc-100"
@@ -607,7 +687,7 @@ export default function UserSettingsModal({
         {/* Content */}
         <div className="flex-1 flex flex-col bg-zinc-800 relative min-h-0">
           <button
-            onClick={onClose}
+            onClick={attemptClose}
             className="absolute top-4 right-4 md:top-6 md:right-6 p-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 rounded-full transition-colors flex flex-col items-center gap-1 z-10 bg-zinc-800/80 md:bg-transparent"
           >
             <X className="w-5 h-5" />
@@ -616,7 +696,7 @@ export default function UserSettingsModal({
             </span>
           </button>
 
-          <div className="flex-1 overflow-y-auto pt-6 pl-6 pb-6 pr-16 md:pt-10 md:pl-10 md:pb-10 md:pr-24 custom-scrollbar">
+          <div className={`flex-1 overflow-y-auto pt-6 pl-6 pr-16 md:pt-10 md:pl-10 md:pr-24 custom-scrollbar ${hasUnsavedProfileChanges ? 'pb-28 md:pb-28' : 'pb-6 md:pb-10'}`}>
             {activeTab === "voice" && (
               <div className="max-w-xl">
                 <h2 className="text-xl font-bold text-zinc-100 mb-6">
@@ -2518,6 +2598,71 @@ export default function UserSettingsModal({
               </div>
             )}
           </div>
+
+          <AnimatePresence>
+            {hasUnsavedProfileChanges && (
+              <motion.div
+                initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 24, scale: 0.98 }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+                className="absolute bottom-4 left-4 right-4 md:left-8 md:right-8 z-30 pointer-events-none flex justify-center"
+              >
+                <motion.div
+                  key={`unsaved-shake-${unsavedShakeCount}`}
+                  animate={
+                    unsavedShakeCount > 0
+                      ? { x: [0, -8, 8, -6, 6, -3, 3, 0] }
+                      : undefined
+                  }
+                  transition={{ duration: 0.36 }}
+                  className={`pointer-events-auto w-full max-w-2xl rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3 transition-colors duration-200 ${
+                    isUnsavedHighlighted
+                      ? "bg-red-950/95 border-red-500/80"
+                      : "bg-zinc-900/95 border-zinc-700/80"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 ${
+                        isUnsavedHighlighted ? "text-red-400" : "text-amber-400"
+                      }`}
+                    />
+                    <span className="text-xs sm:text-sm font-medium text-zinc-100 truncate">
+                      {t(
+                        "modals.userSettings.unsavedChanges",
+                        "Modifications non enregistrées"
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 ml-auto shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleResetProfile}
+                      disabled={isSaving}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium text-zinc-300 hover:text-white hover:bg-zinc-800 transition-colors disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {t("common.reset", "Réinitialiser")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveProfile}
+                      disabled={isSaving}
+                      className="flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shadow-sm disabled:opacity-50"
+                    >
+                      {isSaving && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      {isSaving
+                        ? t("modals.userSettings.saving", "Enregistrement...")
+                        : t("common.save", "Enregistrer")}
+                    </button>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 

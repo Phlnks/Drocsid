@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
-import { PhoneOff, Mic, MicOff, SignalHigh, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, AudioLines } from 'lucide-react';
+import { PhoneOff, Mic, MicOff, SignalHigh, SignalMedium, SignalLow, SignalZero, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, AudioLines } from 'lucide-react';
 import { playDisconnectSound, playMuteSound, playUnmuteSound, playDeafenSound, playUndeafenSound, playScreenShareStartSound, playScreenShareStopSound } from '../lib/sounds';
 import clsx from 'clsx';
 import ScreenSharePickerModal from './ui/ScreenSharePickerModal';
@@ -46,6 +46,7 @@ export default function VoicePanel() {
     setScreenShareHasAudio,
     voiceSettings,
     setVoiceSettings,
+    voiceNetworkStats,
   } = useAppStore();
 
   const [channelName, setChannelName] = useState('Voice Channel');
@@ -595,6 +596,80 @@ export default function VoicePanel() {
 
   const shareStatusMeta = getShareStatusMeta();
 
+  const getNetworkMeta = () => {
+    const { pingMs, packetLossPct, quality } = voiceNetworkStats;
+
+    const isLost = quality === 'lost';
+    const isPoor =
+      quality === 'poor' ||
+      (pingMs !== null && pingMs >= 180) ||
+      (packetLossPct !== null && packetLossPct >= 5);
+    const isMedium =
+      !isLost &&
+      !isPoor &&
+      ((quality === 'good' && pingMs !== null && pingMs >= 90) ||
+        (quality === 'unknown' && pingMs !== null && pingMs >= 90) ||
+        (packetLossPct !== null && packetLossPct >= 1.5));
+
+    if (isLost) {
+      return {
+        colorClass: 'text-red-500',
+        dotClass: 'bg-red-500',
+        Icon: SignalZero,
+        label: t('voice.networkLost', 'Connexion perdue'),
+      };
+    }
+    if (isPoor) {
+      return {
+        colorClass: 'text-red-400',
+        dotClass: 'bg-red-400',
+        Icon: SignalLow,
+        label: t('voice.networkPoor', 'Qualité faible'),
+      };
+    }
+    if (isMedium) {
+      return {
+        colorClass: 'text-amber-400',
+        dotClass: 'bg-amber-400',
+        Icon: SignalMedium,
+        label: t('voice.networkMedium', 'Qualité moyenne'),
+      };
+    }
+    if (quality === 'good') {
+      return {
+        colorClass: 'text-emerald-400',
+        dotClass: 'bg-emerald-400',
+        Icon: SignalHigh,
+        label: t('voice.networkGood', 'Bonne qualité'),
+      };
+    }
+    if (quality === 'excellent') {
+      return {
+        colorClass: 'text-emerald-500',
+        dotClass: 'bg-emerald-500',
+        Icon: SignalHigh,
+        label: t('voice.networkExcellent', 'Excellente'),
+      };
+    }
+    if (pingMs !== null) {
+      return {
+        colorClass: 'text-emerald-500',
+        dotClass: 'bg-emerald-500',
+        Icon: SignalHigh,
+        label: t('voice.networkGood', 'Bonne qualité'),
+      };
+    }
+    return {
+      colorClass: 'text-emerald-500',
+      dotClass: 'bg-zinc-400',
+      Icon: SignalHigh,
+      label: t('voice.networkMeasuring', 'Mesure en cours...'),
+    };
+  };
+
+  const networkMeta = getNetworkMeta();
+  const NetworkIcon = networkMeta.Icon;
+
   return (
     <div className="bg-zinc-950 border-t border-zinc-800 p-2 flex flex-col gap-2 shrink-0 relative">
       {/* Vidéo cachée keep-alive */}
@@ -606,15 +681,47 @@ export default function VoicePanel() {
 
       <div className="hidden md:flex items-center justify-between px-2">
         <div
-          className={clsx("flex items-center gap-2 text-emerald-500", isCall && "cursor-pointer hover:opacity-80 transition-opacity")}
+          className={clsx("relative group/net flex items-center gap-2", networkMeta.colorClass, isCall && "cursor-pointer hover:opacity-80 transition-opacity")}
           onClick={handlePanelClick}
         >
-          <SignalHigh className="w-4 h-4" />
+          <NetworkIcon className="w-4 h-4 shrink-0" />
           <div className="flex flex-col">
             <span className="text-xs font-bold">
               {isCall ? t('voice.inCall', { duration: formatDuration(callDuration) }) : t('voice.voiceConnected')}
             </span>
             <span className="text-[10px] text-zinc-400 truncate max-w-[120px]">{displayChannelName}</span>
+          </div>
+
+          {/* Infobulle réseau LiveKit au survol */}
+          <div
+            role="tooltip"
+            className="pointer-events-none opacity-0 invisible group-hover/net:opacity-100 group-hover/net:visible transition-all duration-150 absolute bottom-full left-0 mb-2 w-52 rounded-lg bg-zinc-900 border border-zinc-700/80 shadow-2xl p-2.5 z-50 text-zinc-100"
+          >
+            <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-zinc-800">
+              <span className="text-[11px] font-semibold text-zinc-300">
+                {t('voice.networkStats', 'Connexion vocale')}
+              </span>
+              <span className={clsx('inline-flex items-center gap-1.5 text-[11px] font-bold', networkMeta.colorClass)}>
+                <span className={clsx('w-1.5 h-1.5 rounded-full', networkMeta.dotClass)} />
+                {networkMeta.label}
+              </span>
+            </div>
+            <div className="space-y-1 text-[11px]">
+              <div className="flex items-center justify-between text-zinc-400">
+                <span>{t('voice.latency', 'Latence')}</span>
+                <span className="font-mono font-semibold text-zinc-100">
+                  {voiceNetworkStats.pingMs !== null ? `${voiceNetworkStats.pingMs} ms` : '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-zinc-400">
+                <span>{t('voice.packetLoss', 'Perte de paquets')}</span>
+                <span className="font-mono font-semibold text-zinc-100">
+                  {voiceNetworkStats.packetLossPct !== null
+                    ? `${voiceNetworkStats.packetLossPct.toFixed(1)} %`
+                    : '0.0 %'}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
         <button onClick={handleDisconnect} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 rounded-md text-red-500 transition-colors" title={t('voice.disconnect')}>

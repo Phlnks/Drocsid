@@ -9,6 +9,10 @@ import {
   X,
   Users,
   Flag,
+  Search,
+  ChevronDown,
+  ChevronRight,
+  Trash2,
 } from "lucide-react";
 import { useAppStore } from "../store/appStore";
 import { format } from "date-fns";
@@ -47,6 +51,17 @@ export default function RightSidebar({
     y: number;
   } | null>(null);
   const [localUsers, setLocalUsers] = useState<any[]>([]);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [isOfflineCollapsed, setIsOfflineCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("drocsid-offline-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [notifFilter, setNotifFilter] = useState<
+    "all" | "unread" | "mention" | "reaction"
+  >("all");
 
   const { user: currentUser } = useAuthStore();
   const {
@@ -308,6 +323,26 @@ export default function RightSidebar({
       .eq("read", false);
   };
 
+  const clearReadNotifications = async () => {
+    if (!currentUser) return;
+    setNotifications((prev) => prev.filter((n) => !n.read));
+    await supabase
+      .from("notifications")
+      .delete()
+      .eq("user_id", currentUser.id)
+      .eq("read", true);
+  };
+
+  const toggleOfflineCollapsed = () => {
+    setIsOfflineCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("drocsid-offline-collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const jumpToFriend = () => {
     setSelectedServerId(null);
     setSelectedDmId(null);
@@ -366,10 +401,24 @@ export default function RightSidebar({
     return user.status || "online";
   };
 
-  const getGroupedUsers = () => {
+  const normalizedMemberSearch = memberSearch.trim().toLowerCase();
+  const filteredUsersList = normalizedMemberSearch
+    ? users.filter((u) => {
+        const uname = (u.username || "").toLowerCase();
+        const dname = (u.display_name || "").toLowerCase();
+        const cstatus = (u.custom_status || "").toLowerCase();
+        return (
+          uname.includes(normalizedMemberSearch) ||
+          dname.includes(normalizedMemberSearch) ||
+          cstatus.includes(normalizedMemberSearch)
+        );
+      })
+    : users;
+
+  const getGroupedUsersFromList = (sourceUsers: any[]) => {
     const isOnline = (u: any) => getDisplayStatus(u) !== "offline";
-    const onlineUsers = users.filter(isOnline);
-    const offlineUsers = users.filter((u) => !isOnline(u));
+    const onlineUsers = sourceUsers.filter(isOnline);
+    const offlineUsers = sourceUsers.filter((u) => !isOnline(u));
 
     if (!selectedServerId) {
       const groups = [];
@@ -414,7 +463,7 @@ export default function RightSidebar({
 
     // Online users grouped by roles
     serverRoles.forEach((role) => {
-      const membersInRole = users
+      const membersInRole = sourceUsers
         .filter((u) => {
           const highestRole = userHighestRole.get(u.id);
           return highestRole?.id === role.id && isOnline(u);
@@ -432,7 +481,7 @@ export default function RightSidebar({
     });
 
     // Members with no role and online
-    const membersWithNoRoleOnline = users
+    const membersWithNoRoleOnline = sourceUsers
       .filter((u) => !userHighestRole.has(u.id) && isOnline(u))
       .sort((a, b) => a.username.localeCompare(b.username));
 
@@ -446,7 +495,7 @@ export default function RightSidebar({
     }
 
     // Finally, offline members
-    const offlineMembers = users
+    const offlineMembers = sourceUsers
       .filter((u) => !isOnline(u))
       .sort((a, b) => a.username.localeCompare(b.username));
 
@@ -462,7 +511,26 @@ export default function RightSidebar({
     return groups;
   };
 
-  const groupedUsers = getGroupedUsers();
+  const groupedUsers = getGroupedUsersFromList(filteredUsersList);
+
+  const classifyNotification = (notif: any) => {
+    const typeLower = notif.type?.toLowerCase();
+    const isDm =
+      typeLower === "dm" ||
+      typeLower === "message" ||
+      notif.data?.is_dm === true ||
+      (!notif.type && !notif.data?.server_id && !notif.data?.serverId);
+    const isMention = typeLower === "mention" || (!notif.type && !isDm);
+    const isReaction = typeLower === "reaction";
+    return { isMention, isReaction };
+  };
+
+  const filteredNotifications = notifications.filter((notif) => {
+    if (notifFilter === "unread") return !notif.read;
+    if (notifFilter === "mention") return classifyNotification(notif).isMention;
+    if (notifFilter === "reaction") return classifyNotification(notif).isReaction;
+    return true;
+  });
 
   const handleContextMenu = (e: React.MouseEvent, user: any) => {
     e.preventDefault();
@@ -522,82 +590,177 @@ export default function RightSidebar({
 
         <div className="flex-1 overflow-y-auto p-4 custom-scrollbar flex flex-col">
           {activeTab === "users" ? (
-            <div className="space-y-6">
-              {groupedUsers.map((group) => (
-                <div key={group.id}>
-                  <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3">
-                    {group.name}
-                  </h3>
-                  <div className="space-y-1">
-                    {group.users.map((user) => {
-                      const status = getDisplayStatus(user);
-                      return (
-                        <div
-                          key={user.id}
-                          onClick={() => setSelectedUser(user)}
-                          onContextMenu={(e) => handleContextMenu(e, user)}
-                          className={clsx(
-                            "flex items-center gap-3 p-2 rounded-md hover:bg-zinc-800/50 transition-colors cursor-pointer group",
-                            group.isOffline && "opacity-60"
-                          )}
-                        >
-                          <UserAvatar
-                            user={{
-                              username: user.username,
-                              avatar_url: user.avatar_url,
-                              status: group.isOffline ? "offline" : status,
-                            }}
-                            size="md"
-                            className={group.isOffline ? "opacity-60" : ""}
-                          />
-                          <div className="flex flex-col truncate">
-                            <span
-                              className={clsx(
-                                "text-sm font-medium truncate shrink",
-                                group.isOffline
-                                  ? "text-zinc-400"
-                                  : "text-zinc-300"
-                              )}
-                            >
-                              {user.username}
-                            </span>
-                            {user.custom_status && (
-                              <span className="text-[11px] text-zinc-400 truncate opacity-90 leading-tight">
-                                <StatusContent content={user.custom_status} />
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-              {groupedUsers.length === 0 && (
-                <div className="text-center py-10 text-zinc-500 text-sm">
-                  {t("common.noMembers")}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-4 flex-1">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-                  {t("notifications.mentionsAndNotifications")}
-                </h3>
-                {notifications.some((n) => !n.read) && (
+            <div className="space-y-4">
+              {/* Quick member filter bar */}
+              <div className="relative flex items-center bg-zinc-900/80 border border-zinc-700/80 rounded-lg px-2.5 py-1.5 focus-within:border-indigo-500 transition-colors">
+                <Search className="w-3.5 h-3.5 text-zinc-500 mr-2 shrink-0" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder={t("common.filterMembers", "Filtrer les membres...")}
+                  className="flex-1 min-w-0 bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none"
+                />
+                {memberSearch && (
                   <button
-                    onClick={markAllAsRead}
-                    className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold uppercase tracking-tight"
+                    type="button"
+                    onClick={() => setMemberSearch("")}
+                    className="text-zinc-500 hover:text-zinc-300 ml-1"
+                    title={t("common.clear", "Effacer")}
                   >
-                    {t("notifications.markAllRead")}
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
 
-              {notifications.length > 0 ? (
+              <div className="space-y-5">
+                {groupedUsers.map((group) => {
+                  const isCollapsed =
+                    group.isOffline && isOfflineCollapsed && !normalizedMemberSearch;
+
+                  return (
+                    <div key={group.id}>
+                      {group.isOffline ? (
+                        <button
+                          type="button"
+                          onClick={toggleOfflineCollapsed}
+                          className="w-full flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-zinc-200 uppercase tracking-wider mb-2 transition-colors text-left"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span className="truncate">{group.name}</span>
+                        </button>
+                      ) : (
+                        <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2.5">
+                          {group.name}
+                        </h3>
+                      )}
+
+                      {!isCollapsed && (
+                        <div className="space-y-1">
+                          {group.users.map((user) => {
+                            const status = getDisplayStatus(user);
+                            return (
+                              <div
+                                key={user.id}
+                                onClick={() => setSelectedUser(user)}
+                                onContextMenu={(e) => handleContextMenu(e, user)}
+                                className={clsx(
+                                  "flex items-center gap-3 p-2 rounded-md hover:bg-zinc-800/50 transition-colors cursor-pointer group",
+                                  group.isOffline && "opacity-60"
+                                )}
+                              >
+                                <UserAvatar
+                                  user={{
+                                    username: user.username,
+                                    avatar_url: user.avatar_url,
+                                    status: group.isOffline ? "offline" : status,
+                                  }}
+                                  size="md"
+                                  className={group.isOffline ? "opacity-60" : ""}
+                                />
+                                <div className="flex flex-col truncate">
+                                  <span
+                                    className={clsx(
+                                      "text-sm font-medium truncate shrink",
+                                      group.isOffline
+                                        ? "text-zinc-400"
+                                        : "text-zinc-300"
+                                    )}
+                                  >
+                                    {user.username}
+                                  </span>
+                                  {user.custom_status && (
+                                    <span className="text-[11px] text-zinc-400 truncate opacity-90 leading-tight">
+                                      <StatusContent content={user.custom_status} />
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {groupedUsers.length === 0 && (
+                  <div className="text-center py-10 text-zinc-500 text-sm">
+                    {normalizedMemberSearch
+                      ? t("common.noMatchingMembers", "Aucun membre correspondant.")
+                      : t("common.noMembers")}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider truncate">
+                  {t("notifications.mentionsAndNotifications")}
+                </h3>
+              </div>
+
+              {/* Filter tabs */}
+              <div className="grid grid-cols-4 gap-1 bg-zinc-900/70 p-1 rounded-lg border border-zinc-800">
+                {(
+                  [
+                    { id: "all", label: "Toutes" },
+                    { id: "unread", label: "Non lues" },
+                    { id: "mention", label: "Mentions" },
+                    { id: "reaction", label: "Réactions" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setNotifFilter(tab.id)}
+                    className={clsx(
+                      "py-1 px-1 rounded-md text-[11px] font-medium transition-colors truncate",
+                      notifFilter === tab.id
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/70"
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {(notifications.some((n) => !n.read) ||
+                notifications.some((n) => n.read)) && (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  {notifications.some((n) => !n.read) ? (
+                    <button
+                      type="button"
+                      onClick={markAllAsRead}
+                      className="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors"
+                    >
+                      {t("notifications.markAllRead")}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {notifications.some((n) => n.read) && (
+                    <button
+                      type="button"
+                      onClick={clearReadNotifications}
+                      className="inline-flex items-center gap-1 text-zinc-400 hover:text-red-400 font-medium transition-colors"
+                      title="Supprimer toutes les notifications déjà lues"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Effacer les lues</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {filteredNotifications.length > 0 ? (
                 <div className="space-y-3">
-                  {notifications.map((notif) => {
+                  {filteredNotifications.map((notif) => {
                     const typeLower = notif.type?.toLowerCase();
                     const isDm =
                       typeLower === "dm" || 

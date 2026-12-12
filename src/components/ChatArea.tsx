@@ -1366,16 +1366,16 @@ export default function ChatArea() {
           transition={{ duration: 0.2, ease: "easeOut" }}
           className="flex-1 flex flex-col min-h-0"
         >
-          <div className="h-12 border-b border-zinc-700 flex items-center justify-between px-4 shadow-sm shrink-0">
-            <div className="flex items-center">
+          <div className="h-12 border-b border-zinc-700 flex items-center justify-between gap-2 px-4 shadow-sm shrink-0">
+            <div className="flex items-center min-w-0 flex-1">
               <button 
                 onClick={() => setIsMobileNavOpen(true)}
-                className="md:hidden p-1.5 mr-2 -ml-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors"
+                className="md:hidden p-1.5 mr-2 -ml-2 shrink-0 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
               {channel?.type === 'VOICE' ? (
-                <div className="relative flex items-center">
+                <div className="relative flex items-center shrink-0">
                   <motion.button 
                     whileHover={{ scale: 1.1 }}
                     whileTap={{ scale: 0.95 }}
@@ -1422,11 +1422,11 @@ export default function ChatArea() {
                   </AnimatePresence>
                 </div>
               ) : (
-                <Hash className="w-5 h-5 text-zinc-400 mr-2" />
+                <Hash className="w-5 h-5 text-zinc-400 mr-2 shrink-0" />
               )}
-              <span className="font-semibold text-zinc-100">{channel?.name || 'Loading...'}</span>
+              <span className="font-semibold text-zinc-100 truncate">{channel?.name || 'Loading...'}</span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 md:gap-3 shrink-0">
               <SearchBar 
                 channelId={selectedChannelId!} 
                 serverId={selectedServerId!} 

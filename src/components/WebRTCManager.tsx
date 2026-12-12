@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
-import { useAppStore } from '../store/appStore';
+import { useAppStore, type VoiceNetworkQuality } from '../store/appStore';
 import { useInstanceStore } from '../store/instanceStore';
 import { playConnectSound, playDisconnectSound, playScreenShareStartSound, playMuteSound, playUnmuteSound, playDeafenSound, playUndeafenSound } from '../lib/sounds';
 import socket from '../lib/socket';
-import { Room, RoomEvent, Participant, RemoteTrackPublication, RemoteTrack, Track, LocalTrack, LocalVideoTrack, LocalAudioTrack } from 'livekit-client';
+import { Room, RoomEvent, Participant, RemoteTrackPublication, RemoteTrack, Track, LocalTrack, LocalVideoTrack, LocalAudioTrack, ConnectionQuality } from 'livekit-client';
 import { createNoiseFilterPipeline, NoiseFilterPipeline } from '../lib/audio/noiseFilter';
 import { createVoiceActivityMeter } from '../lib/audio/voiceActivity';
 
@@ -1029,6 +1029,167 @@ export default function WebRTCManager() {
     });
     roomRef.current = room;
 
+    const mapConnectionQuality = (q?: ConnectionQuality): VoiceNetworkQuality => {
+      switch (q) {
+        case ConnectionQuality.Excellent:
+          return 'excellent';
+        case ConnectionQuality.Good:
+          return 'good';
+        case ConnectionQuality.Poor:
+          return 'poor';
+        case ConnectionQuality.Lost:
+          return 'lost';
+        default:
+          return 'unknown';
+      }
+    };
+
+    let latestQuality: VoiceNetworkQuality = 'unknown';
+    let statsIntervalId: number | null = null;
+    let prevDownLost = 0;
+    let prevDownRecv = 0;
+    let prevUpLost = 0;
+    let prevUpSent = 0;
+    let hasPrevDownSample = false;
+    let hasPrevUpSample = false;
+
+    const extractStatsFromReport = (report: RTCStatsReport | null | undefined) => {
+      let rttMs: number | null = null;
+      let remoteRttMs: number | null = null;
+      let downLost = 0;
+      let downRecv = 0;
+      let hasDownAudio = false;
+      let upLost = 0;
+      let upSent = 0;
+      let hasUpAudio = false;
+      let remoteFractionLossPct: number | null = null;
+
+      if (!report) {
+        return { rttMs, remoteRttMs, downLost, downRecv, hasDownAudio, upLost, upSent, hasUpAudio, remoteFractionLossPct };
+      }
+
+      report.forEach((stat: any) => {
+        if (
+          stat.type === 'candidate-pair' &&
+          (stat.state === 'succeeded' || stat.nominated) &&
+          typeof stat.currentRoundTripTime === 'number' &&
+          Number.isFinite(stat.currentRoundTripTime)
+        ) {
+          const ms = Math.max(0, Math.round(stat.currentRoundTripTime * 1000));
+          if (rttMs === null || stat.nominated) {
+            rttMs = ms;
+          }
+        } else if (
+          stat.type === 'remote-inbound-rtp' &&
+          (stat.kind === 'audio' || stat.mediaType === 'audio')
+        ) {
+          if (typeof stat.roundTripTime === 'number' && Number.isFinite(stat.roundTripTime)) {
+            remoteRttMs = Math.max(0, Math.round(stat.roundTripTime * 1000));
+          }
+          if (typeof stat.packetsLost === 'number' && Number.isFinite(stat.packetsLost)) {
+            upLost += Math.max(0, stat.packetsLost);
+            hasUpAudio = true;
+          }
+          if (typeof stat.fractionLost === 'number' && Number.isFinite(stat.fractionLost)) {
+            remoteFractionLossPct = Math.max(0, Math.min(100, stat.fractionLost * 100));
+          }
+        } else if (
+          stat.type === 'outbound-rtp' &&
+          (stat.kind === 'audio' || stat.mediaType === 'audio') &&
+          typeof stat.packetsSent === 'number'
+        ) {
+          upSent += Math.max(0, stat.packetsSent);
+        } else if (
+          stat.type === 'inbound-rtp' &&
+          (stat.kind === 'audio' || stat.mediaType === 'audio')
+        ) {
+          hasDownAudio = true;
+          if (typeof stat.packetsLost === 'number' && Number.isFinite(stat.packetsLost)) {
+            downLost += Math.max(0, stat.packetsLost);
+          }
+          if (typeof stat.packetsReceived === 'number' && Number.isFinite(stat.packetsReceived)) {
+            downRecv += Math.max(0, stat.packetsReceived);
+          }
+        }
+      });
+
+      return { rttMs, remoteRttMs, downLost, downRecv, hasDownAudio, upLost, upSent, hasUpAudio, remoteFractionLossPct };
+    };
+
+    const pollVoiceStats = async () => {
+      if (!isMounted || room.state !== 'connected') return;
+      try {
+        const pcManager = (room.engine as any)?.pcManager;
+        const pubTransport = pcManager?.publisher;
+        const subTransport = pcManager?.subscriber;
+
+        const getTransportStats = async (transport: any): Promise<RTCStatsReport | null> => {
+          if (!transport) return null;
+          if (typeof transport.getStats === 'function') return transport.getStats();
+          if (transport.pc && typeof transport.pc.getStats === 'function') return transport.pc.getStats();
+          return null;
+        };
+
+        const [pubReport, subReport] = await Promise.all([
+          getTransportStats(pubTransport).catch(() => null),
+          getTransportStats(subTransport).catch(() => null),
+        ]);
+
+        const pubStats = extractStatsFromReport(pubReport);
+        const subStats = extractStatsFromReport(subReport);
+
+        const pingMs =
+          pubStats.rttMs ??
+          subStats.rttMs ??
+          pubStats.remoteRttMs ??
+          subStats.remoteRttMs ??
+          null;
+
+        let downLossPct: number | null = null;
+        if (subStats.hasDownAudio) {
+          if (hasPrevDownSample) {
+            const dLost = Math.max(0, subStats.downLost - prevDownLost);
+            const dRecv = Math.max(0, subStats.downRecv - prevDownRecv);
+            const total = dLost + dRecv;
+            downLossPct = total > 0 ? Math.min(100, (dLost / total) * 100) : 0;
+          }
+          prevDownLost = subStats.downLost;
+          prevDownRecv = subStats.downRecv;
+          hasPrevDownSample = true;
+        }
+
+        let upLossPct: number | null = pubStats.remoteFractionLossPct;
+        if (upLossPct === null && pubStats.hasUpAudio) {
+          if (hasPrevUpSample) {
+            const dLost = Math.max(0, pubStats.upLost - prevUpLost);
+            const dSent = Math.max(0, pubStats.upSent - prevUpSent);
+            const total = dLost + dSent;
+            upLossPct = total > 0 ? Math.min(100, (dLost / total) * 100) : 0;
+          }
+          prevUpLost = pubStats.upLost;
+          prevUpSent = pubStats.upSent;
+          hasPrevUpSample = true;
+        }
+
+        const losses = [downLossPct, upLossPct].filter((v): v is number => v !== null);
+        const rawLossPct = losses.length > 0 ? Math.max(...losses) : 0;
+        const packetLossPct = Math.round(rawLossPct * 10) / 10;
+
+        const quality =
+          latestQuality !== 'unknown'
+            ? latestQuality
+            : mapConnectionQuality(room.localParticipant?.connectionQuality);
+
+        useAppStore.getState().setVoiceNetworkStats({
+          pingMs,
+          packetLossPct,
+          quality,
+        });
+      } catch {
+        // Ignore transient WebRTC stats read errors
+      }
+    };
+
     const connectToLiveKit = async () => {     
 
       try {
@@ -1251,6 +1412,18 @@ export default function WebRTCManager() {
           console.warn('[LK 8] 🔌 ConnectionState:', state);
         });
 
+        room.on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+          if (participant.isLocal || participant.identity === currentUser.id) {
+            latestQuality = mapConnectionQuality(quality);
+            const cur = useAppStore.getState().voiceNetworkStats;
+            useAppStore.getState().setVoiceNetworkStats({
+              pingMs: cur.pingMs,
+              packetLossPct: cur.packetLossPct,
+              quality: latestQuality,
+            });
+          }
+        });
+
         room.on(RoomEvent.MediaDevicesError, (e) => {
           console.error('[LK 9] ❌ MediaDevicesError:', e.message);
         });
@@ -1336,6 +1509,15 @@ export default function WebRTCManager() {
         await room.connect(livekitUrl, token);
         console.log('[WebRTC] Connected to LiveKit Room:', connectedVoiceChannelId);        
         console.warn('[LK 1] ✅ Room connectée | state:', room.state, '| participants distants:', room.remoteParticipants.size);
+
+        if (isMounted) {
+          latestQuality = mapConnectionQuality(room.localParticipant?.connectionQuality);
+          void pollVoiceStats();
+          if (statsIntervalId !== null) window.clearInterval(statsIntervalId);
+          statsIntervalId = window.setInterval(() => {
+            void pollVoiceStats();
+          }, 2500);
+        }
         
         //await wait(300);      
 
@@ -1515,6 +1697,10 @@ export default function WebRTCManager() {
     return () => {
       console.warn('[WebRTC] 🔴 MAIN EFFECT CLEANUP — isMounted will be false');
       isMounted = false;
+      if (statsIntervalId !== null) {
+        window.clearInterval(statsIntervalId);
+        statsIntervalId = null;
+      }
       window.removeEventListener('beforeunload', handleBeforeUnload);
 	  window.removeEventListener('pagehide', handleBeforeUnload);
 

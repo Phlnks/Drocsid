@@ -85,6 +85,20 @@ export interface PendingVoiceDraft {
   duration: number;
 }
 
+export type VoiceNetworkQuality = 'excellent' | 'good' | 'poor' | 'lost' | 'unknown';
+
+export interface VoiceNetworkStats {
+  pingMs: number | null;
+  packetLossPct: number | null;
+  quality: VoiceNetworkQuality;
+}
+
+const DEFAULT_VOICE_NETWORK_STATS: VoiceNetworkStats = {
+  pingMs: null,
+  packetLossPct: null,
+  quality: 'unknown',
+};
+
 export interface OptimisticRetryContext {
   channelId: string;
   serverId: string;
@@ -140,6 +154,8 @@ interface AppState {
   isVoiceMuted: boolean;
   isDeafened: boolean;
   isMutedMicAlertVisible: boolean;
+  voiceNetworkStats: VoiceNetworkStats;
+  setVoiceNetworkStats: (stats: VoiceNetworkStats) => void;
   voiceSettings: VoiceSettings;
   isPTTActive: boolean;
   setIsPTTActive: (active: boolean) => void;
@@ -285,6 +301,7 @@ export const useAppStore = create<AppState>((set) => ({
   isVoiceMuted: false,
   isDeafened: false,
   isMutedMicAlertVisible: false,
+  voiceNetworkStats: DEFAULT_VOICE_NETWORK_STATS,
   isPTTActive: false,
   setIsPTTActive: (active) => set({ isPTTActive: active }),
   voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micSensitivity: 25, inputMode: 'voice_activity' }),
@@ -361,13 +378,29 @@ export const useAppStore = create<AppState>((set) => ({
     const state = useAppStore.getState();
     // Reset call joined sound flag and speaking indicators when joining or leaving
     if (id !== state.connectedVoiceChannelId) {
-      set({ callJoinedSoundPlayed: false, speakingUsers: {} });
+      set({ callJoinedSoundPlayed: false, speakingUsers: {}, voiceNetworkStats: DEFAULT_VOICE_NETWORK_STATS });
     }
     if (!id) {
-      set({ livekitParticipantIdentities: new Set(), isMutedMicAlertVisible: false, speakingUsers: {} });
+      set({
+        livekitParticipantIdentities: new Set(),
+        isMutedMicAlertVisible: false,
+        speakingUsers: {},
+        voiceNetworkStats: DEFAULT_VOICE_NETWORK_STATS,
+      });
     }
     set({ connectedVoiceChannelId: id, connectedVoiceServerId: serverId });
   },
+  setVoiceNetworkStats: (stats) => set((state) => {
+    const cur = state.voiceNetworkStats;
+    if (
+      cur.pingMs === stats.pingMs &&
+      cur.packetLossPct === stats.packetLossPct &&
+      cur.quality === stats.quality
+    ) {
+      return state;
+    }
+    return { voiceNetworkStats: stats };
+  }),
   setIsVoiceMuted: (muted) => set((state) => ({
     isVoiceMuted: muted,
     isMutedMicAlertVisible: muted ? state.isMutedMicAlertVisible : false,

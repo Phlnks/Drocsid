@@ -1279,15 +1279,15 @@ export default function DMChatArea() {
           transition={{ duration: 0.2, ease: "easeOut" }}
           className="flex-1 flex flex-col min-h-0 relative"
         >
-          <div className="h-12 border-b border-zinc-700 flex items-center justify-between px-4 shadow-sm shrink-0">
-            <div className="flex items-center">
+          <div className="h-12 border-b border-zinc-700 flex items-center justify-between gap-2 px-4 shadow-sm shrink-0">
+            <div className="flex items-center min-w-0 flex-1">
               <button 
                 onClick={() => setIsMobileNavOpen(true)}
-                className="md:hidden p-1.5 mr-2 -ml-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors"
+                className="md:hidden p-1.5 mr-2 -ml-2 shrink-0 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <div className="mr-3">
+              <div className="mr-3 shrink-0">
                 {otherUsers.length > 1 ? (
                   <div className="w-8 h-8 rounded-full bg-indigo-500/20 flex items-center justify-center text-indigo-400">
                     <Users className="w-5 h-5" />
@@ -1303,13 +1303,13 @@ export default function DMChatArea() {
                   />
                 )}
               </div>
-              <span className="font-semibold text-zinc-100">
+              <span className="font-semibold text-zinc-100 truncate">
                 {otherUsers.length > 1 
                   ? otherUsers.map(u => u.username || u.displayName).join(', ')
                   : (otherUser?.username || otherUser?.displayName || (otherUser?.is_saved_messages ? t('friends.savedMessages') : t('common.loading')))}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
               {!otherUser?.is_saved_messages && (
                 <>
                   <button 
