@@ -47,6 +47,7 @@ import {
 
 const MAX_PENDING_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+const EMPTY_PENDING_FILES: PendingAttachment[] = [];
 
 type AutocompleteTrigger =
   | { type: "mention"; query: string; replaceStart: number }
@@ -108,10 +109,10 @@ export default function MessageInput({
   } = useAppStore();
 
   const pendingFiles = useAppStore(
-    (state) => state.fileDrafts[channelId] || []
+    (state) => state.fileDrafts[channelId] ?? EMPTY_PENDING_FILES
   );
   const pendingVoice = useAppStore(
-    (state) => state.voiceDrafts[channelId] || null
+    (state) => state.voiceDrafts[channelId] ?? null
   );
   const cachedServerChannels = useAppStore((state) =>
     serverId && !isDM ? state.serverChannels[serverId] : undefined
