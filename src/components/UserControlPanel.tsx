@@ -799,8 +799,62 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
               )}
             </div>
 
-            {/* Footer action */}
-            <div className="p-1.5">
+            {/* Footer actions */}
+            <div className="p-1.5 space-y-0.5">
+              {currentUserProfile?.is_super_admin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsQuickMenuOpen(false);
+                    setIsSuperAdminOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Shield className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('superAdmin.title', 'Super Admin')}</span>
+                  </span>
+                </button>
+              )}
+
+              {!!(window as any).electron && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsQuickMenuOpen(false);
+                    setIsInstanceSettingsOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-colors"
+                  title={
+                    isCurrentInstanceValid()
+                      ? t('instances.connectedTo', { name: getCurrentInstance()?.name })
+                      : t('instances.notConnected')
+                  }
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Database
+                      className={clsx(
+                        'w-3.5 h-3.5 shrink-0',
+                        isCurrentInstanceValid() ? 'text-emerald-400' : 'text-red-400'
+                      )}
+                    />
+                    <span className="truncate">{t('instances.title', 'Gestion des instances')}</span>
+                  </span>
+                  {getCurrentInstance()?.name && (
+                    <span
+                      className={clsx(
+                        'text-[10px] px-1.5 py-0.5 rounded font-medium truncate max-w-[90px] shrink-0',
+                        isCurrentInstanceValid()
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-red-500/15 text-red-400'
+                      )}
+                    >
+                      {getCurrentInstance()?.name}
+                    </span>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -845,8 +899,10 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
               <span className="truncate">{displayUsername}</span>
               <ChevronUp
                 className={clsx(
-                  'w-3 h-3 text-zinc-500 shrink-0 transition-transform',
-                  isQuickMenuOpen ? 'rotate-180 text-zinc-300' : 'opacity-0 group-hover:opacity-100'
+                  'h-3 text-zinc-500 shrink-0 transition-all',
+                  isQuickMenuOpen
+                    ? 'w-3 rotate-180 text-zinc-300 opacity-100'
+                    : 'w-0 opacity-0 group-hover:w-3 group-hover:opacity-100'
                 )}
               />
             </div>
@@ -862,44 +918,8 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
           </div>
         </div>
 
-        {/* Always-available Voice / Admin / Settings buttons */}
+        {/* Always-available Voice & Settings buttons */}
         <div className="flex items-center gap-0.5 shrink-0">
-          {currentUserProfile?.is_super_admin && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsSuperAdminOpen(true);
-              }}
-              className="p-1.5 hover:bg-rose-500/10 rounded-md text-rose-500/70 hover:text-rose-500 transition-colors"
-              title="Super Admin"
-            >
-              <Shield className="w-4 h-4" />
-            </button>
-          )}
-          {!!(window as any).electron && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsInstanceSettingsOpen(true);
-              }}
-              className={clsx(
-                'p-1.5 rounded-md transition-colors',
-                isCurrentInstanceValid()
-                  ? 'text-emerald-500 hover:bg-emerald-500/10'
-                  : 'text-red-500 hover:bg-red-500/10'
-              )}
-              title={
-                isCurrentInstanceValid()
-                  ? t('instances.connectedTo', { name: getCurrentInstance()?.name })
-                  : t('instances.notConnected')
-              }
-            >
-              <Database className="w-4 h-4" />
-            </button>
-          )}
-
           <div ref={audioControlsRef} className="flex items-center gap-0.5 shrink-0">
             <div className="inline-flex items-center rounded-md">
               <button
