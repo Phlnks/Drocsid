@@ -467,7 +467,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                                 <div
                                   onClick={canPreview ? handleOpenPreview : handleDownloadClick}
                                   className="flex items-center gap-3 bg-zinc-900/50 p-3 rounded-md max-w-sm hover:bg-zinc-900 transition-colors border border-zinc-700 cursor-pointer group/file"
-                                  title={canPreview ? 'Aperçu du fichier' : 'Télécharger le fichier'}
+                                  title={
+                                    canPreview
+                                      ? t('filePreview.previewFile', 'Aperçu du fichier')
+                                      : t('filePreview.downloadFile', 'Télécharger le fichier')
+                                  }
                                 >
                                   <div className="bg-indigo-500/20 p-2 rounded shrink-0">
                                     <FileIcon className="w-6 h-6 text-indigo-400" />
@@ -484,7 +488,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                                       </span>
                                       {canPreview && (
                                         <span className="text-[10px] font-medium text-indigo-400">
-                                          • Aperçu
+                                          • {t('filePreview.previewBadge', 'Aperçu')}
                                         </span>
                                       )}
                                     </div>
@@ -498,7 +502,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                                           handleOpenPreview();
                                         }}
                                         className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-indigo-400 transition-colors"
-                                        title="Prévisualiser"
+                                        title={t('filePreview.preview', 'Prévisualiser')}
                                       >
                                         <Eye className="w-4 h-4" />
                                       </button>
@@ -507,7 +511,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                                       type="button"
                                       onClick={handleDownloadClick}
                                       className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 transition-colors"
-                                      title="Télécharger"
+                                      title={t('imageModal.download', 'Télécharger')}
                                     >
                                       <Download className="w-4 h-4" />
                                     </button>

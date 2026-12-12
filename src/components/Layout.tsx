@@ -24,8 +24,10 @@ import MutedMicAlert from './MutedMicAlert';
 import QuickSwitcherModal from './QuickSwitcherModal';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { markServerAsRead, markAllDmsAsRead } from '../lib/markAsRead';
+import { useTranslation } from 'react-i18next';
 
 export default function Layout() {
+  const { t } = useTranslation();
   const { user, isImpersonating } = useAuthStore();
   const {
     selectedServerId,
@@ -127,12 +129,12 @@ export default function Layout() {
           <div className={`flex-1 min-h-0 overflow-hidden flex flex-col w-full h-full bg-zinc-900 md:hidden ${mobileTab === 'servers' ? 'rounded-tl-2xl' : ''}`}>
              {mobileTab === 'profile' ? (
                 <div className="flex-1 flex flex-col pt-6 px-4 gap-4">
-                  <h2 className="text-2xl font-bold">Profil & Paramètres</h2>
+                  <h2 className="text-2xl font-bold">{t('userPanel.profileAndSettings', 'Profil & Paramètres')}</h2>
                   <div className="rounded-xl bg-zinc-950 border border-zinc-800">
                      <UserControlPanel menuPlacement="bottom" />
                   </div>
                   <p className="text-zinc-500 text-sm mt-4 px-2">
-                    Cliquez sur votre profil pour ouvrir les paramètres complets.
+                    {t('userPanel.clickProfileHint', 'Cliquez sur votre profil pour ouvrir les paramètres complets.')}
                   </p>
                 </div>
              ) : mobileTab === 'notifications' ? (
@@ -217,7 +219,7 @@ export default function Layout() {
                 ? 'w-1.5 cursor-col-resize border-l border-zinc-800'
                 : 'h-1.5 cursor-row-resize border-t border-zinc-800'
             }`}
-            title="Redimensionner le panneau"
+            title={t('voice.resizePanel', 'Redimensionner le panneau')}
           >
             <div
               className={`rounded-full bg-zinc-600 ${

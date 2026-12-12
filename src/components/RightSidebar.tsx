@@ -708,10 +708,10 @@ export default function RightSidebar({
               <div className="grid grid-cols-4 gap-1 bg-zinc-900/70 p-1 rounded-lg border border-zinc-800">
                 {(
                   [
-                    { id: "all", label: "Toutes" },
-                    { id: "unread", label: "Non lues" },
-                    { id: "mention", label: "Mentions" },
-                    { id: "reaction", label: "Réactions" },
+                    { id: "all", label: t("notifications.filterAll", "Toutes") },
+                    { id: "unread", label: t("notifications.filterUnread", "Non lues") },
+                    { id: "mention", label: t("notifications.filterMentions", "Mentions") },
+                    { id: "reaction", label: t("notifications.filterReactions", "Réactions") },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -749,10 +749,10 @@ export default function RightSidebar({
                       type="button"
                       onClick={clearReadNotifications}
                       className="inline-flex items-center gap-1 text-zinc-400 hover:text-red-400 font-medium transition-colors"
-                      title="Supprimer toutes les notifications déjà lues"
+                      title={t("notifications.clearReadTitle", "Supprimer toutes les notifications déjà lues")}
                     >
                       <Trash2 className="w-3 h-3" />
-                      <span>Effacer les lues</span>
+                      <span>{t("notifications.clearRead", "Effacer les lues")}</span>
                     </button>
                   )}
                 </div>

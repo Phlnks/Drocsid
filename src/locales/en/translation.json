@@ -89,7 +89,17 @@
     "close": "Close",
     "closeStream": "Close stream",
     "watchStream": "Watch stream",
-    "linkCopied": "Link copied to clipboard!"
+    "linkCopied": "Link copied to clipboard!",
+    "accept": "Accept",
+    "clear": "Clear",
+    "dark": "Dark",
+    "filterMembers": "Filter members...",
+    "ignore": "Ignore",
+    "light": "Light",
+    "noMatchingMembers": "No matching members.",
+    "requiredFields": "All fields are required.",
+    "reset": "Reset",
+    "saving": "Saving..."
   },
   "friends": {
     "title": "Friends",
@@ -131,7 +141,9 @@
     "noMoreFriends": "You don't have any more friends to add.",
     "noFriendFound": "No friend found.",
     "adding": "Adding...",
-    "add": "Add"
+    "add": "Add",
+    "addFriends": "Add Friends",
+    "removeFriend": "Remove Friend"
   },
   "notifications": {
     "title": "Notifications",
@@ -143,7 +155,14 @@
     "markAsRead": "Mark as read",
     "viewMessage": "View message",
     "noNotifications": "No notifications yet.",
-    "kickedFromServer": "You have been kicked from the server"
+    "kickedFromServer": "You have been kicked from the server",
+    "filterAll": "All",
+    "filterUnread": "Unread",
+    "filterMentions": "Mentions",
+    "filterReactions": "Reactions",
+    "clearRead": "Clear read",
+    "clearReadTitle": "Delete all read notifications",
+    "newNotification": "New notification"
   },
   "settings": {
     "title": "User Settings",
@@ -203,7 +222,8 @@
       "pushToTalkShortcut": "PTT Shortcut",
       "pushToTalkPlaceholder": "Click here and press a key...",
       "mutedMicAlertTitle": "Muted mic alert",
-      "mutedMicAlertDesc": "Shows an alert if you start speaking while your microphone is muted."
+      "mutedMicAlertDesc": "Shows an alert if you start speaking while your microphone is muted.",
+      "title": "Voice Settings"
     },
     "appearanceSettings": {
       "activeTheme": "THEME",
@@ -383,7 +403,17 @@
     "noSearchResults": "No results found",
     "searchResultsCount": "{{count}} result",
     "searchResultsCount_one": "{{count}} result",
-    "searchResultsCount_other": "{{count}} results"
+    "searchResultsCount_other": "{{count}} results",
+    "readOnly": "You do not have permission to send messages in this channel.",
+    "filterByDate": "Filter by date",
+    "searchFilterDate": "filter by date (YYYY-MM-DD)",
+    "loadMoreResults": "Load more",
+    "deleteMessageWithShift": "Delete (Shift + Click to delete without confirmation)",
+    "deleteConfirmTitle": "Delete Message",
+    "deleteConfirmDesc": "Are you sure you want to delete this message? This action cannot be undone.",
+    "attachmentPreviewCount_one": "{{count}} attachment",
+    "attachmentPreviewCount_other": "{{count}} attachments",
+    "deleteShiftTip": "Tip: Hold Shift + Click Delete to delete immediately without confirmation."
   },
   "modals": {
     "addServer": {
@@ -448,7 +478,8 @@
       "updatePassword": "Update Password",
       "passwordUpdated": "Password successfully updated!",
       "passwordMismatch": "Passwords do not match.",
-      "passwordTooShort": "Password must be at least 6 characters."
+      "passwordTooShort": "Password must be at least 6 characters.",
+      "unsavedChanges": "Unsaved changes"
     },
     "userProfile": {
       "username": "Username",
@@ -497,7 +528,8 @@
       "changeUsername": "Change Username",
       "changeUsernameDesc": "Enter the new username for this user.",
       "newUsername": "New Username",
-      "markAsRead": "Mark as Read"
+      "markAsRead": "Mark as Read",
+      "userVolume": "User Volume"
     },
     "createServer": {
       "title": "Customize your server",
@@ -515,6 +547,10 @@
       "inviteLink": "Invite Link",
       "invitePlaceholder": "https://... or invite code",
       "join": "Join Server"
+    },
+    "confirm": {
+      "confirm": "Confirm",
+      "cancel": "Cancel"
     }
   },
   "serverSettings": {
@@ -713,7 +749,13 @@
     "noSounds": "No sounds in the soundboard",
     "maxSoundSize": "Max size: 5 MB",
     "soundAdded": "Sound added to the soundboard",
-    "deleteSound": "Delete sound"
+    "deleteSound": "Delete sound",
+    "deleteRole": "Delete Role",
+    "inviteCreated": "Invite created!",
+    "inviteDeleted": "Invite deleted",
+    "soundAddedLog": "Added sound {{name}}",
+    "soundDeleted": "Sound deleted",
+    "soundDeletedLog": "Deleted sound {{name}}"
   },
   "channelList": {
     "channels": "Text Channels",
@@ -746,7 +788,14 @@
     "removeFile": "Remove this file",
     "dropFiles": "Drop files to attach them",
     "uploadingProgress": "Uploading {{current}}/{{total}}...",
-    "addCaptionPlaceholder": "Add a message (optional)..."
+    "addCaptionPlaceholder": "Add a message (optional)...",
+    "channelsTitle": "Channels",
+    "emojisTitle": "Emojis",
+    "mentionsTitle": "Mentions",
+    "serverEmoji": "Server emoji",
+    "formatBold": "Bold (Ctrl+B)",
+    "formatCode": "Code (Ctrl+E)",
+    "formatSpoiler": "Spoiler ||...|| (Ctrl+Shift+S)"
   },
   "app": {
     "loading": "Loading...",
@@ -770,7 +819,8 @@
       "unmute": "Unmute server",
       "mute": "Mute server",
       "muted": "Muted",
-      "markAsRead": "Mark as Read"
+      "markAsRead": "Mark as Read",
+      "joinSuccess": "You joined the server!"
     }
   },
   "errors": {
@@ -798,7 +848,10 @@
     "tooManyFiles": "You can only attach up to {{max}} files per message.",
     "directoryNotAllowed": "Folders cannot be uploaded. Please select files instead.",
     "offlineSendFailed": "You are offline. Check your connection and try again.",
-    "networkSendFailed": "Network error while sending message."
+    "networkSendFailed": "Network error while sending message.",
+    "generic": "An error occurred.",
+    "invalidFileType": "Unsupported file type.",
+    "soundUploadFailed": "Failed to upload sound"
   },
   "logs": {
     "channelCreate": "{{type}} channel \"{{name}}\" created",
@@ -855,7 +908,42 @@
     "participant": "Participant",
     "mutedMicAlertTitle": "Your mic is muted!",
     "mutedMicAlertDesc": "You are speaking while your microphone is muted.",
-    "unmuteMic": "Unmute"
+    "unmuteMic": "Unmute",
+    "mute": "Mute microphone",
+    "unmute": "Unmute microphone",
+    "deafen": "Deafen",
+    "undeafen": "Undeafen",
+    "noDevicesFound": "No other devices detected",
+    "goToChannel": "Go to voice channel",
+    "goToCall": "Return to call",
+    "networkLost": "Connection lost",
+    "networkPoor": "Poor quality",
+    "networkMedium": "Fair quality",
+    "networkGood": "Good quality",
+    "networkExcellent": "Excellent",
+    "networkMeasuring": "Measuring...",
+    "networkStats": "Voice connection",
+    "latency": "Latency",
+    "packetLoss": "Packet loss",
+    "volumeControl": "Voice volume",
+    "streamBy": "{{name}}'s stream",
+    "splitHorizontal": "Side-by-side split view (chat on right)",
+    "splitVertical": "Stacked split view (chat below)",
+    "hideChat": "Hide chat",
+    "showChat": "Show chat",
+    "hideChatTooltip": "Collapse chat panel",
+    "showChatTooltip": "Show chat panel",
+    "minimizeToPip": "Minimize to floating window",
+    "leaveShort": "Leave",
+    "chatLabel": "Chat",
+    "dragToMove": "Drag to move",
+    "expandStream": "Expand",
+    "resizeStream": "Resize",
+    "resizePanel": "Resize panel",
+    "muteStreamAudio": "Mute audio",
+    "unmuteStreamAudio": "Unmute audio",
+    "fullscreen": "Fullscreen",
+    "exitFullscreen": "Exit fullscreen"
   },
   "auth": {
     "welcome": "Welcome to Drocsid",
@@ -927,7 +1015,11 @@
     "reportSuccess": "Message reported to moderators.",
     "reportError": "Error while reporting: ",
     "menuTitle": "Reports",
-    "headerTitle": "User Reports"
+    "headerTitle": "User Reports",
+    "title": "Report this message",
+    "reasonLabel": "Reason",
+    "reasonPlaceholder": "E.g. spam, inappropriate behavior...",
+    "submit": "Report"
   },
   "superAdmin": {
     "title": "Super Admin",
@@ -948,7 +1040,8 @@
     "noSounds": "No sounds found.",
     "ready": "Ready to play",
     "restricted": "Restricted access",
-    "manage": "Manage"
+    "manage": "Manage",
+    "preview": "Preview"
   },
   "imageModal": {
     "download": "Download",
@@ -976,5 +1069,36 @@
     "realtimeDisconnected": "Real-time connection lost — reconnecting...",
     "retry": "Retry",
     "reconnected": "Connection restored"
+  },
+  "userPanel": {
+    "quickStatusMenu": "Quickly change status",
+    "clearStatus": "Clear",
+    "addEmoji": "Add emoji",
+    "editUsername": "Edit username",
+    "editAvatar": "Change avatar",
+    "usernamePlaceholder": "New username...",
+    "usernameEmpty": "Username cannot be empty.",
+    "usernameTooShort": "Username must be at least 2 characters.",
+    "profileAndSettings": "Profile & Settings",
+    "clickProfileHint": "Click your profile to open full settings."
+  },
+  "filePreview": {
+    "loadError": "Unable to load preview.",
+    "copyError": "Failed to copy to clipboard.",
+    "downloadError": "Failed to download file.",
+    "rendered": "Rendered",
+    "raw": "Raw",
+    "formatJson": "Format JSON",
+    "copyContent": "Copy content",
+    "copy": "Copy",
+    "copied": "Copied",
+    "loading": "Loading preview...",
+    "unavailable": "Preview unavailable",
+    "downloadFile": "Download file",
+    "truncatedNotice": "Large file: only the beginning (1.5 MB) is shown in the preview.",
+    "downloadFull": "Download full file",
+    "previewFile": "Preview file",
+    "previewBadge": "Preview",
+    "preview": "Preview"
   }
 }

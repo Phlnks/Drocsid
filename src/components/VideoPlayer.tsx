@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX, Maximize, Minimize } from 'lucide-react';
 import clsx from 'clsx';
+import { useTranslation } from 'react-i18next';
 
 export default function VideoPlayer({
   stream,
@@ -27,6 +28,7 @@ export default function VideoPlayer({
   showFullscreenButton?: boolean;
   allowDoubleClickFullscreen?: boolean;
 }) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showControls, setShowControls] = useState(false);
@@ -271,7 +273,11 @@ export default function VideoPlayer({
                   }
                 }}
                 className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-300 hover:text-white transition-colors"
-                title={effectiveMuted ? 'Réactiver le son' : 'Couper le son'}
+                title={
+                  effectiveMuted
+                    ? t('voice.unmuteStreamAudio', 'Réactiver le son')
+                    : t('voice.muteStreamAudio', 'Couper le son')
+                }
               >
                 {effectiveMuted || effectiveVolume === 0 ? (
                   <VolumeX className="w-4 h-4 text-red-400" />
@@ -312,7 +318,11 @@ export default function VideoPlayer({
             <button
               onClick={toggleFullscreen}
               className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-300 hover:text-white transition-colors"
-              title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+              title={
+                isFullscreen
+                  ? t('voice.exitFullscreen', 'Quitter le plein écran')
+                  : t('voice.fullscreen', 'Plein écran')
+              }
             >
               {isFullscreen ? (
                 <Minimize className="w-4 h-4" />

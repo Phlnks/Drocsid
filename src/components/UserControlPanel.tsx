@@ -13,6 +13,7 @@ import {
   Loader2,
   ChevronUp,
   ChevronDown,
+  Pencil,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore } from '../store/authStore';
@@ -21,6 +22,7 @@ import { useInstanceStore } from '../store/instanceStore';
 import { supabase } from '../supabase';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import { processImageForSupabase } from '../lib/imageUtils';
 import {
   playMuteSound,
   playUnmuteSound,
@@ -61,6 +63,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
     voiceSettings,
     setVoiceSettings,
     addNotification,
+    setGlobalProfile,
   } = useAppStore();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -77,15 +80,36 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
   );
   const [isSavingStatus, setIsSavingStatus] = useState(false);
   const [showStatusEmojiPicker, setShowStatusEmojiPicker] = useState(false);
+  const [isEditingUsername, setIsEditingUsername] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [isSavingUsername, setIsSavingUsername] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
   const quickMenuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
   const audioMenuRef = useRef<HTMLDivElement>(null);
   const audioControlsRef = useRef<HTMLDivElement>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const usernameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setCustomStatusDraft(currentUserProfile?.custom_status || '');
   }, [currentUserProfile?.custom_status, isQuickMenuOpen]);
+
+  useEffect(() => {
+    if (!isQuickMenuOpen) {
+      setIsEditingUsername(false);
+    }
+  }, [isQuickMenuOpen]);
+
+  useEffect(() => {
+    if (isEditingUsername) {
+      requestAnimationFrame(() => {
+        usernameInputRef.current?.focus();
+        usernameInputRef.current?.select();
+      });
+    }
+  }, [isEditingUsername]);
 
   const loadAudioDevices = async (requestPermissionIfUnlabeled = false) => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -171,7 +195,9 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
   useEscapeKey(
     isQuickMenuOpen,
     () => {
-      if (showStatusEmojiPicker) {
+      if (isEditingUsername) {
+        setIsEditingUsername(false);
+      } else if (showStatusEmojiPicker) {
         setShowStatusEmojiPicker(false);
       } else {
         setIsQuickMenuOpen(false);
@@ -284,6 +310,115 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
       addNotification(t('errors.updateFailed', 'Échec de la mise à jour'), 'error');
     } finally {
       setIsSavingStatus(false);
+    }
+  };
+
+  const handleSaveUsername = async () => {
+    const trimmed = usernameDraft.trim();
+    if (!trimmed) {
+      addNotification(
+        t('userPanel.usernameEmpty', 'Le pseudo ne peut pas être vide.'),
+        'error'
+      );
+      return;
+    }
+    if (trimmed.length < 2) {
+      addNotification(
+        t('userPanel.usernameTooShort', 'Le pseudo doit contenir au moins 2 caractères.'),
+        'error'
+      );
+      return;
+    }
+    if (trimmed === displayUsername) {
+      setIsEditingUsername(false);
+      return;
+    }
+
+    const prevProfile = currentUserProfile;
+    setIsSavingUsername(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ username: trimmed })
+        .eq('id', user.id);
+      if (error) throw error;
+
+      const updatedProfile = prevProfile
+        ? { ...prevProfile, username: trimmed }
+        : { id: user.id, username: trimmed };
+      setCurrentUserProfile(updatedProfile);
+      setGlobalProfile(updatedProfile);
+      setIsEditingUsername(false);
+      addNotification(t('common.profileUpdated', 'Profil mis à jour avec succès !'), 'success');
+    } catch (err: any) {
+      console.error('[UserControlPanel] Failed to update username:', err);
+      const errMsg = String(err?.message || '').toLowerCase();
+      if (err?.code === '23505' || errMsg.includes('duplicate') || errMsg.includes('unique')) {
+        addNotification(t('auth.usernameTaken', "Ce nom d'utilisateur est déjà utilisé."), 'error');
+      } else {
+        addNotification(t('errors.updateFailed', 'Échec de la mise à jour'), 'error');
+      }
+    } finally {
+      setIsSavingUsername(false);
+    }
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+
+    if (file.size > 50 * 1024 * 1024) {
+      addNotification(t('errors.imageTooLarge', { max: 50 }), 'error');
+      e.target.value = '';
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+    try {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${user.id}-${Math.random()}.${fileExt}`;
+      const filePath = `user-avatars/${user.id}/${fileName}`;
+
+      let nextAvatarUrl = '';
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, file);
+
+      if (uploadError) {
+        console.warn('[UserControlPanel] Storage upload failed, falling back to base64:', uploadError);
+        nextAvatarUrl = await processImageForSupabase(file, 200);
+      } else {
+        const {
+          data: { publicUrl },
+        } = supabase.storage.from('avatars').getPublicUrl(filePath);
+        nextAvatarUrl = publicUrl;
+      }
+
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update({ avatar_url: nextAvatarUrl })
+        .eq('id', user.id);
+
+      if (updateError) throw updateError;
+
+      const updatedProfile = currentUserProfile
+        ? { ...currentUserProfile, avatar_url: nextAvatarUrl }
+        : { id: user.id, avatar_url: nextAvatarUrl };
+      setCurrentUserProfile(updatedProfile);
+      setGlobalProfile(updatedProfile);
+      addNotification(t('common.profileUpdated', 'Profil mis à jour avec succès !'), 'success');
+    } catch (err: any) {
+      console.error('[UserControlPanel] Error uploading avatar:', err);
+      if (err?.message === 'GIF_TOO_LARGE') {
+        addNotification(t('errors.gifTooLarge'), 'error');
+      } else if (err?.message === 'IMAGE_TOO_COMPLEX') {
+        addNotification(t('errors.imageTooComplex'), 'error');
+      } else {
+        addNotification(t('errors.imageUploadFailed'), 'error');
+      }
+    } finally {
+      setIsUploadingAvatar(false);
+      e.target.value = '';
     }
   };
 
@@ -414,18 +549,111 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
           >
             {/* Header user card */}
             <div className="p-3 border-b border-zinc-800 flex items-center gap-3 bg-zinc-950/60 rounded-t-xl">
-              <UserAvatar
-                user={{
-                  username: displayUsername,
-                  avatarUrl,
-                  status: currentStatus,
-                }}
-                size="lg"
-              />
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  disabled={isUploadingAvatar}
+                  className="relative block rounded-full group/avatar focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-70"
+                  title={t('userPanel.editAvatar', "Modifier l'avatar")}
+                >
+                  <UserAvatar
+                    user={{
+                      username: displayUsername,
+                      avatarUrl,
+                      status: currentStatus,
+                    }}
+                    size="lg"
+                  />
+                  <span
+                    className={clsx(
+                      'absolute inset-0 rounded-full bg-black/55 flex items-center justify-center transition-opacity',
+                      isUploadingAvatar
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/avatar:opacity-100'
+                    )}
+                  >
+                    {isUploadingAvatar ? (
+                      <Loader2 className="w-4 h-4 text-white animate-spin" />
+                    ) : (
+                      <Pencil className="w-4 h-4 text-white" />
+                    )}
+                  </span>
+                  <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-zinc-800 border border-zinc-600 flex items-center justify-center text-zinc-200 group-hover/avatar:bg-indigo-500 group-hover/avatar:border-indigo-400 group-hover/avatar:text-white transition-colors shadow-sm">
+                    <Pencil className="w-2.5 h-2.5" />
+                  </span>
+                </button>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  className="hidden"
+                />
+              </div>
+
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-bold text-zinc-100 truncate">
-                  {displayUsername}
-                </div>
+                {isEditingUsername ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSaveUsername();
+                    }}
+                    className="flex items-center gap-1 min-w-0"
+                  >
+                    <input
+                      ref={usernameInputRef}
+                      type="text"
+                      value={usernameDraft}
+                      onChange={(e) => setUsernameDraft(e.target.value)}
+                      maxLength={32}
+                      disabled={isSavingUsername}
+                      placeholder={t('userPanel.usernamePlaceholder', 'Nouveau pseudo...')}
+                      className="flex-1 min-w-0 bg-zinc-950 border border-indigo-500/80 rounded-md px-2 py-0.5 text-xs font-semibold text-zinc-100 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingUsername}
+                      className="p-1 rounded-md bg-indigo-500 hover:bg-indigo-600 text-white shrink-0 disabled:opacity-50"
+                      title={t('common.save', 'Enregistrer')}
+                    >
+                      {isSavingUsername ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingUsername(false);
+                        setUsernameDraft(displayUsername);
+                      }}
+                      disabled={isSavingUsername}
+                      className="p-1 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 shrink-0"
+                      title={t('common.cancel', 'Annuler')}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-center gap-1 min-w-0">
+                    <div className="text-sm font-bold text-zinc-100 truncate">
+                      {displayUsername}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsernameDraft(displayUsername);
+                        setIsEditingUsername(true);
+                      }}
+                      className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors shrink-0"
+                      title={t('userPanel.editUsername', 'Modifier le pseudo')}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 <div className="text-xs text-zinc-400 flex items-center gap-1.5 mt-0.5">
                   <span
                     className={clsx(
@@ -485,7 +713,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                     disabled={isSavingStatus}
                     className="text-[10px] text-zinc-400 hover:text-red-400 transition-colors normal-case font-medium"
                   >
-                    Effacer
+                    {t('userPanel.clearStatus', 'Effacer')}
                   </button>
                 )}
               </div>
@@ -502,7 +730,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                     type="button"
                     onClick={() => setShowStatusEmojiPicker((prev) => !prev)}
                     className="text-zinc-400 hover:text-zinc-200 mr-1.5 shrink-0"
-                    title="Ajouter un emoji"
+                    title={t('userPanel.addEmoji', 'Ajouter un emoji')}
                   >
                     <SmilePlus className="w-4 h-4" />
                   </button>
@@ -527,7 +755,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                         }
                       }}
                       className="text-zinc-500 hover:text-zinc-300 ml-1 shrink-0"
-                      title="Effacer"
+                      title={t('userPanel.clearStatus', 'Effacer')}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>

@@ -89,7 +89,17 @@
     "close": "Fermer",
     "closeStream": "Fermer le stream",
     "watchStream": "Regarder le stream",
-    "linkCopied": "Lien copié dans le presse-papier !"
+    "linkCopied": "Lien copié dans le presse-papier !",
+    "accept": "Accepter",
+    "clear": "Effacer",
+    "dark": "Sombre",
+    "filterMembers": "Filtrer les membres...",
+    "ignore": "Ignorer",
+    "light": "Clair",
+    "noMatchingMembers": "Aucun membre correspondant.",
+    "requiredFields": "Tous les champs sont obligatoires.",
+    "reset": "Réinitialiser",
+    "saving": "Enregistrement..."
   },
   "friends": {
     "title": "Amis",
@@ -131,7 +141,9 @@
     "noMoreFriends": "Vous n'avez pas d'autres amis à ajouter.",
     "noFriendFound": "Aucun ami trouvé.",
     "adding": "Ajout en cours...",
-    "add": "Ajouter"
+    "add": "Ajouter",
+    "addFriends": "Ajouter des amis",
+    "removeFriend": "Retirer de mes amis"
   },
   "notifications": {
     "title": "Notifications",
@@ -143,7 +155,14 @@
     "markAsRead": "Marquer comme lu",
     "viewMessage": "Voir le message",
     "noNotifications": "Aucune notification pour le moment.",
-    "kickedFromServer": "Vous avez été exclu du serveur"
+    "kickedFromServer": "Vous avez été exclu du serveur",
+    "filterAll": "Toutes",
+    "filterUnread": "Non lues",
+    "filterMentions": "Mentions",
+    "filterReactions": "Réactions",
+    "clearRead": "Effacer les lues",
+    "clearReadTitle": "Supprimer toutes les notifications déjà lues",
+    "newNotification": "Nouvelle notification"
   },
   "settings": {
     "title": "Paramètres utilisateur",
@@ -203,7 +222,8 @@
       "pushToTalkShortcut": "Raccourci clavier PTT",
       "pushToTalkPlaceholder": "Cliquez ici et appuyez sur une touche...",
       "mutedMicAlertTitle": "Alerte « Micro coupé »",
-      "mutedMicAlertDesc": "Affiche une alerte si vous commencez à parler alors que votre micro est coupé."
+      "mutedMicAlertDesc": "Affiche une alerte si vous commencez à parler alors que votre micro est coupé.",
+      "title": "Paramètres vocaux"
     },
     "appearanceSettings": {
       "activeTheme": "THÈME",
@@ -383,7 +403,17 @@
     "noSearchResults": "Aucun résultat trouvé",
     "searchResultsCount": "{{count}} résultat",
     "searchResultsCount_one": "{{count}} résultat",
-    "searchResultsCount_other": "{{count}} résultats"
+    "searchResultsCount_other": "{{count}} résultats",
+    "readOnly": "Vous n'avez pas la permission d'écrire dans ce salon.",
+    "filterByDate": "Filtrer par date",
+    "searchFilterDate": "filtrer par date (AAAA-MM-JJ)",
+    "loadMoreResults": "Charger plus",
+    "deleteMessageWithShift": "Supprimer (Maj + Clic pour supprimer sans confirmation)",
+    "deleteConfirmTitle": "Supprimer le message",
+    "deleteConfirmDesc": "Voulez-vous vraiment supprimer ce message ? Cette action est irréversible.",
+    "attachmentPreviewCount_one": "{{count}} pièce jointe",
+    "attachmentPreviewCount_other": "{{count}} pièces jointes",
+    "deleteShiftTip": "Astuce : maintenez Maj (Shift) + Clic sur Supprimer pour supprimer instantanément sans confirmation."
   },
   "modals": {
     "addServer": {
@@ -448,7 +478,8 @@
       "updatePassword": "Mettre à jour le mot de passe",
       "passwordUpdated": "Mot de passe mis à jour avec succès !",
       "passwordMismatch": "Les mots de passe ne correspondent pas.",
-      "passwordTooShort": "Le mot de passe doit contenir au moins 6 caractères."
+      "passwordTooShort": "Le mot de passe doit contenir au moins 6 caractères.",
+      "unsavedChanges": "Modifications non enregistrées"
     },
     "userProfile": {
       "username": "Nom d'utilisateur",
@@ -497,7 +528,8 @@
       "changeUsername": "Modifier le username",
       "changeUsernameDesc": "Entrez le nouveau username pour cet utilisateur.",
       "newUsername": "Nouveau username",
-      "markAsRead": "Marquer comme lu"
+      "markAsRead": "Marquer comme lu",
+      "userVolume": "Volume utilisateur"
     },
     "createServer": {
       "title": "Personnalise ton serveur",
@@ -515,6 +547,10 @@
       "inviteLink": "Lien d'invitation",
       "invitePlaceholder": "https://... ou code d'invitation",
       "join": "Rejoindre le serveur"
+    },
+    "confirm": {
+      "confirm": "Confirmer",
+      "cancel": "Annuler"
     }
   },
   "serverSettings": {
@@ -713,7 +749,13 @@
     "noSounds": "Aucun son dans le soundboard",
     "maxSoundSize": "Taille max: 5 Mo",
     "soundAdded": "Son ajouté au soundboard",
-    "deleteSound": "Supprimer le son"
+    "deleteSound": "Supprimer le son",
+    "deleteRole": "Supprimer le rôle",
+    "inviteCreated": "Invitation créée !",
+    "inviteDeleted": "Invitation supprimée",
+    "soundAddedLog": "A ajouté le son {{name}}",
+    "soundDeleted": "Son supprimé",
+    "soundDeletedLog": "A supprimé le son {{name}}"
   },
   "channelList": {
     "channels": "Salons textuels",
@@ -746,7 +788,14 @@
     "removeFile": "Retirer ce fichier",
     "dropFiles": "Déposer les fichiers pour les joindre",
     "uploadingProgress": "Envoi {{current}}/{{total}}...",
-    "addCaptionPlaceholder": "Ajouter un message (optionnel)..."
+    "addCaptionPlaceholder": "Ajouter un message (optionnel)...",
+    "channelsTitle": "Salons",
+    "emojisTitle": "Émojis",
+    "mentionsTitle": "Mentions",
+    "serverEmoji": "Emoji du serveur",
+    "formatBold": "Gras (Ctrl+B)",
+    "formatCode": "Code (Ctrl+E)",
+    "formatSpoiler": "Spoiler ||...|| (Ctrl+Maj+S)"
   },
   "app": {
     "loading": "Chargement...",
@@ -770,7 +819,8 @@
       "unmute": "Activer le son du serveur",
       "mute": "Couper le son du serveur",
       "muted": "Sourdine activée",
-      "markAsRead": "Marquer comme lu"
+      "markAsRead": "Marquer comme lu",
+      "joinSuccess": "Vous avez rejoint le serveur !"
     }
   },
   "errors": {
@@ -798,7 +848,10 @@
     "tooManyFiles": "Vous ne pouvez joindre que {{max}} fichiers maximum par message.",
     "directoryNotAllowed": "Les dossiers ne peuvent pas être envoyés. Veuillez sélectionner des fichiers.",
     "offlineSendFailed": "Vous êtes hors ligne. Vérifiez votre connexion puis réessayez.",
-    "networkSendFailed": "Erreur réseau lors de l'envoi du message."
+    "networkSendFailed": "Erreur réseau lors de l'envoi du message.",
+    "generic": "Une erreur est survenue.",
+    "invalidFileType": "Type de fichier non pris en charge.",
+    "soundUploadFailed": "Échec de l'upload du son"
   },
   "logs": {
     "channelCreate": "Salon {{type}} \"{{name}}\" créé",
@@ -855,7 +908,42 @@
     "participant": "Participant",
     "mutedMicAlertTitle": "Votre micro est coupé !",
     "mutedMicAlertDesc": "Vous parlez alors que votre micro est désactivé.",
-    "unmuteMic": "Réactiver"
+    "unmuteMic": "Réactiver",
+    "mute": "Couper le micro",
+    "unmute": "Réactiver le micro",
+    "deafen": "Activer la sourdine",
+    "undeafen": "Quitter la sourdine",
+    "noDevicesFound": "Aucun autre périphérique détecté",
+    "goToChannel": "Aller au salon vocal",
+    "goToCall": "Revenir à l'appel",
+    "networkLost": "Connexion perdue",
+    "networkPoor": "Qualité faible",
+    "networkMedium": "Qualité moyenne",
+    "networkGood": "Bonne qualité",
+    "networkExcellent": "Excellente",
+    "networkMeasuring": "Mesure en cours...",
+    "networkStats": "Connexion vocale",
+    "latency": "Latence",
+    "packetLoss": "Perte de paquets",
+    "volumeControl": "Volume du vocal",
+    "streamBy": "Stream de {{name}}",
+    "splitHorizontal": "Vue scindée côte à côte (chat à droite)",
+    "splitVertical": "Vue scindée empilée (chat en bas)",
+    "hideChat": "Masquer chat",
+    "showChat": "Afficher chat",
+    "hideChatTooltip": "Replier le panneau de chat",
+    "showChatTooltip": "Afficher le panneau de chat",
+    "minimizeToPip": "Réduire en vignette flottante",
+    "leaveShort": "Quitter",
+    "chatLabel": "Chat",
+    "dragToMove": "Glisser pour déplacer",
+    "expandStream": "Agrandir",
+    "resizeStream": "Redimensionner",
+    "resizePanel": "Redimensionner le panneau",
+    "muteStreamAudio": "Couper le son",
+    "unmuteStreamAudio": "Réactiver le son",
+    "fullscreen": "Plein écran",
+    "exitFullscreen": "Quitter le plein écran"
   },
   "auth": {
     "welcome": "Bienvenue sur Drocsid",
@@ -927,7 +1015,11 @@
     "reportSuccess": "Message signalé aux modérateurs.",
     "reportError": "Erreur lors du signalement: ",
     "menuTitle": "Signalements",
-    "headerTitle": "Signalements Utilisateurs"
+    "headerTitle": "Signalements Utilisateurs",
+    "title": "Signaler ce message",
+    "reasonLabel": "Raison",
+    "reasonPlaceholder": "Ex : spam, comportement inapproprié...",
+    "submit": "Signaler"
   },
   "superAdmin": {
     "title": "Super Admin",
@@ -948,7 +1040,8 @@
     "noSounds": "Aucun son trouvé.",
     "ready": "Prêt à jouer",
     "restricted": "Accès restreint",
-    "manage": "Gérer"
+    "manage": "Gérer",
+    "preview": "Écouter"
   },
   "imageModal": {
     "download": "Télécharger",
@@ -976,5 +1069,36 @@
     "realtimeDisconnected": "Connexion temps réel interrompue — reconnexion en cours...",
     "retry": "Réessayer",
     "reconnected": "Connexion rétablie"
+  },
+  "userPanel": {
+    "quickStatusMenu": "Changer de statut rapidement",
+    "clearStatus": "Effacer",
+    "addEmoji": "Ajouter un emoji",
+    "editUsername": "Modifier le pseudo",
+    "editAvatar": "Modifier l'avatar",
+    "usernamePlaceholder": "Nouveau pseudo...",
+    "usernameEmpty": "Le pseudo ne peut pas être vide.",
+    "usernameTooShort": "Le pseudo doit contenir au moins 2 caractères.",
+    "profileAndSettings": "Profil & Paramètres",
+    "clickProfileHint": "Cliquez sur votre profil pour ouvrir les paramètres complets."
+  },
+  "filePreview": {
+    "loadError": "Impossible de charger la prévisualisation.",
+    "copyError": "Impossible de copier dans le presse-papiers.",
+    "downloadError": "Échec du téléchargement du fichier.",
+    "rendered": "Rendu",
+    "raw": "Brut",
+    "formatJson": "Formater JSON",
+    "copyContent": "Copier le contenu",
+    "copy": "Copier",
+    "copied": "Copié",
+    "loading": "Chargement de l'aperçu...",
+    "unavailable": "Aperçu indisponible",
+    "downloadFile": "Télécharger le fichier",
+    "truncatedNotice": "Fichier volumineux : seul le début (1,5 Mo) est affiché dans l'aperçu.",
+    "downloadFull": "Télécharger en entier",
+    "previewFile": "Aperçu du fichier",
+    "previewBadge": "Aperçu",
+    "preview": "Prévisualiser"
   }
 }

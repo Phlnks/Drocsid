@@ -161,6 +161,7 @@ function FloatingStreamCard({
   popOutLabel: string;
   closeLabel: string;
 }) {
+  const { t } = useTranslation();
   const [rect, setRect] = useState<PipRect>(() => getInitialPipRect(index));
   const [isInteracting, setIsInteracting] = useState(false);
   const rectRef = useRef(rect);
@@ -333,7 +334,7 @@ function FloatingStreamCard({
       <div
         onPointerDown={startDrag}
         className="h-9 bg-zinc-800 px-2.5 flex items-center justify-between gap-2 shrink-0 cursor-grab active:cursor-grabbing select-none touch-none border-b border-zinc-700/60"
-        title="Glisser pour déplacer"
+        title={t('voice.dragToMove', 'Glisser pour déplacer')}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <GripHorizontal className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
@@ -351,7 +352,7 @@ function FloatingStreamCard({
               onFocus();
             }}
             className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors"
-            title="Agrandir"
+            title={t('voice.expandStream', 'Agrandir')}
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -402,25 +403,25 @@ function FloatingStreamCard({
         onPointerDown={startResize('left')}
         onClick={(e) => e.stopPropagation()}
         className="absolute top-9 bottom-3 left-0 w-1.5 cursor-ew-resize touch-none z-40"
-        title="Redimensionner"
+        title={t('voice.resizeStream', 'Redimensionner')}
       />
       <div
         onPointerDown={startResize('right')}
         onClick={(e) => e.stopPropagation()}
         className="absolute top-9 bottom-3 right-0 w-1.5 cursor-ew-resize touch-none z-40"
-        title="Redimensionner"
+        title={t('voice.resizeStream', 'Redimensionner')}
       />
       <div
         onPointerDown={startResize('bottom')}
         onClick={(e) => e.stopPropagation()}
         className="absolute bottom-0 left-3 right-3 h-1.5 cursor-ns-resize touch-none z-40"
-        title="Redimensionner"
+        title={t('voice.resizeStream', 'Redimensionner')}
       />
       <div
         onPointerDown={startResize('bottom-left')}
         onClick={(e) => e.stopPropagation()}
         className="absolute bottom-0 left-0 w-3.5 h-3.5 cursor-nesw-resize touch-none z-40 flex items-end justify-start p-0.5"
-        title="Redimensionner"
+        title={t('voice.resizeStream', 'Redimensionner')}
       >
         <span className="w-1.5 h-1.5 border-l-2 border-b-2 border-zinc-400/70 rounded-bl-[1px]" />
       </div>
@@ -428,7 +429,7 @@ function FloatingStreamCard({
         onPointerDown={startResize('bottom-right')}
         onClick={(e) => e.stopPropagation()}
         className="absolute bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize touch-none z-40 flex items-end justify-end p-0.5"
-        title="Redimensionner"
+        title={t('voice.resizeStream', 'Redimensionner')}
       >
         <span className="w-1.5 h-1.5 border-r-2 border-b-2 border-zinc-400/70 rounded-br-[1px]" />
       </div>

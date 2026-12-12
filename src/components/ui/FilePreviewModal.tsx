@@ -22,6 +22,7 @@ import {
 } from '../../lib/downloadFile';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { useAppStore } from '../../store/appStore';
+import { useTranslation } from 'react-i18next';
 
 interface FilePreviewModalProps {
   file: PreviewableFileInfo | null;
@@ -31,6 +32,7 @@ interface FilePreviewModalProps {
 const MAX_TEXT_PREVIEW_BYTES = 1.5 * 1024 * 1024; // 1.5 MB text render cap
 
 export default function FilePreviewModal({ file, onClose }: FilePreviewModalProps) {
+  const { t } = useTranslation();
   const { addNotification } = useAppStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +105,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         }
       } catch (err: any) {
         if (!cancelled) {
-          setError(err?.message || 'Impossible de charger la prévisualisation.');
+          setError(err?.message || t('filePreview.loadError', 'Impossible de charger la prévisualisation.'));
         }
       } finally {
         if (!cancelled) {
@@ -141,7 +143,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      addNotification('Impossible de copier dans le presse-papiers.', 'error');
+      addNotification(t('filePreview.copyError', 'Impossible de copier dans le presse-papiers.'), 'error');
     }
   };
 
@@ -150,7 +152,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
     try {
       const res = await downloadFile(file.url, file.name);
       if (!res.ok && !res.canceled) {
-        addNotification('Échec du téléchargement du fichier.', 'error');
+        addNotification(t('filePreview.downloadError', 'Échec du téléchargement du fichier.'), 'error');
       }
     } finally {
       setIsDownloading(false);
@@ -215,7 +217,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                   }`}
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  Rendu
+                  {t('filePreview.rendered', 'Rendu')}
                 </button>
                 <button
                   type="button"
@@ -227,7 +229,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                   }`}
                 >
                   <Code2 className="w-3.5 h-3.5" />
-                  Brut
+                  {t('filePreview.raw', 'Brut')}
                 </button>
               </div>
             )}
@@ -239,7 +241,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                 className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 transition-colors"
               >
                 <Code2 className="w-3.5 h-3.5 text-indigo-400" />
-                {jsonPretty ? 'Brut' : 'Formater JSON'}
+                {jsonPretty ? t('filePreview.raw', 'Brut') : t('filePreview.formatJson', 'Formater JSON')}
               </button>
             )}
 
@@ -248,7 +250,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                 type="button"
                 onClick={handleCopy}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 transition-colors"
-                title="Copier le contenu"
+                title={t('filePreview.copyContent', 'Copier le contenu')}
               >
                 {copied ? (
                   <Check className="w-4 h-4 text-emerald-400" />
@@ -256,7 +258,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                   <Copy className="w-4 h-4" />
                 )}
                 <span className="hidden sm:inline">
-                  {copied ? 'Copié' : 'Copier'}
+                  {copied ? t('filePreview.copied', 'Copié') : t('filePreview.copy', 'Copier')}
                 </span>
               </button>
             )}
@@ -266,21 +268,21 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
               onClick={handleDownload}
               disabled={isDownloading}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium transition-colors disabled:opacity-50"
-              title="Télécharger"
+              title={t('imageModal.download', 'Télécharger')}
             >
               {isDownloading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Download className="w-4 h-4" />
               )}
-              <span className="hidden sm:inline">Télécharger</span>
+              <span className="hidden sm:inline">{t('imageModal.download', 'Télécharger')}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
-              title="Fermer"
+              title={t('common.close', 'Fermer')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -292,14 +294,14 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
           {loading ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400">
               <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
-              <span className="text-sm">Chargement de l&apos;aperçu...</span>
+              <span className="text-sm">{t('filePreview.loading', "Chargement de l'aperçu...")}</span>
             </div>
           ) : error ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
               <AlertCircle className="w-10 h-10 text-red-400" />
               <div className="space-y-1 max-w-md">
                 <p className="text-sm font-semibold text-zinc-200">
-                  Aperçu indisponible
+                  {t('filePreview.unavailable', 'Aperçu indisponible')}
                 </p>
                 <p className="text-xs text-zinc-400">{error}</p>
               </div>
@@ -309,7 +311,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-medium transition-colors"
               >
                 <Download className="w-4 h-4" />
-                Télécharger le fichier
+                {t('filePreview.downloadFile', 'Télécharger le fichier')}
               </button>
             </div>
           ) : file.kind === 'pdf' && pdfBlobUrl ? (
@@ -323,14 +325,14 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
               {isTruncated && (
                 <div className="mb-4 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center justify-between gap-2">
                   <span>
-                    Fichier volumineux : seul le début (1,5 Mo) est affiché dans l&apos;aperçu.
+                    {t('filePreview.truncatedNotice', "Fichier volumineux : seul le début (1,5 Mo) est affiché dans l'aperçu.")}
                   </span>
                   <button
                     type="button"
                     onClick={handleDownload}
                     className="underline font-medium hover:text-amber-200 shrink-0"
                   >
-                    Télécharger en entier
+                    {t('filePreview.downloadFull', 'Télécharger en entier')}
                   </button>
                 </div>
               )}

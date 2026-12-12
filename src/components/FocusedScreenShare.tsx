@@ -6,8 +6,10 @@ import VideoPlayer from './VideoPlayer';
 import { Minimize2, X, Columns2, Rows2, MessageSquare, PanelRightClose, PanelBottomClose } from 'lucide-react';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import clsx from 'clsx';
+import { useTranslation } from 'react-i18next';
 
 export default function FocusedScreenShare() {
+  const { t } = useTranslation();
   const { user: currentUser } = useAuthStore();
   const {
     activeStreamFocus,
@@ -26,7 +28,7 @@ export default function FocusedScreenShare() {
     setStreamSplitLayout,
   } = useAppStore();
 
-  const [streamerName, setStreamerName] = useState('Utilisateur');
+  const [streamerName, setStreamerName] = useState(() => t('common.user', 'Utilisateur'));
 
   const isOwnStream = activeStreamFocus === currentUser?.id;
 
@@ -48,15 +50,15 @@ export default function FocusedScreenShare() {
         .single()
         .then(({ data }) => {
           if (data) {
-            setStreamerName(data.username || data.display_name || 'Utilisateur');
+            setStreamerName(data.username || data.display_name || t('common.user', 'Utilisateur'));
           }
         });
     } else if (activeStreamFocus === currentUser?.id) {
-      setStreamerName("Votre partage d'écran");
+      setStreamerName(t('voice.yourScreenShare', "Votre partage d'écran"));
     } else {
-      setStreamerName('Utilisateur');
+      setStreamerName(t('common.user', 'Utilisateur'));
     }
-  }, [activeStreamFocus, currentUser]);
+  }, [activeStreamFocus, currentUser, t]);
 
   const handleClose = () => {
     setActiveStreamFocus(null);
@@ -98,7 +100,9 @@ export default function FocusedScreenShare() {
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
           <span className="text-white text-sm md:text-base font-medium drop-shadow-md truncate">
-            Stream de {streamerName}
+            {isOwnStream
+              ? t('voice.yourScreenShare', "Votre partage d'écran")
+              : t('voice.streamBy', { name: streamerName, defaultValue: 'Stream de {{name}}' })}
           </span>
         </div>
 
@@ -117,7 +121,7 @@ export default function FocusedScreenShare() {
                   ? 'bg-indigo-500 text-white'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
               )}
-              title="Vue scindée côte à côte (chat à droite)"
+              title={t('voice.splitHorizontal', 'Vue scindée côte à côte (chat à droite)')}
             >
               <Columns2 className="w-4 h-4" />
             </button>
@@ -133,7 +137,7 @@ export default function FocusedScreenShare() {
                   ? 'bg-indigo-500 text-white'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
               )}
-              title="Vue scindée empilée (chat en bas)"
+              title={t('voice.splitVertical', 'Vue scindée empilée (chat en bas)')}
             >
               <Rows2 className="w-4 h-4" />
             </button>
@@ -149,7 +153,11 @@ export default function FocusedScreenShare() {
                 ? 'bg-black/55 border-white/15 text-zinc-100 hover:bg-black/80'
                 : 'bg-indigo-500 border-indigo-400 text-white hover:bg-indigo-600'
             )}
-            title={isStreamChatOpen ? 'Replier le panneau de chat' : 'Afficher le panneau de chat'}
+            title={
+              isStreamChatOpen
+                ? t('voice.hideChatTooltip', 'Replier le panneau de chat')
+                : t('voice.showChatTooltip', 'Afficher le panneau de chat')
+            }
           >
             {isStreamChatOpen ? (
               <CollapseChatIcon className="w-4 h-4" />
@@ -157,7 +165,9 @@ export default function FocusedScreenShare() {
               <MessageSquare className="w-4 h-4" />
             )}
             <span className="hidden sm:inline">
-              {isStreamChatOpen ? 'Masquer chat' : 'Afficher chat'}
+              {isStreamChatOpen
+                ? t('voice.hideChat', 'Masquer chat')
+                : t('voice.showChat', 'Afficher chat')}
             </span>
           </button>
 
@@ -165,7 +175,7 @@ export default function FocusedScreenShare() {
             type="button"
             onClick={handleMinimize}
             className="hidden md:flex p-2 rounded-full bg-black/55 border border-white/10 text-white hover:bg-black/80 transition-colors backdrop-blur-sm"
-            title="Réduire en vignette flottante"
+            title={t('voice.minimizeToPip', 'Réduire en vignette flottante')}
           >
             <Minimize2 className="w-4 h-4" />
           </button>
@@ -174,9 +184,9 @@ export default function FocusedScreenShare() {
             type="button"
             onClick={handleClose}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg"
-            title="Fermer le stream"
+            title={t('common.closeStream', 'Fermer le stream')}
           >
-            <span className="text-xs font-bold md:hidden">Quitter</span>
+            <span className="text-xs font-bold md:hidden">{t('voice.leaveShort', 'Quitter')}</span>
             <X className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
@@ -188,10 +198,10 @@ export default function FocusedScreenShare() {
           type="button"
           onClick={() => setIsStreamChatOpen(true)}
           className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-900/85 hover:bg-indigo-500 text-zinc-100 border border-zinc-700/80 shadow-lg text-xs font-medium backdrop-blur-sm absolute top-3 right-3 z-10 opacity-90 group-hover/focus:opacity-0 pointer-events-auto group-hover/focus:pointer-events-none transition-all"
-          title="Afficher le panneau de chat"
+          title={t('voice.showChatTooltip', 'Afficher le panneau de chat')}
         >
           <MessageSquare className="w-3.5 h-3.5" />
-          Chat
+          {t('voice.chatLabel', 'Chat')}
         </button>
       )}
 
