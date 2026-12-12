@@ -34,6 +34,7 @@ import { createNoiseFilterPipeline, NoiseFilterPipeline } from "../../lib/audio/
 import { createVoiceActivityMeter } from "../../lib/audio/voiceActivity";
 import { APP_VERSION } from "../../version";
 import { useEscapeKey } from "../../lib/useEscapeKey";
+import { MAX_CUSTOM_STATUS_LENGTH } from "../StatusContent";
 
 type SettingsTab =
   | "voice"
@@ -248,12 +249,16 @@ export default function UserSettingsModal({
 
 
   const handleEmojiClick = (emojiData: any) => {
-    const emojiText = emojiData.emoji;
+    const emojiText = emojiData.emoji || "";
 
-    setProfile((prev) => ({
-      ...prev,
-      custom_status: (prev.custom_status || "") + emojiText,
-    }));
+    setProfile((prev) => {
+      const next = (prev.custom_status || "") + emojiText;
+      if (next.length > MAX_CUSTOM_STATUS_LENGTH) return prev;
+      return {
+        ...prev,
+        custom_status: next,
+      };
+    });
     setShowEmojiPicker(false);
   };
 
@@ -486,19 +491,23 @@ export default function UserSettingsModal({
     if (!user) return;
     setIsSaving(true);
     try {
+      const trimmedCustomStatus = profile.custom_status
+        .trim()
+        .slice(0, MAX_CUSTOM_STATUS_LENGTH);
       // Use upsert instead of update to handle missing profiles
       const { error } = await supabase.from("profiles").upsert({
         id: user.id,
         username: profile.username,
         avatar_url: profile.avatar_url,
         status: profile.status,
-        custom_status: profile.custom_status,
+        custom_status: trimmedCustomStatus,
         bio: profile.bio,
       });
 
       if (error) throw error;
 
-      const savedSnapshot = { ...profile };
+      const savedSnapshot = { ...profile, custom_status: trimmedCustomStatus };
+      setProfile(savedSnapshot);
       setSavedProfile(savedSnapshot);
       setIsUnsavedHighlighted(false);
       useAuthStore.getState().setCurrentUserProfile((prev: any) =>
@@ -1259,56 +1268,80 @@ export default function UserSettingsModal({
                         </label>
                         <div className="relative flex items-center gap-2">
                           <div className="relative">
-                            <button
-                              type="button"
-                              onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                              className="bg-zinc-800 border border-zinc-700 hover:border-zinc-600 rounded-md p-2 text-zinc-400 hover:text-zinc-200 transition-colors"
-                              title="Ajouter un emoji"
-                            >
-                              <SmilePlus className="w-5 h-5" />
-                            </button>
-
-                            {showEmojiPicker && (
-                              <div
-                                ref={emojiPickerRef}
-                                className="absolute left-0 bottom-full mb-2 z-50 shadow-xl"
+                              <button
+                                type="button"
+                                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                                className="bg-zinc-800 border border-zinc-700 hover:border-zinc-600 rounded-md p-2 text-zinc-400 hover:text-zinc-200 transition-colors"
+                                title={t("userPanel.addEmoji", "Ajouter un emoji")}
                               >
-                                <Suspense
-                                  fallback={
-                                    <div className="w-[300px] h-[350px] bg-zinc-800 rounded-lg flex items-center justify-center border border-zinc-700">
-                                      <Loader2 className="w-6 h-6 text-indigo-500 animate-spin" />
-                                    </div>
-                                  }
+                                <SmilePlus className="w-5 h-5" />
+                              </button>
+
+                              {showEmojiPicker && (
+                                <div
+                                  ref={emojiPickerRef}
+                                  className="absolute left-0 bottom-full mb-2 z-50 shadow-xl"
                                 >
-                                  <EmojiPicker
-                                    theme={"dark" as any}
-                                    onEmojiClick={handleEmojiClick}
-                                    lazyLoadEmojis={true}
-                                    height={350}
-                                    width={300}
-                                    searchPlaceholder={t(
-                                      "chatArea.searchPlaceholder"
-                                    )}
-                                    skinTonesDisabled={true}
-                                    previewConfig={{ showPreview: false }}
-                                  />
-                                </Suspense>
-                              </div>
-                            )}
+                                  <Suspense
+                                    fallback={
+                                      <div className="w-[300px] h-[350px] bg-zinc-800 rounded-lg flex items-center justify-center border border-zinc-700">
+                                        <Loader2 className="w-6 h-6 text-indigo-500 animate-spin" />
+                                      </div>
+                                    }
+                                  >
+                                    <EmojiPicker
+                                      theme={"dark" as any}
+                                      onEmojiClick={handleEmojiClick}
+                                      lazyLoadEmojis={true}
+                                      height={350}
+                                      width={300}
+                                      searchPlaceholder={t(
+                                        "chatArea.searchPlaceholder"
+                                      )}
+                                      skinTonesDisabled={true}
+                                      previewConfig={{ showPreview: false }}
+                                    />
+                                  </Suspense>
+                                </div>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={profile.custom_status}
+                              maxLength={MAX_CUSTOM_STATUS_LENGTH}
+                              onChange={(e) =>
+                                setProfile({
+                                  ...profile,
+                                  custom_status: e.target.value.slice(0, MAX_CUSTOM_STATUS_LENGTH),
+                                })
+                              }
+                              placeholder={t("modals.userProfile.customStatusPlaceholder", "Ex: 💻 En train de coder")}
+                              className="flex-1 min-w-0 bg-zinc-800 border border-zinc-700 rounded-md px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500"
+                            />
+                            {(() => {
+                              const remaining = Math.max(
+                                0,
+                                MAX_CUSTOM_STATUS_LENGTH - (profile.custom_status?.length || 0)
+                              );
+                              return (
+                                <span
+                                  className={`text-xs font-mono tabular-nums shrink-0 min-w-[2.5ch] text-right select-none ${
+                                    remaining === 0
+                                      ? "text-red-400 font-semibold"
+                                      : remaining <= 10
+                                      ? "text-amber-400 font-medium"
+                                      : "text-zinc-400"
+                                  }`}
+                                  title={t("userPanel.remainingChars", {
+                                    count: remaining,
+                                    defaultValue: "{{count}} caractères restants",
+                                  })}
+                                >
+                                  {remaining}
+                                </span>
+                              );
+                            })()}
                           </div>
-                          <input
-                            type="text"
-                            value={profile.custom_status}
-                            onChange={(e) =>
-                              setProfile({
-                                ...profile,
-                                custom_status: e.target.value,
-                              })
-                            }
-                            placeholder={t("modals.userProfile.customStatusPlaceholder", "Ex: 💻 En train de coder")}
-                            className="flex-1 bg-zinc-800 border border-zinc-700 rounded-md px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
                       </div>
 
                       <div>

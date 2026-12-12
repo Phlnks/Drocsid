@@ -32,7 +32,7 @@ import {
 import UserAvatar from './ui/UserAvatar';
 import UserSettingsModal from './ui/UserSettingsModal';
 import { InstanceSettingsModal } from './InstanceSettingsModal';
-import StatusContent from './StatusContent';
+import StatusContent, { MAX_CUSTOM_STATUS_LENGTH } from './StatusContent';
 
 const EmojiPicker = lazy(() => import('emoji-picker-react'));
 const SuperAdminModal = lazy(() => import('./ui/SuperAdminModal'));
@@ -286,7 +286,7 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
   };
 
   const handleSaveCustomStatus = async (nextValue: string) => {
-    const trimmed = nextValue.trim();
+    const trimmed = nextValue.trim().slice(0, MAX_CUSTOM_STATUS_LENGTH);
     const prevCustom = currentCustomStatus;
     setIsSavingStatus(true);
     setCurrentUserProfile((prev: any) =>
@@ -737,8 +737,10 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                   <input
                     type="text"
                     value={customStatusDraft}
-                    onChange={(e) => setCustomStatusDraft(e.target.value)}
-                    maxLength={80}
+                    onChange={(e) =>
+                      setCustomStatusDraft(e.target.value.slice(0, MAX_CUSTOM_STATUS_LENGTH))
+                    }
+                    maxLength={MAX_CUSTOM_STATUS_LENGTH}
                     placeholder={t(
                       'modals.userProfile.customStatusPlaceholder',
                       'Définir un statut...'
@@ -761,6 +763,30 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                     </button>
                   )}
                 </div>
+                {(() => {
+                  const remaining = Math.max(
+                    0,
+                    MAX_CUSTOM_STATUS_LENGTH - customStatusDraft.length
+                  );
+                  return (
+                    <span
+                      className={clsx(
+                        'text-[11px] font-mono tabular-nums shrink-0 min-w-[2ch] text-right select-none',
+                        remaining === 0
+                          ? 'text-red-400 font-semibold'
+                          : remaining <= 10
+                          ? 'text-amber-400 font-medium'
+                          : 'text-zinc-500'
+                      )}
+                      title={t('userPanel.remainingChars', {
+                        count: remaining,
+                        defaultValue: '{{count}} caractères restants',
+                      })}
+                    >
+                      {remaining}
+                    </span>
+                  );
+                })()}
                 <button
                   type="submit"
                   disabled={isSavingStatus}
@@ -787,7 +813,11 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                     <EmojiPicker
                       theme={'dark' as any}
                       onEmojiClick={(emojiData: any) => {
-                        setCustomStatusDraft((prev) => `${prev}${emojiData.emoji || ''}`);
+                        const emoji = emojiData.emoji || '';
+                        setCustomStatusDraft((prev) => {
+                          const next = `${prev}${emoji}`;
+                          return next.length <= MAX_CUSTOM_STATUS_LENGTH ? next : prev;
+                        });
                         setShowStatusEmojiPicker(false);
                       }}
                       lazyLoadEmojis={true}

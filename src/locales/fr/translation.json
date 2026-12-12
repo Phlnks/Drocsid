@@ -1080,7 +1080,9 @@
     "usernameEmpty": "Le pseudo ne peut pas être vide.",
     "usernameTooShort": "Le pseudo doit contenir au moins 2 caractères.",
     "profileAndSettings": "Profil & Paramètres",
-    "clickProfileHint": "Cliquez sur votre profil pour ouvrir les paramètres complets."
+    "clickProfileHint": "Cliquez sur votre profil pour ouvrir les paramètres complets.",
+    "remainingChars_one": "{{count}} caractère restant",
+    "remainingChars_other": "{{count}} caractères restants"
   },
   "filePreview": {
     "loadError": "Impossible de charger la prévisualisation.",

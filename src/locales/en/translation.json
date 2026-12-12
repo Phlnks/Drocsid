@@ -1080,7 +1080,9 @@
     "usernameEmpty": "Username cannot be empty.",
     "usernameTooShort": "Username must be at least 2 characters.",
     "profileAndSettings": "Profile & Settings",
-    "clickProfileHint": "Click your profile to open full settings."
+    "clickProfileHint": "Click your profile to open full settings.",
+    "remainingChars_one": "{{count}} character remaining",
+    "remainingChars_other": "{{count}} characters remaining"
   },
   "filePreview": {
     "loadError": "Unable to load preview.",

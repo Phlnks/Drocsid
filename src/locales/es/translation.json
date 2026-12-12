@@ -1080,7 +1080,9 @@
     "usernameEmpty": "El nombre de usuario no puede estar vacío.",
     "usernameTooShort": "El nombre de usuario debe tener al menos 2 caracteres.",
     "profileAndSettings": "Perfil y Ajustes",
-    "clickProfileHint": "Haz clic en tu perfil para abrir todos los ajustes."
+    "clickProfileHint": "Haz clic en tu perfil para abrir todos los ajustes.",
+    "remainingChars_one": "{{count}} carácter restante",
+    "remainingChars_other": "{{count}} caracteres restantes"
   },
   "filePreview": {
     "loadError": "No se pudo cargar la vista previa.",
