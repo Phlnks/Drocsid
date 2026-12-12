@@ -1372,6 +1372,7 @@ export default function WebRTCManager() {
               name: profile?.username || profile?.display_name || 'Utilisateur',
               avatarUrl: profile?.avatar_url,
               isMuted: useAppStore.getState().isVoiceMuted,
+              isDeafened: useAppStore.getState().isDeafened,
               isStreaming: useAppStore.getState().isScreenSharing,
               joinedAt: new Date().toISOString()
             }
@@ -1462,7 +1463,13 @@ export default function WebRTCManager() {
           console.warn('[LK DEBUG] audioTrack apres NoiseGate:', audioTrack, '| mic tracks:', rawMicStreamRef.current?.getTracks().length);
           if (audioTrack) {
             const localAudioTrack = new LocalAudioTrack(audioTrack);
-            if (isVoiceMuted || isDeafened) {
+            const latestState = useAppStore.getState();
+            const hasPttKey = !!latestState.keybinds?.pushToTalk;
+            const pttMuted =
+              latestState.voiceSettings.inputMode === 'push_to_talk' &&
+              hasPttKey &&
+              !latestState.isPTTActive;
+            if (latestState.isVoiceMuted || latestState.isDeafened || pttMuted) {
               await localAudioTrack.mute();
             }
             await room.localParticipant.publishTrack(localAudioTrack, {

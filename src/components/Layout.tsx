@@ -106,8 +106,8 @@ export default function Layout() {
              {mobileTab === 'profile' ? (
                 <div className="flex-1 flex flex-col pt-6 px-4 gap-4">
                   <h2 className="text-2xl font-bold">Profil & Paramètres</h2>
-                  <div className="rounded-xl bg-zinc-950 overflow-hidden border border-zinc-800">
-                     <UserControlPanel />
+                  <div className="rounded-xl bg-zinc-950 border border-zinc-800">
+                     <UserControlPanel menuPlacement="bottom" />
                   </div>
                   <p className="text-zinc-500 text-sm mt-4 px-2">
                     Cliquez sur votre profil pour ouvrir les paramètres complets.

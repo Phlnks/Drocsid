@@ -47,6 +47,7 @@ export default function ChannelList() {
     addNotification,
     serverSettingsModal,
     setServerSettingsModal,
+    setServerChannels,
   } = useAppStore();
   const [channels, setChannels] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -198,6 +199,8 @@ export default function ChannelList() {
           if (isDenied) return false;
           return true;
         });
+
+        setServerChannels(selectedServerId, visibleChannels);
 
         if (visibleChannels.length > 0) {
           // Use latest selectedChannelId from store to avoid stale closure redirections

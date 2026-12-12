@@ -148,7 +148,75 @@ function remarkSpoilers() {
   };
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkSpoilers];
+function applyChannelMentionsToChildren(
+  children: MdastNode[],
+  sortedChannels: { id: string; name: string; lowerName: string }[]
+): MdastNode[] {
+  if (sortedChannels.length === 0) return children;
+  const output: MdastNode[] = [];
+
+  for (const child of children) {
+    if (child.type === "text" && typeof child.value === "string" && child.value.includes("#")) {
+      const text = child.value;
+      let cursor = 0;
+      let i = 0;
+
+      while (i < text.length) {
+        if (text[i] === "#" && (i === 0 || /[\s(]/.test(text[i - 1]))) {
+          const restLower = text.slice(i + 1).toLowerCase();
+          const matched = sortedChannels.find((ch) => {
+            if (!restLower.startsWith(ch.lowerName)) return false;
+            const nextChar = text[i + 1 + ch.lowerName.length];
+            return !nextChar || /[\s.,!?;:)\]}"']/.test(nextChar);
+          });
+
+          if (matched) {
+            if (i > cursor) {
+              output.push({ type: "text", value: text.slice(cursor, i) });
+            }
+            const rawSlice = text.slice(i, i + 1 + matched.lowerName.length);
+            output.push({
+              type: "link",
+              url: `https://channel.local/${matched.id}`,
+              children: [{ type: "text", value: rawSlice }],
+            });
+            i += 1 + matched.lowerName.length;
+            cursor = i;
+            continue;
+          }
+        }
+        i++;
+      }
+
+      if (cursor < text.length) {
+        output.push({ type: "text", value: text.slice(cursor) });
+      }
+    } else {
+      output.push(child);
+    }
+  }
+
+  return output;
+}
+
+function transformChannelMentions(
+  node: MdastNode,
+  sortedChannels: { id: string; name: string; lowerName: string }[]
+): void {
+  if (!Array.isArray(node.children) || SKIP_SPOILER_DESCEND.has(node.type) || node.type === "link") {
+    return;
+  }
+
+  for (const child of node.children) {
+    transformChannelMentions(child, sortedChannels);
+  }
+
+  if (PHRASING_SPOILER_CONTAINERS.has(node.type)) {
+    node.children = applyChannelMentionsToChildren(node.children, sortedChannels);
+  }
+}
+
+const BASE_REMARK_PLUGINS = [remarkGfm, remarkSpoilers];
 
 const YOUTUBE_ID_REGEX = /^[a-zA-Z0-9_-]{6,20}$/;
 const YOUTUBE_TEST_REGEX =
@@ -224,6 +292,35 @@ function MessageContentInner({
     x: number;
     y: number;
   } | null>(null);
+
+  const serverChannels = useAppStore((state) =>
+    serverId ? state.serverChannels[serverId] : undefined
+  );
+
+  const sortedChannelsForMentions = useMemo(() => {
+    if (!serverId || !Array.isArray(serverChannels) || serverChannels.length === 0) {
+      return [];
+    }
+    return serverChannels
+      .filter((c: any) => c?.id && c?.name && c.type !== "CATEGORY")
+      .map((c: any) => ({
+        id: String(c.id),
+        name: String(c.name),
+        lowerName: String(c.name).toLowerCase(),
+      }))
+      .sort((a, b) => b.lowerName.length - a.lowerName.length);
+  }, [serverId, serverChannels]);
+
+  const remarkPlugins = useMemo(() => {
+    if (sortedChannelsForMentions.length === 0) return BASE_REMARK_PLUGINS;
+    return [
+      remarkGfm,
+      remarkSpoilers,
+      () => (tree: MdastNode) => {
+        transformChannelMentions(tree, sortedChannelsForMentions);
+      },
+    ];
+  }, [sortedChannelsForMentions]);
 
   const usersMapRef = useRef(usersMap);
   usersMapRef.current = usersMap;
@@ -420,6 +517,28 @@ function MessageContentInner({
             </span>
           );
         }
+        if (href?.startsWith("https://channel.local/")) {
+          const targetChannelId = href.replace("https://channel.local/", "");
+          return (
+            <span
+              className="bg-indigo-500/20 text-indigo-300 px-1.5 py-0.5 rounded-md font-medium cursor-pointer hover:bg-indigo-500/35 hover:text-indigo-200 transition-colors inline-flex items-center"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const store = useAppStore.getState();
+                const channels = serverId ? store.serverChannels[serverId] : [];
+                const targetChannel = channels?.find((c: any) => c.id === targetChannelId);
+                if (targetChannel?.type === "VOICE") {
+                  store.setConnectedVoiceChannelId(targetChannel.id, serverId || null);
+                }
+                store.setSelectedChannelId(targetChannelId);
+              }}
+              title="Aller vers ce salon"
+            >
+              {children}
+            </span>
+          );
+        }
         if (!href) {
           return <span className="text-zinc-300">{children}</span>;
         }
@@ -474,7 +593,7 @@ function MessageContentInner({
         }`}
       >
         <ReactMarkdown
-          remarkPlugins={REMARK_PLUGINS}
+          remarkPlugins={remarkPlugins as any}
           components={components as any}
         >
           {processedContent}

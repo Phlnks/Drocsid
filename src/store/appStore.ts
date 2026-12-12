@@ -71,6 +71,20 @@ interface VoiceParticipant {
   joinedAt: string;
 }
 
+export interface PendingAttachment {
+  id: string;
+  file: File;
+  kind: 'image' | 'video' | 'audio' | 'file';
+  previewUrl: string | null;
+}
+
+export interface PendingVoiceDraft {
+  id: string;
+  file: File;
+  url: string;
+  duration: number;
+}
+
 export interface OptimisticRetryContext {
   channelId: string;
   serverId: string;
@@ -165,6 +179,9 @@ interface AppState {
   highlightedMessageId: string | null;
   notifications: Notification[];
   drafts: Record<string, string>;
+  fileDrafts: Record<string, PendingAttachment[]>;
+  voiceDrafts: Record<string, PendingVoiceDraft | null>;
+  serverChannels: Record<string, any[]>;
   soundboardVolume: number;
   isSoundboardMuted: boolean;
   voiceVolume: number;
@@ -233,6 +250,17 @@ interface AppState {
   clearSpeakingUsers: () => void;
   setHighlightedMessageId: (id: string | null) => void;
   setDraft: (id: string, content: string) => void;
+  setFileDrafts: (
+    channelId: string,
+    updater: PendingAttachment[] | ((prev: PendingAttachment[]) => PendingAttachment[])
+  ) => void;
+  clearFileDrafts: (channelId: string, revokePreviews?: boolean) => void;
+  setVoiceDraft: (
+    channelId: string,
+    draft: PendingVoiceDraft | null,
+    revokeExisting?: boolean
+  ) => void;
+  setServerChannels: (serverId: string, channels: any[]) => void;
   addNotification: (message: string, type?: 'success' | 'error' | 'info') => void;
   removeNotification: (id: string) => void;
   setMobileTab: (tab: 'messages' | 'servers' | 'channels' | 'notifications' | 'profile') => void;
@@ -291,6 +319,9 @@ export const useAppStore = create<AppState>((set) => ({
   highlightedMessageId: null,
   notifications: [],
   drafts: safeParse('drocsid-drafts', {}),
+  fileDrafts: {},
+  voiceDrafts: {},
+  serverChannels: {},
   soundboardVolume: safeParse('drocsid-soundboard-volume', 0.1),
   isSoundboardMuted: safeParse('drocsid-soundboard-muted', false),
   voiceVolume: safeParse('drocsid-voice-volume', 1.0),
@@ -616,6 +647,50 @@ export const useAppStore = create<AppState>((set) => ({
     localStorage.setItem('drocsid-drafts', JSON.stringify(newDrafts));
     return { drafts: newDrafts };
   }),
+  setFileDrafts: (channelId, updater) => set((state) => {
+    const prev = state.fileDrafts[channelId] || [];
+    const next = typeof updater === 'function' ? updater(prev) : updater;
+    const nextMap = { ...state.fileDrafts };
+    if (next.length === 0) {
+      delete nextMap[channelId];
+    } else {
+      nextMap[channelId] = next;
+    }
+    return { fileDrafts: nextMap };
+  }),
+  clearFileDrafts: (channelId, revokePreviews = true) => set((state) => {
+    const prev = state.fileDrafts[channelId];
+    if (!prev || prev.length === 0) return state;
+    if (revokePreviews) {
+      prev.forEach((item) => {
+        if (item.previewUrl) {
+          try { URL.revokeObjectURL(item.previewUrl); } catch {}
+        }
+      });
+    }
+    const nextMap = { ...state.fileDrafts };
+    delete nextMap[channelId];
+    return { fileDrafts: nextMap };
+  }),
+  setVoiceDraft: (channelId, draft, revokeExisting = true) => set((state) => {
+    const prev = state.voiceDrafts[channelId];
+    if (revokeExisting && prev?.url && prev.url !== draft?.url) {
+      try { URL.revokeObjectURL(prev.url); } catch {}
+    }
+    const nextMap = { ...state.voiceDrafts };
+    if (!draft) {
+      delete nextMap[channelId];
+    } else {
+      nextMap[channelId] = draft;
+    }
+    return { voiceDrafts: nextMap };
+  }),
+  setServerChannels: (serverId, channels) => set((state) => ({
+    serverChannels: {
+      ...state.serverChannels,
+      [serverId]: channels,
+    },
+  })),
   addNotification: (message, type = 'success') => set((state) => {
     const id = Math.random().toString(36).substring(2, 9);
     return { notifications: [...state.notifications, { id, message, type }] };

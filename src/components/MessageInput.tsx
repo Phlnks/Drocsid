@@ -1,7 +1,7 @@
-import React, { useState, useRef, useEffect, lazy, Suspense } from "react";
+import React, { useState, useRef, useEffect, useMemo, lazy, Suspense } from "react";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
-import { useAppStore } from "../store/appStore";
+import { useAppStore, type PendingAttachment } from "../store/appStore";
 import {
   PlusCircle,
   Loader2,
@@ -19,9 +19,17 @@ import {
   Music,
   Trash2,
   Plus,
+  Hash,
+  Volume2,
+  Play,
+  Pause,
+  Bold,
+  Code,
+  EyeOff,
 } from "lucide-react";
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 import PromptModal from "./ui/PromptModal";
+import UserAvatar from "./ui/UserAvatar";
 import socket from "../lib/socket";
 import PollModal from "./PollModal";
 import { useTranslation } from "react-i18next";
@@ -30,17 +38,28 @@ import GifPicker from "./GifPicker";
 import {
   detectAttachmentKind,
   sendMessageOptimistic,
-  type AttachmentKind,
 } from "../lib/sendMessage";
+import {
+  loadStandardEmojis,
+  filterStandardEmojis,
+  type StandardEmojiItem,
+} from "../lib/emojiAutocomplete";
 
 const MAX_PENDING_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
-interface PendingAttachment {
+type AutocompleteTrigger =
+  | { type: "mention"; query: string; replaceStart: number }
+  | { type: "channel"; query: string; replaceStart: number }
+  | { type: "emoji"; query: string; replaceStart: number };
+
+interface EmojiSuggestionItem {
   id: string;
-  file: File;
-  kind: AttachmentKind;
-  previewUrl: string | null;
+  shortcode: string;
+  label: string;
+  url?: string;
+  emoji?: string;
+  isCustom: boolean;
 }
 
 const formatFileSize = (bytes: number): string => {
@@ -50,8 +69,9 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const formatTime = (seconds: number) => {
+  if (!seconds || isNaN(seconds) || seconds === Infinity) return "0:00";
   const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
+  const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 };
 
@@ -76,12 +96,41 @@ export default function MessageInput({
 }: MessageInputProps) {
   const { t } = useTranslation();
   const { user, currentUserProfile } = useAuthStore();
-  const { addNotification, drafts, setDraft } = useAppStore();
+  const {
+    addNotification,
+    drafts,
+    setDraft,
+    setFileDrafts,
+    clearFileDrafts,
+    setVoiceDraft,
+    setServerChannels,
+    voiceSettings,
+  } = useAppStore();
+
+  const pendingFiles = useAppStore(
+    (state) => state.fileDrafts[channelId] || []
+  );
+  const pendingVoice = useAppStore(
+    (state) => state.voiceDrafts[channelId] || null
+  );
+  const cachedServerChannels = useAppStore((state) =>
+    serverId && !isDM ? state.serverChannels[serverId] : undefined
+  );
+
   const [content, setContent] = useState(drafts[channelId] || "");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [users, setUsers] = useState<any[]>([]);
-  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const [mentionIndex, setMentionIndex] = useState(0);
+  const [fallbackChannels, setFallbackChannels] = useState<any[]>([]);
+  const [standardEmojis, setStandardEmojis] = useState<StandardEmojiItem[]>([]);
+  const [autocomplete, setAutocomplete] = useState<AutocompleteTrigger | null>(
+    null
+  );
+  const [autocompleteIndex, setAutocompleteIndex] = useState(0);
+  const [selectionRange, setSelectionRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [promptConfig, setPromptConfig] = useState<{
     isOpen: boolean;
@@ -98,36 +147,41 @@ export default function MessageInput({
   const [serverEmojis, setServerEmojis] = useState<
     { name: string; url: string }[]
   >([]);
+
+  // Voice recording & pre-listening state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(
     null
   );
+  const [isVoicePlaying, setIsVoicePlaying] = useState(false);
+  const [voiceCurrentTime, setVoiceCurrentTime] = useState(0);
+  const [voiceDuration, setVoiceDuration] = useState(0);
+
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [isPollModalOpen, setIsPollModalOpen] = useState(false);
-  const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recordingIntervalRef = useRef<any>(null);
+  const recordingTimeRef = useRef(0);
+  const recordingCancelledRef = useRef(false);
   const addMenuRef = useRef<HTMLDivElement>(null);
-  const pendingFilesRef = useRef<PendingAttachment[]>([]);
+  const voicePreviewAudioRef = useRef<HTMLAudioElement>(null);
+  const activeOptionRef = useRef<HTMLDivElement>(null);
 
+  const serverChannels = cachedServerChannels ?? fallbackChannels;
+
+  // Lazy-load standard emoji index when component mounts so `:emoji` autocomplete is instant
   useEffect(() => {
-    pendingFilesRef.current = pendingFiles;
-  }, [pendingFiles]);
-
-  const revokePreviewUrls = (items: PendingAttachment[]) => {
-    items.forEach((item) => {
-      if (item.previewUrl) {
-        URL.revokeObjectURL(item.previewUrl);
+    let active = true;
+    loadStandardEmojis().then((items) => {
+      if (active && items.length > 0) {
+        setStandardEmojis(items);
       }
     });
-  };
-
-  useEffect(() => {
     return () => {
-      revokePreviewUrls(pendingFilesRef.current);
+      active = false;
     };
   }, []);
 
@@ -169,7 +223,7 @@ export default function MessageInput({
 
     if (validFiles.length === 0) return;
 
-    setPendingFiles((prev) => {
+    setFileDrafts(channelId, (prev) => {
       const remainingSlots = MAX_PENDING_FILES - prev.length;
       if (remainingSlots <= 0) {
         addNotification(
@@ -222,20 +276,19 @@ export default function MessageInput({
   };
 
   const removePendingFile = (id: string) => {
-    setPendingFiles((prev) => {
+    setFileDrafts(channelId, (prev) => {
       const target = prev.find((item) => item.id === id);
       if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
+        try {
+          URL.revokeObjectURL(target.previewUrl);
+        } catch {}
       }
       return prev.filter((item) => item.id !== id);
     });
   };
 
   const clearPendingFiles = () => {
-    setPendingFiles((prev) => {
-      revokePreviewUrls(prev);
-      return [];
-    });
+    clearFileDrafts(channelId, true);
   };
 
   useEffect(() => {
@@ -251,22 +304,68 @@ export default function MessageInput({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // Voice preview audio player sink & reset when switching channels or drafts
+  useEffect(() => {
+    setIsVoicePlaying(false);
+    setVoiceCurrentTime(0);
+    setVoiceDuration(pendingVoice?.duration || 0);
+  }, [channelId, pendingVoice?.id, pendingVoice?.duration]);
+
+  useEffect(() => {
+    const el = voicePreviewAudioRef.current;
+    if (!el) return;
+    const speakerId = voiceSettings?.selectedSpeakerId || "";
+    if (typeof (el as any).setSinkId === "function") {
+      (el as any).setSinkId(speakerId).catch(() => {});
+    }
+  }, [voiceSettings?.selectedSpeakerId, pendingVoice?.id]);
+
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
       const chunks: Blob[] = [];
+      const targetChannelId = channelId;
 
-      recorder.ondataavailable = (e) => chunks.push(e.data);
-      recorder.onstop = async () => {
-        const audioBlob = new Blob(chunks, { type: "audio/webm" });
+      recordingCancelledRef.current = false;
+      recordingTimeRef.current = 0;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (recordingCancelledRef.current) {
+          recordingCancelledRef.current = false;
+          return;
+        }
+        const blobType = recorder.mimeType || "audio/webm";
+        const audioBlob = new Blob(chunks, { type: blobType });
+        if (audioBlob.size === 0) return;
+
         const voiceFile = new File(
           [audioBlob],
           `voice-message-${Date.now()}.webm`,
-          { type: "audio/webm" }
+          { type: blobType }
         );
-        await sendPayload("", voiceFile, null, "voice");
-        stream.getTracks().forEach((track) => track.stop());
+        const url = URL.createObjectURL(audioBlob);
+        setVoiceDraft(
+          targetChannelId,
+          {
+            id: `voice-${Date.now()}`,
+            file: voiceFile,
+            url,
+            duration: Math.max(1, recordingTimeRef.current),
+          },
+          true
+        );
       };
 
       recorder.start();
@@ -274,7 +373,8 @@ export default function MessageInput({
       setIsRecording(true);
       setRecordingTime(0);
       recordingIntervalRef.current = setInterval(() => {
-        setRecordingTime((prev) => prev + 1);
+        recordingTimeRef.current += 1;
+        setRecordingTime(recordingTimeRef.current);
       }, 1000);
     } catch (err) {
       console.error("Error accessing microphone:", err);
@@ -284,10 +384,66 @@ export default function MessageInput({
 
   const stopRecording = () => {
     if (mediaRecorder && isRecording) {
+      recordingCancelledRef.current = false;
       mediaRecorder.stop();
       setIsRecording(false);
+      setMediaRecorder(null);
       clearInterval(recordingIntervalRef.current);
     }
+  };
+
+  const cancelRecording = () => {
+    recordingCancelledRef.current = true;
+    setIsRecording(false);
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      mediaRecorder.stop();
+    }
+    setMediaRecorder(null);
+    clearInterval(recordingIntervalRef.current);
+  };
+
+  const toggleVoicePreviewPlay = () => {
+    const audio = voicePreviewAudioRef.current;
+    if (!audio) return;
+    if (isVoicePlaying) {
+      audio.pause();
+    } else {
+      audio.play().catch((err) => {
+        console.error("Voice preview playback error:", err);
+      });
+    }
+  };
+
+  const handleSeekVoicePreview = (e: React.MouseEvent<HTMLDivElement>) => {
+    const audio = voicePreviewAudioRef.current;
+    const total = voiceDuration || pendingVoice?.duration || 0;
+    if (!audio || !total) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * total;
+    setVoiceCurrentTime(ratio * total);
+  };
+
+  const discardPendingVoice = () => {
+    if (voicePreviewAudioRef.current) {
+      voicePreviewAudioRef.current.pause();
+    }
+    setIsVoicePlaying(false);
+    setVoiceDraft(channelId, null, true);
+  };
+
+  const sendPendingVoice = async () => {
+    if (!pendingVoice) return;
+    if (voicePreviewAudioRef.current) {
+      voicePreviewAudioRef.current.pause();
+    }
+    setIsVoicePlaying(false);
+    const voiceSnapshot = pendingVoice;
+    // Transfer URL ownership to optimistic item without revoking here
+    setVoiceDraft(channelId, null, false);
+    await sendPayload("", voiceSnapshot.file, null, "voice", undefined, [
+      voiceSnapshot.url,
+    ]);
   };
 
   useEffect(() => {
@@ -297,8 +453,10 @@ export default function MessageInput({
   }, [replyingTo]);
 
   useEffect(() => {
-    setContent(drafts[channelId] || "");
-    clearPendingFiles();
+    setContent(useAppStore.getState().drafts[channelId] || "");
+    setAutocomplete(null);
+    setAutocompleteIndex(0);
+    setSelectionRange(null);
   }, [channelId]);
 
   React.useLayoutEffect(() => {
@@ -309,23 +467,110 @@ export default function MessageInput({
         120
       )}px`;
     }
-  }, [content]);
+  }, [content, channelId]);
 
-  // ✅ FIX: chargement filtré — avant: select('*') chargeait TOUTE la table profiles
+  // Fetch members + roles (for colored @mentions and avatars) & fallback channels
   useEffect(() => {
     if (!user) return;
-    const fetchUsers = async () => {
+    let active = true;
+
+    const fetchMentionData = async () => {
       try {
         let memberIds: string[] = [];
+        const roleInfoByUserId = new Map<
+          string,
+          { color: string; roleName: string }
+        >();
 
         if (serverId && !isDM) {
-          const { data: members } = await supabase
-            .from("server_members")
-            .select("user_id")
-            .eq("server_id", serverId);
+          const [
+            { data: members },
+            { data: rolesData },
+            { data: serverRow },
+          ] = await Promise.all([
+            supabase
+              .from("server_members")
+              .select("user_id, roles")
+              .eq("server_id", serverId),
+            supabase
+              .from("roles")
+              .select("id, name, color, order, permissions")
+              .eq("server_id", serverId)
+              .order("order", { ascending: true }),
+            supabase
+              .from("servers")
+              .select("owner_id")
+              .eq("id", serverId)
+              .maybeSingle(),
+          ]);
+
           memberIds = (members ?? [])
             .map((m: any) => m.user_id)
             .filter(Boolean);
+
+          const sortedRoles = (rolesData ?? []).slice().sort((a: any, b: any) => {
+            return (a.order || 0) - (b.order || 0);
+          });
+
+          for (const member of members ?? []) {
+            if (!Array.isArray(member.roles) || member.roles.length === 0)
+              continue;
+            for (const role of sortedRoles) {
+              if (member.roles.includes(role.id)) {
+                if (role.color && role.color !== "#99aab5") {
+                  roleInfoByUserId.set(member.user_id, {
+                    color: role.color,
+                    roleName: role.name,
+                  });
+                  break;
+                }
+              }
+            }
+          }
+
+          // Fallback fetch channels if ChannelList hasn't cached them yet
+          if (!useAppStore.getState().serverChannels[serverId]) {
+            const { data: channelsData } = await supabase
+              .from("channels")
+              .select("*")
+              .eq("server_id", serverId)
+              .order("order", { ascending: true });
+
+            if (active && channelsData) {
+              const myMember = (members ?? []).find(
+                (m: any) => m.user_id === user.id
+              );
+              const isOwner = serverRow?.owner_id === user.id;
+              const visible = channelsData.filter((c: any) => {
+                if (isOwner) return true;
+                const isRestricted = sortedRoles.some((r: any) =>
+                  r.permissions?.includes(`RESTRICT_CHANNEL_${c.id}`)
+                );
+                let isAdmin = false;
+                let isDenied = false;
+                let isAllowed = false;
+                if (myMember && Array.isArray(myMember.roles)) {
+                  if (myMember.roles.includes("owner")) return true;
+                  const userRoles = sortedRoles.filter((r: any) =>
+                    myMember.roles.includes(r.id)
+                  );
+                  for (const role of userRoles) {
+                    if (role.permissions?.includes("ADMINISTRATOR"))
+                      isAdmin = true;
+                    if (role.permissions?.includes(`DENY_CHANNEL_${c.id}`))
+                      isDenied = true;
+                    if (role.permissions?.includes(`ALLOW_CHANNEL_${c.id}`))
+                      isAllowed = true;
+                  }
+                }
+                if (isAdmin || isAllowed) return true;
+                if (isRestricted || isDenied) return false;
+                return true;
+              });
+              setFallbackChannels(visible);
+              setServerChannels(serverId, visible);
+            }
+          }
         } else {
           const { data: dms } = await supabase
             .from("dms")
@@ -340,20 +585,38 @@ export default function MessageInput({
           memberIds = Array.from(set);
         }
 
-        if (memberIds.length === 0) return;
+        if (memberIds.length === 0) {
+          if (active) setUsers([]);
+          return;
+        }
 
         const { data } = await supabase
           .from("profiles")
-          .select("id, username, display_name, avatar_url")
+          .select("id, username, display_name, avatar_url, status")
           .in("id", memberIds);
 
-        if (data) setUsers(data);
+        if (active && data) {
+          setUsers(
+            data.map((u: any) => {
+              const roleInfo = roleInfoByUserId.get(u.id);
+              return {
+                ...u,
+                roleColor: roleInfo?.color || null,
+                roleName: roleInfo?.roleName || null,
+              };
+            })
+          );
+        }
       } catch (err) {
         console.error("[MessageInput] fetchUsers error:", err);
       }
     };
-    fetchUsers();
-  }, [serverId, isDM, user]);
+
+    fetchMentionData();
+    return () => {
+      active = false;
+    };
+  }, [serverId, isDM, user, setServerChannels]);
 
   useEffect(() => {
     if (serverId && !isDM) {
@@ -365,6 +628,8 @@ export default function MessageInput({
           .maybeSingle();
         if (data && data.custom_emojis) {
           setServerEmojis(data.custom_emojis);
+        } else {
+          setServerEmojis([]);
         }
       };
       fetchEmojis();
@@ -394,51 +659,302 @@ export default function MessageInput({
       return () => {
         supabase.removeChannel(channel);
       };
+    } else {
+      setServerEmojis([]);
     }
   }, [serverId, isDM]);
 
-  const filteredUsers =
-    mentionQuery !== null
-      ? [{ username: "everyone", id: "everyone" }, ...users].filter((u) =>
-          (u.username || u.displayName || "")
-            .toLowerCase()
-            .includes(mentionQuery.toLowerCase())
-        )
-      : [];
+  const mentionSuggestions = useMemo(() => {
+    if (autocomplete?.type !== "mention") return [];
+    const q = autocomplete.query.toLowerCase();
+    const list = !isDM
+      ? [{ username: "everyone", id: "everyone", isEveryone: true }, ...users]
+      : users;
+
+    return list
+      .filter((u) => {
+        const name = (u.username || "").toLowerCase();
+        const display = (u.display_name || "").toLowerCase();
+        return name.includes(q) || display.includes(q);
+      })
+      .sort((a, b) => {
+        if (a.isEveryone) return -1;
+        if (b.isEveryone) return 1;
+        const aName = (a.username || a.display_name || "").toLowerCase();
+        const bName = (b.username || b.display_name || "").toLowerCase();
+        const aStarts = aName.startsWith(q) ? 0 : 1;
+        const bStarts = bName.startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return aName.localeCompare(bName);
+      })
+      .slice(0, 20);
+  }, [autocomplete, users, isDM]);
+
+  const channelSuggestions = useMemo(() => {
+    if (autocomplete?.type !== "channel" || isDM) return [];
+    const q = autocomplete.query.toLowerCase();
+    return (serverChannels || [])
+      .filter(
+        (c: any) =>
+          c?.id &&
+          c?.name &&
+          c.type !== "CATEGORY" &&
+          c.name.toLowerCase().includes(q)
+      )
+      .sort((a: any, b: any) => {
+        const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return (a.order || 0) - (b.order || 0);
+      })
+      .slice(0, 15);
+  }, [autocomplete, serverChannels, isDM]);
+
+  const emojiSuggestions = useMemo<EmojiSuggestionItem[]>(() => {
+    if (autocomplete?.type !== "emoji") return [];
+    const q = autocomplete.query.toLowerCase();
+
+    const customMatches: EmojiSuggestionItem[] = serverEmojis
+      .filter((e) => e.name.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((e) => ({
+        id: `custom-${e.name}`,
+        shortcode: e.name,
+        label: t("messageInput.serverEmoji", "Emoji du serveur"),
+        url: e.url,
+        isCustom: true,
+      }));
+
+    const stdMatches: EmojiSuggestionItem[] = filterStandardEmojis(
+      standardEmojis,
+      q,
+      14
+    ).map((e) => ({
+      id: `std-${e.shortcode}-${e.emoji}`,
+      shortcode: e.shortcode,
+      label: e.label,
+      emoji: e.emoji,
+      isCustom: false,
+    }));
+
+    return [...customMatches, ...stdMatches].slice(0, 14);
+  }, [autocomplete, serverEmojis, standardEmojis, t]);
+
+  const activeSuggestionsCount =
+    autocomplete?.type === "mention"
+      ? mentionSuggestions.length
+      : autocomplete?.type === "channel"
+      ? channelSuggestions.length
+      : autocomplete?.type === "emoji"
+      ? emojiSuggestions.length
+      : 0;
+
+  useEffect(() => {
+    if (activeOptionRef.current) {
+      activeOptionRef.current.scrollIntoView({ block: "nearest" });
+    }
+  }, [autocompleteIndex, autocomplete?.type]);
 
   useEscapeKey(showAddMenu, () => setShowAddMenu(false), 40);
   useEscapeKey(showEmojiPicker, () => setShowEmojiPicker(false), 40);
   useEscapeKey(
-    mentionQuery !== null && filteredUsers.length > 0,
-    () => setMentionQuery(null),
+    autocomplete !== null && activeSuggestionsCount > 0,
+    () => setAutocomplete(null),
     35
   );
 
-  const insertMention = (username: string) => {
-    if (!inputRef.current) return;
-    const cursorPosition = inputRef.current.selectionStart || 0;
-    const textBeforeCursor = content.slice(0, cursorPosition);
-    const textAfterCursor = content.slice(cursorPosition);
+  const detectAutocomplete = (
+    text: string,
+    cursorPosition: number
+  ): AutocompleteTrigger | null => {
+    const textBeforeCursor = text.slice(0, cursorPosition);
 
-    const match = textBeforeCursor.match(/(?:^|\s)@([^"'\s]*)$/);
-    if (match) {
-      const start = cursorPosition - match[1].length - 1;
-      const mentionText = /^[a-zA-Z0-9_-]+$/.test(username)
-        ? `@${username}`
-        : `@"${username}"`;
-      const newContent =
-        content.slice(0, start) + `${mentionText} ` + textAfterCursor;
-      setContent(newContent);
-      setMentionQuery(null);
-
-      setTimeout(() => {
-        if (inputRef.current) {
-          inputRef.current.selectionStart = start + mentionText.length + 1;
-          inputRef.current.selectionEnd = start + mentionText.length + 1;
-          inputRef.current.focus();
-        }
-      }, 0);
+    const mentionMatch = textBeforeCursor.match(/(?:^|\s)@([^"'\s]*)$/);
+    if (mentionMatch) {
+      return {
+        type: "mention",
+        query: mentionMatch[1],
+        replaceStart: cursorPosition - mentionMatch[1].length - 1,
+      };
     }
+
+    if (!isDM && serverId) {
+      const channelMatch = textBeforeCursor.match(/(?:^|\s)#([^\s]*)$/);
+      if (channelMatch) {
+        return {
+          type: "channel",
+          query: channelMatch[1],
+          replaceStart: cursorPosition - channelMatch[1].length - 1,
+        };
+      }
+    }
+
+    const emojiMatch = textBeforeCursor.match(/(?:^|\s):([a-zA-Z0-9_+-]{2,32})$/);
+    if (emojiMatch) {
+      return {
+        type: "emoji",
+        query: emojiMatch[1],
+        replaceStart: cursorPosition - emojiMatch[1].length - 1,
+      };
+    }
+
+    return null;
+  };
+
+  const replaceAutocompleteRange = (insertedText: string) => {
+    if (!inputRef.current || !autocomplete) return;
+    const cursorPosition = inputRef.current.selectionStart || 0;
+    const start = autocomplete.replaceStart;
+    const textAfterCursor = content.slice(cursorPosition);
+    const nextContent =
+      content.slice(0, start) + insertedText + textAfterCursor;
+
+    setContent(nextContent);
+    setDraft(channelId, nextContent);
+    setAutocomplete(null);
+    setAutocompleteIndex(0);
+
+    const nextCursor = start + insertedText.length;
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.selectionStart = nextCursor;
+        inputRef.current.selectionEnd = nextCursor;
+        inputRef.current.focus();
+      }
+    }, 0);
+  };
+
+  const insertMention = (username: string) => {
+    const mentionText = /^[a-zA-Z0-9_.\-]+$/.test(username)
+      ? `@${username} `
+      : `@"${username}" `;
+    replaceAutocompleteRange(mentionText);
+  };
+
+  const insertChannel = (channelName: string) => {
+    replaceAutocompleteRange(`#${channelName} `);
+  };
+
+  const insertAutocompleteEmoji = (item: {
+    shortcode: string;
+    emoji?: string;
+    url?: string;
+    isCustom: boolean;
+  }) => {
+    const text = item.isCustom
+      ? `![custom_emoji:${item.shortcode}](${item.url}) `
+      : `${item.emoji} `;
+    replaceAutocompleteRange(text);
+  };
+
+  const applySelectionSuggestion = (idx: number) => {
+    if (!autocomplete) return;
+    if (autocomplete.type === "mention" && mentionSuggestions[idx]) {
+      insertMention(mentionSuggestions[idx].username);
+    } else if (autocomplete.type === "channel" && channelSuggestions[idx]) {
+      insertChannel(channelSuggestions[idx].name);
+    } else if (autocomplete.type === "emoji" && emojiSuggestions[idx]) {
+      insertAutocompleteEmoji(emojiSuggestions[idx]);
+    }
+  };
+
+  const syncSelectionState = () => {
+    const el = inputRef.current;
+    if (!el) {
+      setSelectionRange(null);
+      return;
+    }
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (end > start) {
+      setSelectionRange({ start, end });
+    } else {
+      setSelectionRange(null);
+    }
+  };
+
+  const applyFormatting = (kind: "bold" | "code" | "spoiler") => {
+    const el = inputRef.current;
+    if (!el) return;
+
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    const selected = content.slice(start, end);
+
+    let prefix = "**";
+    let suffix = "**";
+    let placeholder = "texte";
+
+    if (kind === "code") {
+      if (selected.includes("\n")) {
+        prefix = "```\n";
+        suffix = "\n```";
+      } else {
+        prefix = "`";
+        suffix = "`";
+      }
+      placeholder = "code";
+    } else if (kind === "spoiler") {
+      prefix = "||";
+      suffix = "||";
+      placeholder = "spoiler";
+    }
+
+    let replacement = "";
+    let nextSelStart = start;
+    let nextSelEnd = end;
+
+    if (selected.length === 0) {
+      replacement = `${prefix}${placeholder}${suffix}`;
+      nextSelStart = start + prefix.length;
+      nextSelEnd = nextSelStart + placeholder.length;
+    } else if (
+      kind !== "code" &&
+      selected.startsWith(prefix) &&
+      selected.endsWith(suffix) &&
+      selected.length > prefix.length + suffix.length
+    ) {
+      // Unwrap if already formatted
+      replacement = selected.slice(prefix.length, selected.length - suffix.length);
+      nextSelStart = start;
+      nextSelEnd = start + replacement.length;
+    } else if (
+      kind === "code" &&
+      ((selected.startsWith("`") &&
+        selected.endsWith("`") &&
+        !selected.startsWith("```") &&
+        selected.length > 2) ||
+        (selected.startsWith("```\n") &&
+          selected.endsWith("\n```") &&
+          selected.length > 8))
+    ) {
+      const trimLen = selected.startsWith("```\n") ? 4 : 1;
+      replacement = selected.slice(trimLen, selected.length - trimLen);
+      nextSelStart = start;
+      nextSelEnd = start + replacement.length;
+    } else {
+      replacement = `${prefix}${selected}${suffix}`;
+      nextSelStart = start + prefix.length;
+      nextSelEnd = nextSelStart + selected.length;
+    }
+
+    const nextContent =
+      content.slice(0, start) + replacement + content.slice(end);
+    setContent(nextContent);
+    setDraft(channelId, nextContent);
+    setAutocomplete(null);
+
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(nextSelStart, nextSelEnd);
+        setSelectionRange(
+          nextSelEnd > nextSelStart
+            ? { start: nextSelStart, end: nextSelEnd }
+            : null
+        );
+      }
+    });
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -447,15 +963,10 @@ export default function MessageInput({
     setDraft(channelId, val);
 
     const cursorPosition = e.target.selectionStart || 0;
-    const textBeforeCursor = val.slice(0, cursorPosition);
-    const match = textBeforeCursor.match(/(?:^|\s)@([^"'\s]*)$/);
-
-    if (match) {
-      setMentionQuery(match[1]);
-      setMentionIndex(0);
-    } else {
-      setMentionQuery(null);
-    }
+    const trigger = detectAutocomplete(val, cursorPosition);
+    setAutocomplete(trigger);
+    setAutocompleteIndex(0);
+    setSelectionRange(null);
 
     if (user) {
       socket.emit("typing", {
@@ -468,25 +979,50 @@ export default function MessageInput({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (mentionQuery !== null && filteredUsers.length > 0) {
+    if (autocomplete && activeSuggestionsCount > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setMentionIndex((prev) => (prev + 1) % filteredUsers.length);
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setMentionIndex(
-          (prev) => (prev - 1 + filteredUsers.length) % filteredUsers.length
-        );
-      } else if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        insertMention(filteredUsers[mentionIndex].username);
+        setAutocompleteIndex((prev) => (prev + 1) % activeSuggestionsCount);
+        return;
       }
-      return;
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setAutocompleteIndex(
+          (prev) => (prev - 1 + activeSuggestionsCount) % activeSuggestionsCount
+        );
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        applySelectionSuggestion(autocompleteIndex);
+        return;
+      }
+    }
+
+    // Formatting shortcuts: Ctrl/Cmd+B (Bold), Ctrl/Cmd+E (Code), Ctrl/Cmd+Shift+S (Spoiler)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const lowerKey = e.key.toLowerCase();
+      if (lowerKey === "b" && !e.shiftKey) {
+        e.preventDefault();
+        applyFormatting("bold");
+        return;
+      }
+      if (lowerKey === "e" && !e.shiftKey) {
+        e.preventDefault();
+        applyFormatting("code");
+        return;
+      }
+      if (lowerKey === "s" && e.shiftKey) {
+        e.preventDefault();
+        applyFormatting("spoiler");
+        return;
+      }
     }
 
     if (e.key === "ArrowUp" && !content && onEditLastMessage) {
       e.preventDefault();
       onEditLastMessage();
+      return;
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -527,14 +1063,17 @@ export default function MessageInput({
     const replySnapshot = replyingTo || null;
 
     // Immediately reset composer UI (transferring previewUrl ownership to the optimistic item)
-    setDraft(channelId, "");
-    setContent("");
-    setMentionQuery(null);
-    if (inputRef.current) inputRef.current.style.height = "auto";
-    if (replySnapshot && onCancelReply) onCancelReply();
+    if (forcedType !== "voice") {
+      setDraft(channelId, "");
+      setContent("");
+      setAutocomplete(null);
+      setSelectionRange(null);
+      if (inputRef.current) inputRef.current.style.height = "auto";
+      if (replySnapshot && onCancelReply) onCancelReply();
+    }
     if (!forcedType && filesToSend.length > 0) {
-      // Clear pendingFiles state WITHOUT revoking preview URLs, since sendMessageOptimistic now owns them
-      setPendingFiles([]);
+      // Clear fileDrafts WITHOUT revoking preview URLs, since sendMessageOptimistic now owns them
+      clearFileDrafts(channelId, false);
     }
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -564,7 +1103,7 @@ export default function MessageInput({
       gifUrl,
       forcedType,
       pollData,
-      replyingTo: replySnapshot,
+      replyingTo: forcedType === "voice" ? null : replySnapshot,
       onConfirmed: onMessageSent,
       t,
     });
@@ -579,9 +1118,8 @@ export default function MessageInput({
 
   const handleSubmit = async (e: any) => {
     e.preventDefault();
-    if (mentionQuery !== null && filteredUsers.length > 0) {
-      // If pressing enter while mention dropdown is open, insert mention instead of sending
-      insertMention(filteredUsers[mentionIndex].username);
+    if (autocomplete && activeSuggestionsCount > 0) {
+      applySelectionSuggestion(autocompleteIndex);
       return;
     }
     const stagedSnapshot = [...pendingFiles];
@@ -644,11 +1182,21 @@ export default function MessageInput({
       emojiText = `![custom_emoji:${emojiData.names[0]}](${emojiData.imageUrl}) `;
     }
 
-    const newContent = content + emojiText;
+    const el = inputRef.current;
+    const start = el ? el.selectionStart ?? content.length : content.length;
+    const end = el ? el.selectionEnd ?? content.length : content.length;
+    const newContent =
+      content.slice(0, start) + emojiText + content.slice(end);
     setContent(newContent);
     setDraft(channelId, newContent);
     setShowEmojiPicker(false);
-    inputRef.current?.focus();
+    setTimeout(() => {
+      if (inputRef.current) {
+        const pos = start + emojiText.length;
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(pos, pos);
+      }
+    }, 0);
   };
 
   const handleGifClick = () => {
@@ -721,11 +1269,23 @@ export default function MessageInput({
 
   const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    // Only set dragging to false if we leave the main container
     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
       setIsDragging(false);
     }
   };
+
+  const totalVoiceDuration = voiceDuration || pendingVoice?.duration || 0;
+  const voiceProgressPct =
+    totalVoiceDuration > 0
+      ? Math.min(100, (voiceCurrentTime / totalVoiceDuration) * 100)
+      : 0;
+
+  const showSelectionToolbar =
+    !!selectionRange &&
+    selectionRange.end > selectionRange.start &&
+    !isRecording &&
+    !pendingVoice &&
+    (!autocomplete || activeSuggestionsCount === 0);
 
   return (
     <div
@@ -743,27 +1303,194 @@ export default function MessageInput({
           </div>
         </div>
       )}
-      {mentionQuery !== null && filteredUsers.length > 0 && (
-        <div className="absolute bottom-full left-4 mb-2 w-64 bg-zinc-800 border border-zinc-700 rounded-md shadow-lg overflow-hidden z-50">
-          <div className="p-2 text-xs font-semibold text-zinc-400 uppercase tracking-wider border-b border-zinc-700">
-            Mentions
+
+      {/* Autocomplete Popover: @mention / #salon / :emoji: */}
+      {autocomplete && activeSuggestionsCount > 0 && (
+        <div className="absolute bottom-full left-4 mb-2 w-72 max-w-[calc(100%-2rem)] bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl overflow-hidden z-50">
+          <div className="px-3 py-2 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider border-b border-zinc-700 flex items-center justify-between">
+            <span>
+              {autocomplete.type === "mention"
+                ? t("messageInput.mentionsTitle", "Mentions")
+                : autocomplete.type === "channel"
+                ? t("messageInput.channelsTitle", "Salons")
+                : t("messageInput.emojisTitle", "Émojis")}
+            </span>
+            <span className="text-[10px] font-normal text-zinc-500 normal-case">
+              Tab / Entrée
+            </span>
           </div>
-          <div className="max-h-48 overflow-y-auto custom-scrollbar">
-            {filteredUsers.map((user, idx) => (
-              <div
-                key={user.id}
-                onClick={() => insertMention(user.username)}
-                className={`px-3 py-2 flex items-center gap-2 cursor-pointer transition-colors ${
-                  idx === mentionIndex
-                    ? "bg-indigo-500/20 text-indigo-300"
-                    : "text-zinc-300 hover:bg-zinc-700/50"
-                }`}
-              >
-                <AtSign className="w-4 h-4 opacity-50" />
-                <span className="font-medium">{user.username}</span>
-              </div>
-            ))}
+
+          <div className="max-h-56 overflow-y-auto custom-scrollbar py-1">
+            {autocomplete.type === "mention" &&
+              mentionSuggestions.map((u: any, idx: number) => {
+                const isSelected = idx === autocompleteIndex;
+                const displayName = u.display_name || u.username;
+                return (
+                  <div
+                    key={u.id}
+                    ref={isSelected ? activeOptionRef : null}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertMention(u.username);
+                    }}
+                    className={`px-3 py-1.5 flex items-center gap-2.5 cursor-pointer transition-colors ${
+                      isSelected
+                        ? "bg-indigo-500/20 text-zinc-100"
+                        : "text-zinc-300 hover:bg-zinc-700/50"
+                    }`}
+                  >
+                    {u.isEveryone ? (
+                      <div className="w-6 h-6 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center shrink-0 text-indigo-400">
+                        <AtSign className="w-3.5 h-3.5" />
+                      </div>
+                    ) : (
+                      <UserAvatar user={u} size="sm" showStatus={false} />
+                    )}
+                    <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div
+                          className="text-sm font-medium truncate"
+                          style={
+                            u.roleColor ? { color: u.roleColor } : undefined
+                          }
+                        >
+                          {u.isEveryone ? "@everyone" : displayName}
+                        </div>
+                        {!u.isEveryone &&
+                          u.display_name &&
+                          u.display_name !== u.username && (
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              @{u.username}
+                            </div>
+                          )}
+                      </div>
+                      {u.isEveryone ? (
+                        <span className="text-[11px] text-zinc-400 shrink-0">
+                          Tout le monde
+                        </span>
+                      ) : u.roleName ? (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900/70 border border-zinc-700/80 shrink-0 truncate max-w-[90px]"
+                          style={
+                            u.roleColor ? { color: u.roleColor } : undefined
+                          }
+                        >
+                          {u.roleName}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+
+            {autocomplete.type === "channel" &&
+              channelSuggestions.map((ch: any, idx: number) => {
+                const isSelected = idx === autocompleteIndex;
+                return (
+                  <div
+                    key={ch.id}
+                    ref={isSelected ? activeOptionRef : null}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertChannel(ch.name);
+                    }}
+                    className={`px-3 py-1.5 flex items-center gap-2.5 cursor-pointer transition-colors ${
+                      isSelected
+                        ? "bg-indigo-500/20 text-indigo-200"
+                        : "text-zinc-300 hover:bg-zinc-700/50"
+                    }`}
+                  >
+                    {ch.type === "VOICE" ? (
+                      <Volume2 className="w-4 h-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <Hash className="w-4 h-4 text-zinc-400 shrink-0" />
+                    )}
+                    <span className="text-sm font-medium truncate flex-1">
+                      {ch.name}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 uppercase shrink-0">
+                      {ch.type === "VOICE" ? "Vocal" : "Texte"}
+                    </span>
+                  </div>
+                );
+              })}
+
+            {autocomplete.type === "emoji" &&
+              emojiSuggestions.map((em, idx: number) => {
+                const isSelected = idx === autocompleteIndex;
+                return (
+                  <div
+                    key={em.id}
+                    ref={isSelected ? activeOptionRef : null}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertAutocompleteEmoji(em);
+                    }}
+                    className={`px-3 py-1.5 flex items-center gap-2.5 cursor-pointer transition-colors ${
+                      isSelected
+                        ? "bg-indigo-500/20 text-zinc-100"
+                        : "text-zinc-300 hover:bg-zinc-700/50"
+                    }`}
+                  >
+                    {em.isCustom ? (
+                      <img
+                        src={em.url}
+                        alt={em.shortcode}
+                        className="w-5 h-5 object-contain shrink-0"
+                      />
+                    ) : (
+                      <span className="text-lg leading-none w-5 text-center shrink-0">
+                        {em.emoji}
+                      </span>
+                    )}
+                    <span className="text-sm font-medium text-zinc-200 truncate">
+                      :{em.shortcode}:
+                    </span>
+                    <span className="text-[11px] text-zinc-500 truncate ml-auto max-w-[110px]">
+                      {em.label}
+                    </span>
+                  </div>
+                );
+              })}
           </div>
+        </div>
+      )}
+
+      {/* Floating selection formatting toolbar */}
+      {showSelectionToolbar && (
+        <div className="absolute bottom-full left-4 mb-1.5 z-40 flex items-center gap-1 bg-zinc-800 border border-zinc-700 rounded-lg px-1.5 py-1 shadow-xl">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyFormatting("bold")}
+            title={t("messageInput.formatBold", "Gras (Ctrl+B)")}
+            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+          >
+            <Bold className="w-3.5 h-3.5" />
+            <span>Gras</span>
+          </button>
+          <div className="w-px h-4 bg-zinc-700" />
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyFormatting("code")}
+            title={t("messageInput.formatCode", "Code (Ctrl+E)")}
+            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+          >
+            <Code className="w-3.5 h-3.5" />
+            <span>Code</span>
+          </button>
+          <div className="w-px h-4 bg-zinc-700" />
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyFormatting("spoiler")}
+            title={t("messageInput.formatSpoiler", "Spoiler ||...|| (Ctrl+Maj+S)")}
+            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            <span>Spoiler</span>
+          </button>
         </div>
       )}
 
@@ -900,7 +1627,7 @@ export default function MessageInput({
             type="button"
             onClick={() => setShowAddMenu(!showAddMenu)}
             className="text-zinc-400 hover:text-zinc-200 transition-colors"
-            disabled={isRecording}
+            disabled={isRecording || !!pendingVoice}
             title="Options d'envoi"
           >
             <PlusCircle className="w-6 h-6" />
@@ -954,16 +1681,94 @@ export default function MessageInput({
             <div className="flex-1" />
             <button
               type="button"
-              onClick={() => {
-                setIsRecording(false);
-                if (mediaRecorder) mediaRecorder.stop();
-                setMediaRecorder(null);
-                clearInterval(recordingIntervalRef.current);
-              }}
-              className="text-zinc-500 hover:text-zinc-300 transition-colors text-xs font-semibold"
+              onClick={cancelRecording}
+              className="text-zinc-400 hover:text-zinc-200 transition-colors text-xs font-semibold"
             >
               Annuler
             </button>
+          </div>
+        ) : pendingVoice ? (
+          <div className="flex-1 flex items-center gap-3 bg-zinc-800/80 border border-zinc-600/60 rounded-lg px-3 py-1.5 text-zinc-200 min-w-0">
+            <audio
+              ref={voicePreviewAudioRef}
+              src={pendingVoice.url}
+              preload="metadata"
+              onLoadedMetadata={(e) => {
+                const d = e.currentTarget.duration;
+                if (d && d !== Infinity && !isNaN(d)) {
+                  setVoiceDuration(d);
+                }
+              }}
+              onTimeUpdate={(e) => {
+                const ct = e.currentTarget.currentTime;
+                setVoiceCurrentTime(ct);
+                const d = e.currentTarget.duration;
+                if (d && d !== Infinity && !isNaN(d)) {
+                  setVoiceDuration(d);
+                }
+              }}
+              onPlay={() => setIsVoicePlaying(true)}
+              onPause={() => setIsVoicePlaying(false)}
+              onEnded={() => {
+                setIsVoicePlaying(false);
+                setVoiceCurrentTime(0);
+              }}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={toggleVoicePreviewPlay}
+              className="w-7 h-7 rounded-full bg-indigo-500 hover:bg-indigo-600 text-white flex items-center justify-center shrink-0 transition-colors"
+              title={isVoicePlaying ? "Pause" : "Écouter"}
+            >
+              {isVoicePlaying ? (
+                <Pause className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              )}
+            </button>
+
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <div
+                onClick={handleSeekVoicePreview}
+                className="relative h-1.5 bg-zinc-700 rounded-full overflow-hidden cursor-pointer"
+                title="Cliquer pour avancer/reculer"
+              >
+                <div
+                  className="absolute top-0 left-0 h-full bg-indigo-400 transition-all duration-75"
+                  style={{ width: `${voiceProgressPct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
+                <span className="text-indigo-300">
+                  {formatTime(voiceCurrentTime)}
+                </span>
+                <span>{formatTime(totalVoiceDuration)}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={discardPendingVoice}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-red-500/15 hover:bg-red-500/25 text-red-400 text-xs font-medium transition-colors"
+                title={t("common.delete", "Supprimer")}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {t("common.delete", "Supprimer")}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={sendPendingVoice}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium transition-colors"
+                title={t("messageInput.send", "Envoyer")}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{t("messageInput.send", "Envoyer")}</span>
+              </button>
+            </div>
           </div>
         ) : (
           <textarea
@@ -971,6 +1776,9 @@ export default function MessageInput({
             value={content}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
+            onSelect={syncSelectionState}
+            onMouseUp={syncSelectionState}
+            onKeyUp={syncSelectionState}
             onPaste={handlePaste}
             placeholder={
               replyingTo
@@ -990,29 +1798,32 @@ export default function MessageInput({
         )}
 
         <div className="flex items-center gap-1 md:gap-2 relative shrink-0">
-          {!isRecording && !content.trim() && pendingFiles.length === 0 && (
-            <button
-              type="button"
-              onClick={startRecording}
-              className="text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center p-1"
-              title="Envoyer un message vocal"
-            >
-              <Mic className="w-5 h-5" />
-            </button>
-          )}
+          {!isRecording &&
+            !pendingVoice &&
+            !content.trim() &&
+            pendingFiles.length === 0 && (
+              <button
+                type="button"
+                onClick={startRecording}
+                className="text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center p-1"
+                title="Enregistrer un message vocal"
+              >
+                <Mic className="w-5 h-5" />
+              </button>
+            )}
 
           {isRecording && (
             <button
               type="button"
               onClick={stopRecording}
               className="text-red-500 hover:text-red-400 transition-colors flex items-center justify-center p-1 scale-110"
-              title="Arrêter et envoyer"
+              title="Arrêter pour pré-écouter"
             >
               <StopCircle className="w-6 h-6" />
             </button>
           )}
 
-          {!isRecording && (
+          {!isRecording && !pendingVoice && (
             <>
               <button
                 type="button"
@@ -1068,15 +1879,17 @@ export default function MessageInput({
             </>
           )}
 
-          {(content.trim() || pendingFiles.length > 0) && (
-            <button
-              type="submit"
-              className="text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center p-1 ml-1"
-              title={t("messageInput.send")}
-            >
-              <Send className="w-5 h-5" />
-            </button>
-          )}
+          {!isRecording &&
+            !pendingVoice &&
+            (content.trim() || pendingFiles.length > 0) && (
+              <button
+                type="submit"
+                className="text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center p-1 ml-1"
+                title={t("messageInput.send")}
+              >
+                <Send className="w-5 h-5" />
+              </button>
+            )}
         </div>
       </form>
 

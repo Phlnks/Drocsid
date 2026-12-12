@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
-import { PhoneOff, Mic, MicOff, SignalHigh, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle } from 'lucide-react';
+import { PhoneOff, Mic, MicOff, SignalHigh, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, AudioLines } from 'lucide-react';
 import { playDisconnectSound, playMuteSound, playUnmuteSound, playDeafenSound, playUndeafenSound, playScreenShareStartSound, playScreenShareStopSound } from '../lib/sounds';
 import clsx from 'clsx';
 import ScreenSharePickerModal from './ui/ScreenSharePickerModal';
@@ -44,6 +44,8 @@ export default function VoicePanel() {
     loopbackError,
     setLoopbackError,
     setScreenShareHasAudio,
+    voiceSettings,
+    setVoiceSettings,
   } = useAppStore();
 
   const [channelName, setChannelName] = useState('Voice Channel');
@@ -198,6 +200,11 @@ export default function VoicePanel() {
   const toggleDeafen = () => {
     if (isDeafened) { playUndeafenSound(); setIsDeafened(false); }
     else { playDeafenSound(); setIsDeafened(true); if (!isVoiceMuted) setIsVoiceMuted(true); }
+  };
+
+  const isRnnoiseEnabled = voiceSettings?.rnnoiseEnabled !== false;
+  const toggleRnnoise = () => {
+    setVoiceSettings({ rnnoiseEnabled: !isRnnoiseEnabled });
   };
 
 
@@ -707,13 +714,34 @@ export default function VoicePanel() {
         </div>
 
         <button onClick={toggleMute} disabled={isAfk}
-          className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors ${isVoiceMuted ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'} ${isDeafened || isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}>
+          className={`flex-1 md:hidden flex items-center justify-center py-1.5 rounded-md transition-colors ${isVoiceMuted ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'} ${isDeafened || isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}>
           {isVoiceMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
         </button>
 
         <button onClick={toggleDeafen} disabled={isAfk}
-          className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors ${isDeafened ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'} ${isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}>
+          className={`flex-1 md:hidden flex items-center justify-center py-1.5 rounded-md transition-colors ${isDeafened ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'} ${isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}>
           {isDeafened ? <HeadphonesIcon className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleRnnoise}
+          className={clsx(
+            'relative flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors',
+            isRnnoiseEnabled
+              ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30'
+              : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100'
+          )}
+          title={
+            isRnnoiseEnabled
+              ? t("settings.voiceVideo.rnnoiseTooltipActive", "Réduction de bruit IA (RNNoise) : Active (cliquez pour désactiver)")
+              : t("settings.voiceVideo.rnnoiseTooltipInactive", "Réduction de bruit IA (RNNoise) : Désactivée (cliquez pour activer)")
+          }
+        >
+          <AudioLines className="w-4 h-4" />
+          {isRnnoiseEnabled && (
+            <span className="absolute top-1 right-1.5 w-1.5 h-1.5 bg-emerald-400 rounded-full" />
+          )}
         </button>
 
         <button onClick={() => setShowSoundboard(!showSoundboard)}
