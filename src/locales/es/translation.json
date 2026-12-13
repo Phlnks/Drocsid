@@ -247,7 +247,16 @@
       "surpriseMe": "¡Sorpréndeme!",
       "appearance": "Apariencia",
       "colors": "Colores",
-      "intensity": "Intensidad del color"
+      "intensity": "Intensidad del color",
+      "savedThemesTitle": "Temas guardados (máx. 3)",
+      "emptySlot": "Espacio {{num}}",
+      "clickToSave": "Guardar el actual",
+      "savedSlotDefaultName": "Tema {{num}}",
+      "themeSaved": "Tema personalizado guardado en el espacio {{num}}",
+      "renameTheme": "Renombrar",
+      "renameThemeTitle": "Renombrar el tema",
+      "themeNameLabel": "Nombre del tema",
+      "overwriteTheme": "Actualizar con los ajustes actuales"
     },
     "notificationsSettings": {
       "notificationType": "TIPO DE NOTIFICACIÓN",
@@ -517,7 +526,10 @@
       "aboutMe": "Sobre mí",
       "noAboutMe": "No se proporcionó información.",
       "memberSince": "Miembro desde",
-      "roles": "Roles"
+      "roles": "Roles",
+      "rolesAndBadges": "Roles e insignias",
+      "ownerBadge": "Propietario",
+      "viewFullProfile": "Ver perfil completo"
     },
     "userContextMenu": {
       "profile": "Perfil",
@@ -826,7 +838,28 @@
     "recordVoice": "Grabar un mensaje de voz",
     "stopRecording": "Detener para previsualizar",
     "addGif": "Añadir un GIF",
-    "addEmoji": "Añadir un emoji"
+    "addEmoji": "Añadir un emoji",
+    "sendOptions": "Opciones de envío",
+    "formatBoldLabel": "Negrita",
+    "formatCodeLabel": "Código",
+    "formatSpoilerLabel": "Spoiler ||...||",
+    "remainingChars_one": "{{count}} carácter restante",
+    "remainingChars_other": "{{count}} caracteres restantes",
+    "slashTitle": "Comandos slash",
+    "slashCommands": {
+      "sondage": "Crear una encuesta interactiva",
+      "spoiler": "Ocultar texto detrás de un spoiler ||...||",
+      "spoilerUsage": "[texto]",
+      "shrug": "Insertar ¯\\_(ツ)_/¯ en el mensaje",
+      "shrugUsage": "[mensaje]",
+      "statut": "Definir tu estado personalizado (máx. 25 car.)",
+      "statutUsage": "[estado]",
+      "clear": "Borrar el borrador, la respuesta y los archivos adjuntos",
+      "statusUpdated": "Estado actualizado: \"{{status}}\"",
+      "statusCleared": "Estado personalizado borrado",
+      "statusModalTitle": "Estado personalizado",
+      "statusModalLabel": "Nuevo estado (dejar vacío para borrar)"
+    }
   },
   "app": {
     "loading": "Cargando...",
@@ -1082,7 +1115,9 @@
     "copied": "¡Imagen copiada!",
     "close": "Cerrar",
     "zoomOut": "Alejar (-)",
+    "zoomOutLabel": "Alejar",
     "zoomIn": "Acercar (+)",
+    "zoomInLabel": "Acercar",
     "resetZoom": "Restablecer zoom (100%)",
     "actualSizeHint": "Doble clic: tamaño real / ajustado"
   },
@@ -1099,7 +1134,8 @@
     "hintDms": "Mensajes directos",
     "hintServers": "Servidores",
     "enterToJump": "Enter para abrir",
-    "openShortcut": "Acceso rápido (Ctrl+K)"
+    "openShortcut": "Acceso rápido (Ctrl+K)",
+    "openTooltip": "Búsqueda rápida"
   },
   "network": {
     "offline": "Estás sin conexión. Comprueba tu conexión a Internet.",
@@ -1139,5 +1175,11 @@
     "previewFile": "Vista previa del archivo",
     "previewBadge": "Vista previa",
     "preview": "Previsualizar"
+  },
+  "status": {
+    "online": "En línea",
+    "idle": "Ausente",
+    "dnd": "No molestar",
+    "offline": "Desconectado"
   }
 }

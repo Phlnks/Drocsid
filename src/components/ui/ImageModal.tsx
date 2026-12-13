@@ -3,6 +3,7 @@ import { X, ChevronLeft, ChevronRight, Download, Copy, Check, ZoomIn, ZoomOut } 
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { downloadFile } from '../../lib/downloadFile';
+import { Tooltip } from './Tooltip';
 
 interface ImageInfo {
   url: string;
@@ -334,78 +335,91 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Zoom Controls */}
           <div className="flex items-center bg-zinc-800/85 border border-white/10 rounded-lg p-0.5 shadow-sm">
-            <button
-              type="button"
-              onClick={handleZoomOut}
-              disabled={zoom <= 1.01}
-              className="p-1.5 text-zinc-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none hover:bg-zinc-700/80 rounded-md transition-colors cursor-pointer"
-              title={t('imageModal.zoomOut', 'Dézoomer (-)')}
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => (zoom > 1.05 ? resetZoom(e) : handleToggleActualSize(e))}
-              className="px-2 py-1 text-xs font-mono font-semibold text-zinc-200 hover:text-white hover:bg-zinc-700/80 rounded-md transition-colors min-w-[52px] text-center cursor-pointer"
-              title={
+            <Tooltip content={t('imageModal.zoomOutLabel', 'Dézoomer')} shortcut="-" side="bottom">
+              <button
+                type="button"
+                onClick={handleZoomOut}
+                disabled={zoom <= 1.01}
+                className="p-1.5 text-zinc-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none hover:bg-zinc-700/80 rounded-md transition-colors cursor-pointer"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+            </Tooltip>
+            <Tooltip
+              content={
                 zoom > 1.05
                   ? t('imageModal.resetZoom', 'Réinitialiser le zoom (100%)')
                   : t('imageModal.actualSizeHint', 'Double-clic : taille réelle / ajustée')
               }
+              side="bottom"
             >
-              {zoomPercent}%
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomIn}
-              disabled={zoom >= MAX_ZOOM}
-              className="p-1.5 text-zinc-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none hover:bg-zinc-700/80 rounded-md transition-colors cursor-pointer"
-              title={t('imageModal.zoomIn', 'Zoomer (+)')}
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={(e) => (zoom > 1.05 ? resetZoom(e) : handleToggleActualSize(e))}
+                className="px-2 py-1 text-xs font-mono font-semibold text-zinc-200 hover:text-white hover:bg-zinc-700/80 rounded-md transition-colors min-w-[52px] text-center cursor-pointer"
+              >
+                {zoomPercent}%
+              </button>
+            </Tooltip>
+            <Tooltip content={t('imageModal.zoomInLabel', 'Zoomer')} shortcut="+" side="bottom">
+              <button
+                type="button"
+                onClick={handleZoomIn}
+                disabled={zoom >= MAX_ZOOM}
+                className="p-1.5 text-zinc-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none hover:bg-zinc-700/80 rounded-md transition-colors cursor-pointer"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+            </Tooltip>
           </div>
 
-          <button
-            type="button"
-            onClick={handleCopyImage}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-              copied
-                ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/50'
-                : 'text-zinc-300 hover:text-white bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/10'
-            }`}
-            title={copied ? t('imageModal.copied', 'Image copiée !') : t('imageModal.copyImage', "Copier l'image (Ctrl+C)")}
+          <Tooltip
+            content={copied ? t('imageModal.copied', 'Image copiée !') : t('imageModal.copyImage', "Copier l'image")}
+            shortcut={copied ? undefined : 'Ctrl+C'}
+            side="bottom"
           >
-            {copied ? (
-              <>
-                <Check className="w-4 h-4 text-emerald-400" />
-                <span className="hidden sm:inline">{t('imageModal.copied', 'Image copiée !')}</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4" />
-                <span className="hidden sm:inline">{t('imageModal.copyImage', "Copier l'image")}</span>
-              </>
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={handleCopyImage}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                copied
+                  ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/50'
+                  : 'text-zinc-300 hover:text-white bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/10'
+              }`}
+            >
+              {copied ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-400" />
+                  <span className="hidden sm:inline">{t('imageModal.copied', 'Image copiée !')}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4" />
+                  <span className="hidden sm:inline">{t('imageModal.copyImage', "Copier l'image")}</span>
+                </>
+              )}
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="p-2 text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/80 border border-white/10 rounded-lg transition-colors cursor-pointer"
-            title={t('imageModal.download', 'Télécharger')}
-          >
-            <Download className="w-4 h-4" />
-          </button>
+          <Tooltip content={t('imageModal.download', 'Télécharger')} side="bottom">
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="p-2 text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/80 border border-white/10 rounded-lg transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            className="p-2 text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/80 border border-white/10 rounded-lg transition-colors cursor-pointer ml-1"
-            onClick={onClose}
-            title={t('imageModal.close', 'Fermer')}
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <Tooltip content={t('imageModal.close', 'Fermer')} shortcut="Esc" side="bottom">
+            <button
+              type="button"
+              className="p-2 text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/80 border border-white/10 rounded-lg transition-colors cursor-pointer ml-1"
+              onClick={onClose}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 

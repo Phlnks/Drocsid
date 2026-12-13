@@ -30,6 +30,7 @@ import {
   playUndeafenSound,
 } from '../lib/sounds';
 import UserAvatar from './ui/UserAvatar';
+import { Tooltip } from './ui/Tooltip';
 import UserSettingsModal from './ui/UserSettingsModal';
 import { InstanceSettingsModal } from './InstanceSettingsModal';
 import StatusContent, { MAX_CUSTOM_STATUS_LENGTH } from './StatusContent';
@@ -726,14 +727,15 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                 className="flex items-center gap-1.5"
               >
                 <div className="relative flex-1 flex items-center bg-zinc-950 border border-zinc-700/80 rounded-lg px-2 py-1 focus-within:border-indigo-500">
-                  <button
-                    type="button"
-                    onClick={() => setShowStatusEmojiPicker((prev) => !prev)}
-                    className="text-zinc-400 hover:text-zinc-200 mr-1.5 shrink-0"
-                    title={t('userPanel.addEmoji', 'Ajouter un emoji')}
-                  >
-                    <SmilePlus className="w-4 h-4" />
-                  </button>
+                  <Tooltip content={t('userPanel.addEmoji', 'Ajouter un emoji')} side="top">
+                    <button
+                      type="button"
+                      onClick={() => setShowStatusEmojiPicker((prev) => !prev)}
+                      className="text-zinc-400 hover:text-zinc-200 mr-1.5 shrink-0"
+                    >
+                      <SmilePlus className="w-4 h-4" />
+                    </button>
+                  </Tooltip>
                   <input
                     type="text"
                     value={customStatusDraft}
@@ -748,19 +750,20 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                     className="flex-1 min-w-0 bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none"
                   />
                   {customStatusDraft && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomStatusDraft('');
-                        if (currentCustomStatus) {
-                          handleSaveCustomStatus('');
-                        }
-                      }}
-                      className="text-zinc-500 hover:text-zinc-300 ml-1 shrink-0"
-                      title={t('userPanel.clearStatus', 'Effacer')}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <Tooltip content={t('userPanel.clearStatus', 'Effacer')} side="top">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomStatusDraft('');
+                          if (currentCustomStatus) {
+                            handleSaveCustomStatus('');
+                          }
+                        }}
+                        className="text-zinc-500 hover:text-zinc-300 ml-1 shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </Tooltip>
                   )}
                 </div>
                 {(() => {
@@ -769,36 +772,41 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                     MAX_CUSTOM_STATUS_LENGTH - customStatusDraft.length
                   );
                   return (
-                    <span
-                      className={clsx(
-                        'text-[11px] font-mono tabular-nums shrink-0 min-w-[2ch] text-right select-none',
-                        remaining === 0
-                          ? 'text-red-400 font-semibold'
-                          : remaining <= 5
-                          ? 'text-amber-400 font-medium'
-                          : 'text-zinc-500'
-                      )}
-                      title={t('userPanel.remainingChars', {
+                    <Tooltip
+                      content={t('userPanel.remainingChars', {
                         count: remaining,
                         defaultValue: '{{count}} caractères restants',
                       })}
+                      side="top"
                     >
-                      {remaining}
-                    </span>
+                      <span
+                        className={clsx(
+                          'text-[11px] font-mono tabular-nums shrink-0 min-w-[2ch] text-right select-none',
+                          remaining === 0
+                            ? 'text-red-400 font-semibold'
+                            : remaining <= 5
+                            ? 'text-amber-400 font-medium'
+                            : 'text-zinc-500'
+                        )}
+                      >
+                        {remaining}
+                      </span>
+                    </Tooltip>
                   );
                 })()}
-                <button
-                  type="submit"
-                  disabled={isSavingStatus}
-                  className="p-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white transition-colors shrink-0 disabled:opacity-50"
-                  title={t('common.save', 'Enregistrer')}
-                >
-                  {isSavingStatus ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Check className="w-4 h-4" />
-                  )}
-                </button>
+                <Tooltip content={t('common.save', 'Enregistrer')} side="top">
+                  <button
+                    type="submit"
+                    disabled={isSavingStatus}
+                    className="p-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white transition-colors shrink-0 disabled:opacity-50"
+                  >
+                    {isSavingStatus ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Check className="w-4 h-4" />
+                    )}
+                  </button>
+                </Tooltip>
               </form>
 
               {showStatusEmojiPicker && (
@@ -904,18 +912,18 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
         )}
 
         {/* Clickable profile info block -> Quick Status/Profile Menu */}
-        <div
-          ref={triggerRef}
-          onClick={() => {
-            setAudioMenu(null);
-            setIsQuickMenuOpen((prev) => !prev);
-          }}
-          className={clsx(
-            'flex items-center gap-2 flex-1 min-w-0 rounded-lg px-1.5 py-1 cursor-pointer transition-colors group',
-            isQuickMenuOpen ? 'bg-zinc-800/90' : 'hover:bg-zinc-900'
-          )}
-          title={t('userPanel.quickStatusMenu', 'Changer de statut rapidement')}
-        >
+        <Tooltip content={t('userPanel.quickStatusMenu', 'Changer de statut rapidement')} side="top">
+          <div
+            ref={triggerRef}
+            onClick={() => {
+              setAudioMenu(null);
+              setIsQuickMenuOpen((prev) => !prev);
+            }}
+            className={clsx(
+              'flex items-center gap-2 flex-1 min-w-0 rounded-lg px-1.5 py-1 cursor-pointer transition-colors group',
+              isQuickMenuOpen ? 'bg-zinc-800/90' : 'hover:bg-zinc-900'
+            )}
+          >
           <UserAvatar
             user={{
               username: displayUsername,
@@ -945,131 +953,143 @@ export default function UserControlPanel({ menuPlacement = 'top' }: UserControlP
                 </span>
               )}
             </div>
+            </div>
           </div>
-        </div>
+        </Tooltip>
 
         {/* Always-available Voice & Settings buttons */}
         <div className="flex items-center gap-0.5 shrink-0">
           <div ref={audioControlsRef} className="flex items-center gap-0.5 shrink-0">
             <div className="inline-flex items-center rounded-md">
-              <button
-                type="button"
-                onClick={toggleMute}
-                disabled={isAfk}
-                className={clsx(
-                  'p-1.5 rounded-l-md transition-colors',
-                  isVoiceMuted || isDeafened
-                    ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
-                  isAfk && 'opacity-50 cursor-not-allowed'
-                )}
-                title={
+              <Tooltip
+                content={
                   isAfk
                     ? t('voice.afkRestricted', 'Restreint dans le salon AFK')
                     : isVoiceMuted || isDeafened
                     ? t('voice.unmute', 'Réactiver le micro')
                     : t('voice.mute', 'Couper le micro')
                 }
+                side="top"
               >
-                {isVoiceMuted || isDeafened ? (
-                  <MicOff className="w-4 h-4" />
-                ) : (
-                  <Mic className="w-4 h-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleToggleAudioMenu('input');
-                }}
-                className={clsx(
-                  'px-0.5 py-1.5 rounded-r-md transition-colors flex items-center justify-center',
-                  audioMenu === 'input'
-                    ? 'bg-zinc-800 text-zinc-100'
-                    : isVoiceMuted || isDeafened
-                    ? 'bg-red-500/10 text-red-400/80 hover:bg-red-500/20 hover:text-red-300'
-                    : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800'
-                )}
-                title={t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")}
-                aria-label={t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")}
-              >
-                <AudioChevron
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  disabled={isAfk}
                   className={clsx(
-                    'w-3 h-3 transition-transform',
-                    audioMenu === 'input' && 'rotate-180'
+                    'p-1.5 rounded-l-md transition-colors',
+                    isVoiceMuted || isDeafened
+                      ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
+                    isAfk && 'opacity-50 cursor-not-allowed'
                   )}
-                />
-              </button>
+                >
+                  {isVoiceMuted || isDeafened ? (
+                    <MicOff className="w-4 h-4" />
+                  ) : (
+                    <Mic className="w-4 h-4" />
+                  )}
+                </button>
+              </Tooltip>
+              <Tooltip content={t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")} side="top">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleAudioMenu('input');
+                  }}
+                  className={clsx(
+                    'px-0.5 py-1.5 rounded-r-md transition-colors flex items-center justify-center',
+                    audioMenu === 'input'
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : isVoiceMuted || isDeafened
+                      ? 'bg-red-500/10 text-red-400/80 hover:bg-red-500/20 hover:text-red-300'
+                      : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800'
+                  )}
+                  aria-label={t('settings.voiceVideo.inputDevice', "Périphérique d'entrée")}
+                >
+                  <AudioChevron
+                    className={clsx(
+                      'w-3 h-3 transition-transform',
+                      audioMenu === 'input' && 'rotate-180'
+                    )}
+                  />
+                </button>
+              </Tooltip>
             </div>
 
             <div className="inline-flex items-center rounded-md">
-              <button
-                type="button"
-                onClick={toggleDeafen}
-                disabled={isAfk}
-                className={clsx(
-                  'p-1.5 rounded-l-md transition-colors',
-                  isDeafened
-                    ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
-                  isAfk && 'opacity-50 cursor-not-allowed'
-                )}
-                title={
+              <Tooltip
+                content={
                   isAfk
                     ? t('voice.afkRestricted', 'Restreint dans le salon AFK')
                     : isDeafened
                     ? t('voice.undeafen', 'Quitter la sourdine')
                     : t('voice.deafen', 'Activer la sourdine')
                 }
+                side="top"
               >
-                {isDeafened ? (
-                  <HeadphoneOff className="w-4 h-4" />
-                ) : (
-                  <Headphones className="w-4 h-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleToggleAudioMenu('output');
-                }}
-                className={clsx(
-                  'px-0.5 py-1.5 rounded-r-md transition-colors flex items-center justify-center',
-                  audioMenu === 'output'
-                    ? 'bg-zinc-800 text-zinc-100'
-                    : isDeafened
-                    ? 'bg-red-500/10 text-red-400/80 hover:bg-red-500/20 hover:text-red-300'
-                    : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800'
-                )}
-                title={t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')}
-                aria-label={t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')}
-              >
-                <AudioChevron
+                <button
+                  type="button"
+                  onClick={toggleDeafen}
+                  disabled={isAfk}
                   className={clsx(
-                    'w-3 h-3 transition-transform',
-                    audioMenu === 'output' && 'rotate-180'
+                    'p-1.5 rounded-l-md transition-colors',
+                    isDeafened
+                      ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800',
+                    isAfk && 'opacity-50 cursor-not-allowed'
                   )}
-                />
-              </button>
+                >
+                  {isDeafened ? (
+                    <HeadphoneOff className="w-4 h-4" />
+                  ) : (
+                    <Headphones className="w-4 h-4" />
+                  )}
+                </button>
+              </Tooltip>
+              <Tooltip content={t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')} side="top">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleAudioMenu('output');
+                  }}
+                  className={clsx(
+                    'px-0.5 py-1.5 rounded-r-md transition-colors flex items-center justify-center',
+                    audioMenu === 'output'
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : isDeafened
+                      ? 'bg-red-500/10 text-red-400/80 hover:bg-red-500/20 hover:text-red-300'
+                      : 'text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800'
+                  )}
+                  aria-label={t('settings.voiceVideo.outputDevice', 'Périphérique de sortie')}
+                >
+                  <AudioChevron
+                    className={clsx(
+                      'w-3 h-3 transition-transform',
+                      audioMenu === 'output' && 'rotate-180'
+                    )}
+                  />
+                </button>
+              </Tooltip>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setAudioMenu(null);
-              setIsQuickMenuOpen(false);
-              setSettingsInitialTab('account');
-              setIsSettingsOpen(true);
-            }}
-            className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-400 hover:text-zinc-100 transition-colors"
-            title={t('settings.title', 'Paramètres utilisateur')}
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          <Tooltip content={t('settings.title', 'Paramètres utilisateur')} side="top">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setAudioMenu(null);
+                setIsQuickMenuOpen(false);
+                setSettingsInitialTab('account');
+                setIsSettingsOpen(true);
+              }}
+              className="p-1.5 hover:bg-zinc-800 rounded-md text-zinc-400 hover:text-zinc-100 transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 

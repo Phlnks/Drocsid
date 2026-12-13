@@ -22,7 +22,7 @@ export default function GifPicker({ onSelect, onClose }: GifPickerProps) {
     const handleClickOutside = (event: MouseEvent) => {
       if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) {
         const target = event.target as HTMLElement;
-        if (target.closest('button[title="Ajouter un GIF"]')) {
+        if (target.closest('button[data-gif-trigger="true"], button[title="Ajouter un GIF"]')) {
           return;
         }
         onClose();

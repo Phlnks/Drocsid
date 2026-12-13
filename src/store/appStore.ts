@@ -188,6 +188,14 @@ export interface OptimisticMessageItem {
   retryContext: OptimisticRetryContext;
 }
 
+export interface SavedCustomThemeSlot {
+  name: string;
+  primaryColor: string;
+  intensity: number;
+  appearance: 'dark' | 'light';
+  updatedAt: number;
+}
+
 interface AppState {
   isSoundsLoading: boolean;
   setSoundsLoading: (loading: boolean) => void;
@@ -242,6 +250,7 @@ interface AppState {
     intensity: number;
     appearance: 'dark' | 'light';
   };
+  savedCustomThemes: (SavedCustomThemeSlot | null)[];
   onlineUserIds: string[];
   voiceParticipants: Record<string, VoiceParticipant[]>;
   livekitParticipantIdentities: Set<string>; // ✅ Truth from LiveKit
@@ -316,6 +325,9 @@ interface AppState {
   setIsMobileNavOpen: (isOpen: boolean | ((prev: boolean) => boolean)) => void;
   setTheme: (theme: 'classic' | 'neon' | 'ocean' | 'forest' | 'sunset' | 'dracula' | 'synthwave' | 'nord' | 'monokai' | 'cyberpunk' | 'custom') => void;
   setCustomTheme: (theme: Partial<AppState['customTheme']>) => void;
+  saveCustomThemeSlot: (slotIndex: number, name?: string) => void;
+  deleteCustomThemeSlot: (slotIndex: number) => void;
+  applySavedCustomTheme: (slotIndex: number) => void;
   setOnlineUserIds: (ids: string[]) => void;
   setVoiceParticipants: (channelId: string, participants: VoiceParticipant[]) => void;
   setGlobalProfile: (profile: any) => void;
@@ -393,6 +405,25 @@ export const useAppStore = create<AppState>((set) => ({
   mobileTab: 'messages',
   theme: (localStorage.getItem('drocsid-theme') as 'classic' | 'neon' | 'ocean' | 'forest' | 'sunset' | 'dracula' | 'synthwave' | 'nord' | 'monokai' | 'cyberpunk' | 'custom') || 'classic',
   customTheme: safeParse('drocsid-custom-theme', { primaryColor: '#5865F2', intensity: 75, appearance: 'dark' }),
+  savedCustomThemes: (() => {
+    const raw = safeParse<(SavedCustomThemeSlot | null)[]>('drocsid-saved-custom-themes', [null, null, null]);
+    const normalized: (SavedCustomThemeSlot | null)[] = [null, null, null];
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < 3; i++) {
+        const slot = raw[i];
+        if (slot && typeof slot.primaryColor === 'string') {
+          normalized[i] = {
+            name: typeof slot.name === 'string' && slot.name.trim() ? slot.name.trim() : `Theme ${i + 1}`,
+            primaryColor: slot.primaryColor,
+            intensity: typeof slot.intensity === 'number' ? slot.intensity : 75,
+            appearance: slot.appearance === 'light' ? 'light' : 'dark',
+            updatedAt: typeof slot.updatedAt === 'number' ? slot.updatedAt : Date.now(),
+          };
+        }
+      }
+    }
+    return normalized;
+  })(),
   onlineUserIds: [],
   voiceParticipants: {},
   livekitParticipantIdentities: new Set(),
@@ -651,6 +682,43 @@ export const useAppStore = create<AppState>((set) => ({
     const newCustomTheme = { ...state.customTheme, ...customTheme };
     localStorage.setItem('drocsid-custom-theme', JSON.stringify(newCustomTheme));
     return { customTheme: newCustomTheme };
+  }),
+  saveCustomThemeSlot: (slotIndex, name) => set((state) => {
+    if (slotIndex < 0 || slotIndex > 2) return state;
+    const nextSlots = [...state.savedCustomThemes];
+    const existing = nextSlots[slotIndex];
+    const trimmedName = name?.trim() || existing?.name || `Thème ${slotIndex + 1}`;
+    nextSlots[slotIndex] = {
+      name: trimmedName,
+      primaryColor: state.customTheme.primaryColor,
+      intensity: state.customTheme.intensity,
+      appearance: state.customTheme.appearance,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem('drocsid-saved-custom-themes', JSON.stringify(nextSlots));
+    return { savedCustomThemes: nextSlots };
+  }),
+  deleteCustomThemeSlot: (slotIndex) => set((state) => {
+    if (slotIndex < 0 || slotIndex > 2) return state;
+    const nextSlots = [...state.savedCustomThemes];
+    nextSlots[slotIndex] = null;
+    localStorage.setItem('drocsid-saved-custom-themes', JSON.stringify(nextSlots));
+    return { savedCustomThemes: nextSlots };
+  }),
+  applySavedCustomTheme: (slotIndex) => set((state) => {
+    const slot = state.savedCustomThemes[slotIndex];
+    if (!slot) return state;
+    const nextCustom = {
+      primaryColor: slot.primaryColor,
+      intensity: slot.intensity,
+      appearance: slot.appearance,
+    };
+    localStorage.setItem('drocsid-custom-theme', JSON.stringify(nextCustom));
+    localStorage.setItem('drocsid-theme', 'custom');
+    return {
+      customTheme: nextCustom,
+      theme: 'custom',
+    };
   }),
   setOnlineUserIds: (ids: string[]) => set({ onlineUserIds: ids }),
   setVoiceParticipants: (channelId: string, participants: any[]) => set((state) => {

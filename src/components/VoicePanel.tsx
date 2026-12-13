@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { type DesktopSourceInfo } from '../vite-env';
 import { useInstanceStore } from '../store/instanceStore';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import { Tooltip } from './ui/Tooltip';
 
 export default function VoicePanel() {
   const { t } = useTranslation();
@@ -765,9 +766,11 @@ export default function VoicePanel() {
             </div>
           </div>
         </div>
-        <button onClick={handleDisconnect} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 rounded-md text-red-500 transition-colors" title={t('voice.disconnect')}>
-          <PhoneOff className="w-4 h-4" />
-        </button>
+        <Tooltip content={t('voice.disconnect')} side="top">
+          <button onClick={handleDisconnect} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 rounded-md text-red-500 transition-colors">
+            <PhoneOff className="w-4 h-4" />
+          </button>
+        </Tooltip>
       </div>
 
       {/* Bannière "Stream en pause" — visible seulement sur Electron (fenêtre minimisée) */}
@@ -837,27 +840,30 @@ export default function VoicePanel() {
 
       <div className="flex items-center gap-1 px-1">
         <div className="relative flex-1 hidden md:block">
-          <button
-            onClick={toggleScreenShare}
-            disabled={isAfk}
-            className={`w-full flex items-center justify-center py-1.5 rounded-md transition-colors ${
-              isScreenSharing
-                ? (isElectron && isStreamPaused)
-                  ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
-                  : 'bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30'
-                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'
-            } ${isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}
-            title={isScreenSharing ? t('voice.stopSharing') : (isAfk ? t('voice.afkRestricted') : t('voice.shareScreen'))}
-          >
-            {isScreenSharing
-              ? (isElectron && isStreamPaused) ? <PauseCircle className="w-4 h-4" /> : <MonitorOff className="w-4 h-4" />
-              : <MonitorUp className="w-4 h-4" />}
-          </button>
+          <Tooltip content={isScreenSharing ? t('voice.stopSharing') : (isAfk ? t('voice.afkRestricted') : t('voice.shareScreen'))} side="top">
+            <button
+              onClick={toggleScreenShare}
+              disabled={isAfk}
+              className={`w-full flex items-center justify-center py-1.5 rounded-md transition-colors ${
+                isScreenSharing
+                  ? (isElectron && isStreamPaused)
+                    ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
+                    : 'bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30'
+                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'
+              } ${isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}
+            >
+              {isScreenSharing
+                ? (isElectron && isStreamPaused) ? <PauseCircle className="w-4 h-4" /> : <MonitorOff className="w-4 h-4" />
+                : <MonitorUp className="w-4 h-4" />}
+            </button>
+          </Tooltip>
           {isScreenSharing && streamViewers.length > 0 && (
-            <div className="absolute -top-2 -right-2 bg-indigo-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-md" title={streamViewers.map(v => v.name).join(', ')}>
-              <Eye className="w-3 h-3" />
-              {streamViewers.length}
-            </div>
+            <Tooltip content={streamViewers.map(v => v.name).join(', ')} side="top">
+              <div className="absolute -top-2 -right-2 bg-indigo-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-md">
+                <Eye className="w-3 h-3" />
+                {streamViewers.length}
+              </div>
+            </Tooltip>
           )}
         </div>
 
@@ -871,26 +877,30 @@ export default function VoicePanel() {
           {isDeafened ? <HeadphonesIcon className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
         </button>
 
-        <button
-          type="button"
-          onClick={toggleRnnoise}
-          className={clsx(
-            'relative flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors',
-            isRnnoiseEnabled
-              ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30'
-              : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100'
-          )}
-          title={
+        <Tooltip
+          content={
             isRnnoiseEnabled
               ? t("settings.voiceVideo.rnnoiseTooltipActive", "Réduction de bruit IA (RNNoise) : Active (cliquez pour désactiver)")
               : t("settings.voiceVideo.rnnoiseTooltipInactive", "Réduction de bruit IA (RNNoise) : Désactivée (cliquez pour activer)")
           }
+          side="top"
         >
-          <AudioLines className="w-4 h-4" />
-          {isRnnoiseEnabled && (
-            <span className="absolute top-1 right-1.5 w-1.5 h-1.5 bg-emerald-400 rounded-full" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={toggleRnnoise}
+            className={clsx(
+              'relative flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors',
+              isRnnoiseEnabled
+                ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30'
+                : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100'
+            )}
+          >
+            <AudioLines className="w-4 h-4" />
+            {isRnnoiseEnabled && (
+              <span className="absolute top-1 right-1.5 w-1.5 h-1.5 bg-emerald-400 rounded-full" />
+            )}
+          </button>
+        </Tooltip>
 
         <button onClick={() => setShowSoundboard(!showSoundboard)}
           className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors ${showSoundboard ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'}`}>

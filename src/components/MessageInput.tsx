@@ -28,10 +28,14 @@ import {
   EyeOff,
   CornerDownRight,
   Paperclip,
+  Sparkles,
+  Eraser,
 } from "lucide-react";
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 import PromptModal from "./ui/PromptModal";
 import UserAvatar from "./ui/UserAvatar";
+import { Tooltip } from "./ui/Tooltip";
+import { MAX_CUSTOM_STATUS_LENGTH } from "./StatusContent";
 import socket from "../lib/socket";
 import PollModal from "./PollModal";
 import { useTranslation } from "react-i18next";
@@ -49,12 +53,23 @@ import {
 
 const MAX_PENDING_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+const MAX_MESSAGE_LENGTH = 2000;
+const CHAR_COUNTER_THRESHOLD = 1750;
 const EMPTY_PENDING_FILES: PendingAttachment[] = [];
 
 type AutocompleteTrigger =
+  | { type: "slash"; query: string; replaceStart: number }
   | { type: "mention"; query: string; replaceStart: number }
   | { type: "channel"; query: string; replaceStart: number }
   | { type: "emoji"; query: string; replaceStart: number };
+
+interface SlashCommandItem {
+  id: "sondage" | "spoiler" | "shrug" | "statut" | "clear";
+  command: string;
+  usage?: string;
+  description: string;
+  icon: "poll" | "spoiler" | "shrug" | "status" | "clear";
+}
 
 interface EmojiSuggestionItem {
   id: string;
@@ -100,7 +115,7 @@ export default function MessageInput({
   onMessageSent,
 }: MessageInputProps) {
   const { t } = useTranslation();
-  const { user, currentUserProfile } = useAuthStore();
+  const { user, currentUserProfile, setCurrentUserProfile } = useAuthStore();
   const {
     addNotification,
     drafts,
@@ -109,6 +124,7 @@ export default function MessageInput({
     clearFileDrafts,
     setVoiceDraft,
     setServerChannels,
+    setGlobalProfile,
     voiceSettings,
   } = useAppStore();
 
@@ -141,6 +157,11 @@ export default function MessageInput({
     isOpen: boolean;
     title: string;
     label: string;
+    placeholder?: string;
+    defaultValue?: string;
+    submitText?: string;
+    maxLength?: number;
+    allowEmpty?: boolean;
     onSubmit: (val: string) => void;
   }>({
     isOpen: false,
@@ -759,8 +780,76 @@ export default function MessageInput({
     return [...customMatches, ...stdMatches].slice(0, 14);
   }, [autocomplete, serverEmojis, standardEmojis, t]);
 
+  const slashCommands = useMemo<SlashCommandItem[]>(
+    () => [
+      {
+        id: "sondage",
+        command: "/sondage",
+        description: t(
+          "messageInput.slashCommands.sondage",
+          "Créer un sondage interactif"
+        ),
+        icon: "poll",
+      },
+      {
+        id: "spoiler",
+        command: "/spoiler",
+        usage: t("messageInput.slashCommands.spoilerUsage", "[texte]"),
+        description: t(
+          "messageInput.slashCommands.spoiler",
+          "Masquer un texte derrière un spoiler ||...||"
+        ),
+        icon: "spoiler",
+      },
+      {
+        id: "shrug",
+        command: "/shrug",
+        usage: t("messageInput.slashCommands.shrugUsage", "[message]"),
+        description: t(
+          "messageInput.slashCommands.shrug",
+          "Insérer ¯\\_(ツ)_/¯ dans le message"
+        ),
+        icon: "shrug",
+      },
+      {
+        id: "statut",
+        command: "/statut",
+        usage: t("messageInput.slashCommands.statutUsage", "[statut]"),
+        description: t(
+          "messageInput.slashCommands.statut",
+          "Définir votre statut personnalisé (25 car. max)"
+        ),
+        icon: "status",
+      },
+      {
+        id: "clear",
+        command: "/clear",
+        description: t(
+          "messageInput.slashCommands.clear",
+          "Effacer le brouillon, la réponse et les fichiers joints"
+        ),
+        icon: "clear",
+      },
+    ],
+    [t]
+  );
+
+  const slashSuggestions = useMemo(() => {
+    if (autocomplete?.type !== "slash") return [];
+    const q = autocomplete.query.toLowerCase().trim();
+    if (!q) return slashCommands;
+    return slashCommands.filter(
+      (cmd) =>
+        cmd.id.includes(q) ||
+        cmd.command.toLowerCase().includes(q) ||
+        cmd.description.toLowerCase().includes(q)
+    );
+  }, [autocomplete, slashCommands]);
+
   const activeSuggestionsCount =
-    autocomplete?.type === "mention"
+    autocomplete?.type === "slash"
+      ? slashSuggestions.length
+      : autocomplete?.type === "mention"
       ? mentionSuggestions.length
       : autocomplete?.type === "channel"
       ? channelSuggestions.length
@@ -787,6 +876,15 @@ export default function MessageInput({
     cursorPosition: number
   ): AutocompleteTrigger | null => {
     const textBeforeCursor = text.slice(0, cursorPosition);
+
+    const slashMatch = textBeforeCursor.match(/^\/([^\s]*)$/);
+    if (slashMatch) {
+      return {
+        type: "slash",
+        query: slashMatch[1],
+        replaceStart: 0,
+      };
+    }
 
     const mentionMatch = textBeforeCursor.match(/(?:^|\s)@([^"'\s]*)$/);
     if (mentionMatch) {
@@ -818,6 +916,176 @@ export default function MessageInput({
     }
 
     return null;
+  };
+
+  const updateCustomStatusFromCommand = async (rawStatus: string) => {
+    if (!user) return;
+    const trimmed = rawStatus.trim().slice(0, MAX_CUSTOM_STATUS_LENGTH);
+    try {
+      const { error } = await supabase
+        .from("profiles")
+        .update({ custom_status: trimmed || null })
+        .eq("id", user.id);
+      if (error) throw error;
+
+      const updatedProfile = {
+        ...(currentUserProfile || {}),
+        id: user.id,
+        custom_status: trimmed || null,
+      };
+      setCurrentUserProfile(updatedProfile);
+      setGlobalProfile(updatedProfile);
+      addNotification(
+        trimmed
+          ? t("messageInput.slashCommands.statusUpdated", {
+              status: trimmed,
+              defaultValue: 'Statut mis à jour : "{{status}}"',
+            })
+          : t("messageInput.slashCommands.statusCleared", "Statut personnalisé effacé"),
+        "success"
+      );
+    } catch (err) {
+      console.error("Failed to update custom status:", err);
+      addNotification(
+        t("errors.generic", "Une erreur est survenue"),
+        "error"
+      );
+    }
+  };
+
+  const resetComposerDraft = (clearAttachments = false) => {
+    setDraft(channelId, "");
+    setContent("");
+    setAutocomplete(null);
+    setAutocompleteIndex(0);
+    setSelectionRange(null);
+    if (inputRef.current) inputRef.current.style.height = "auto";
+    if (clearAttachments) {
+      clearFileDrafts(channelId, true);
+      if (onCancelReply) onCancelReply();
+    }
+  };
+
+  const executeSlashCommand = async (
+    cmdId: SlashCommandItem["id"],
+    rawArg = "",
+    fromSubmit = false
+  ): Promise<boolean> => {
+    const arg = rawArg.trim();
+
+    if (cmdId === "sondage") {
+      resetComposerDraft(false);
+      setIsPollModalOpen(true);
+      return true;
+    }
+
+    if (cmdId === "clear") {
+      resetComposerDraft(true);
+      return true;
+    }
+
+    if (cmdId === "shrug") {
+      const shrugStr = "¯\\_(ツ)_/¯";
+      if (fromSubmit) {
+        const textToSend = arg ? `${arg} ${shrugStr}` : shrugStr;
+        const stagedSnapshot = [...pendingFiles];
+        const stagedFiles = stagedSnapshot.map((item) => item.file);
+        const stagedPreviews = stagedSnapshot.map((item) => item.previewUrl);
+        await sendPayload(
+          textToSend,
+          stagedFiles.length > 0 ? stagedFiles : null,
+          null,
+          undefined,
+          undefined,
+          stagedPreviews
+        );
+      } else {
+        const nextContent = shrugStr;
+        setContent(nextContent);
+        setDraft(channelId, nextContent);
+        setAutocomplete(null);
+        setAutocompleteIndex(0);
+        setTimeout(() => {
+          if (inputRef.current) {
+            inputRef.current.focus();
+            inputRef.current.setSelectionRange(nextContent.length, nextContent.length);
+          }
+        }, 0);
+      }
+      return true;
+    }
+
+    if (cmdId === "spoiler") {
+      if (arg && fromSubmit) {
+        const spoilerText = `||${arg}||`;
+        const stagedSnapshot = [...pendingFiles];
+        const stagedFiles = stagedSnapshot.map((item) => item.file);
+        const stagedPreviews = stagedSnapshot.map((item) => item.previewUrl);
+        await sendPayload(
+          spoilerText,
+          stagedFiles.length > 0 ? stagedFiles : null,
+          null,
+          undefined,
+          undefined,
+          stagedPreviews
+        );
+      } else if (arg) {
+        const spoilerText = `||${arg}||`;
+        setContent(spoilerText);
+        setDraft(channelId, spoilerText);
+        setAutocomplete(null);
+        setTimeout(() => {
+          if (inputRef.current) {
+            inputRef.current.focus();
+            inputRef.current.setSelectionRange(spoilerText.length, spoilerText.length);
+          }
+        }, 0);
+      } else {
+        const placeholder = "spoiler";
+        const nextContent = `||${placeholder}||`;
+        setContent(nextContent);
+        setDraft(channelId, nextContent);
+        setAutocomplete(null);
+        setAutocompleteIndex(0);
+        setTimeout(() => {
+          if (inputRef.current) {
+            inputRef.current.focus();
+            inputRef.current.setSelectionRange(2, 2 + placeholder.length);
+          }
+        }, 0);
+      }
+      return true;
+    }
+
+    if (cmdId === "statut") {
+      resetComposerDraft(false);
+      if (arg) {
+        await updateCustomStatusFromCommand(arg);
+      } else {
+        setPromptConfig({
+          isOpen: true,
+          title: t("messageInput.slashCommands.statusModalTitle", "Statut personnalisé"),
+          label: t(
+            "messageInput.slashCommands.statusModalLabel",
+            "Nouveau statut (laisser vide pour effacer)"
+          ),
+          placeholder: t(
+            "modals.userProfile.customStatusPlaceholder",
+            "Définir un statut..."
+          ),
+          defaultValue: currentUserProfile?.custom_status || "",
+          submitText: t("common.save", "Enregistrer"),
+          maxLength: MAX_CUSTOM_STATUS_LENGTH,
+          allowEmpty: true,
+          onSubmit: (val) => {
+            void updateCustomStatusFromCommand(val);
+          },
+        });
+      }
+      return true;
+    }
+
+    return false;
   };
 
   const replaceAutocompleteRange = (insertedText: string) => {
@@ -868,7 +1136,9 @@ export default function MessageInput({
 
   const applySelectionSuggestion = (idx: number) => {
     if (!autocomplete) return;
-    if (autocomplete.type === "mention" && mentionSuggestions[idx]) {
+    if (autocomplete.type === "slash" && slashSuggestions[idx]) {
+      void executeSlashCommand(slashSuggestions[idx].id, "", false);
+    } else if (autocomplete.type === "mention" && mentionSuggestions[idx]) {
       insertMention(mentionSuggestions[idx].username);
     } else if (autocomplete.type === "channel" && channelSuggestions[idx]) {
       insertChannel(channelSuggestions[idx].name);
@@ -1154,6 +1424,21 @@ export default function MessageInput({
       applySelectionSuggestion(autocompleteIndex);
       return;
     }
+
+    const slashCmdMatch = content.trim().match(/^\/(sondage|poll|spoiler|shrug|statut|status|clear)(?:\s+([\s\S]*))?$/i);
+    if (slashCmdMatch) {
+      const rawCmd = slashCmdMatch[1].toLowerCase();
+      const rawArgs = slashCmdMatch[2] || "";
+      const mappedId: SlashCommandItem["id"] =
+        rawCmd === "poll"
+          ? "sondage"
+          : rawCmd === "status"
+          ? "statut"
+          : (rawCmd as SlashCommandItem["id"]);
+      const handled = await executeSlashCommand(mappedId, rawArgs, true);
+      if (handled) return;
+    }
+
     const stagedSnapshot = [...pendingFiles];
     const stagedFiles = stagedSnapshot.map((item) => item.file);
     const stagedPreviews = stagedSnapshot.map((item) => item.previewUrl);
@@ -1362,12 +1647,14 @@ export default function MessageInput({
         </div>
       )}
 
-      {/* Autocomplete Popover: @mention / #salon / :emoji: */}
+      {/* Autocomplete Popover: /slash / @mention / #salon / :emoji: */}
       {autocomplete && activeSuggestionsCount > 0 && (
-        <div className="absolute bottom-full left-4 mb-2 w-72 max-w-[calc(100%-2rem)] bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl overflow-hidden z-50">
+        <div className="absolute bottom-full left-4 mb-2 w-80 max-w-[calc(100%-2rem)] bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl overflow-hidden z-50">
           <div className="px-3 py-2 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider border-b border-zinc-700 flex items-center justify-between">
             <span>
-              {autocomplete.type === "mention"
+              {autocomplete.type === "slash"
+                ? t("messageInput.slashTitle", "Commandes slash")
+                : autocomplete.type === "mention"
                 ? t("messageInput.mentionsTitle", "Mentions")
                 : autocomplete.type === "channel"
                 ? t("messageInput.channelsTitle", "Salons")
@@ -1379,6 +1666,55 @@ export default function MessageInput({
           </div>
 
           <div className="max-h-56 overflow-y-auto custom-scrollbar py-1">
+            {autocomplete.type === "slash" &&
+              slashSuggestions.map((cmd, idx) => {
+                const isSelected = idx === autocompleteIndex;
+                return (
+                  <div
+                    key={cmd.id}
+                    ref={isSelected ? activeOptionRef : null}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      void executeSlashCommand(cmd.id, "", false);
+                    }}
+                    className={`px-3 py-2 flex items-start gap-2.5 cursor-pointer transition-colors ${
+                      isSelected
+                        ? "bg-indigo-500/20 text-zinc-100"
+                        : "text-zinc-300 hover:bg-zinc-700/50"
+                    }`}
+                  >
+                    <div className="w-7 h-7 rounded-md bg-zinc-900/90 border border-zinc-700/80 flex items-center justify-center shrink-0 text-indigo-400 mt-0.5">
+                      {cmd.icon === "poll" ? (
+                        <BarChart3 className="w-3.5 h-3.5" />
+                      ) : cmd.icon === "spoiler" ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : cmd.icon === "shrug" ? (
+                        <SmilePlus className="w-3.5 h-3.5" />
+                      ) : cmd.icon === "status" ? (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eraser className="w-3.5 h-3.5" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-semibold text-zinc-100 font-mono">
+                          {cmd.command}
+                        </span>
+                        {cmd.usage && (
+                          <span className="text-[11px] font-mono text-zinc-400">
+                            {cmd.usage}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-zinc-400 truncate">
+                        {cmd.description}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
             {autocomplete.type === "mention" &&
               mentionSuggestions.map((u: any, idx: number) => {
                 const isSelected = idx === autocompleteIndex;
@@ -1519,82 +1855,87 @@ export default function MessageInput({
       {/* Floating selection formatting toolbar */}
       {showSelectionToolbar && (
         <div className="absolute bottom-full left-4 mb-1.5 z-40 flex items-center gap-1 bg-zinc-800 border border-zinc-700 rounded-lg px-1.5 py-1 shadow-xl">
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => applyFormatting("bold")}
-            title={t("messageInput.formatBold", "Gras (Ctrl+B)")}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
-          >
-            <Bold className="w-3.5 h-3.5" />
-            <span>{t("messageInput.boldLabel", "Gras")}</span>
-          </button>
+          <Tooltip content={t("messageInput.formatBoldLabel", "Gras")} shortcut="Ctrl+B" side="top">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatting("bold")}
+              className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+            >
+              <Bold className="w-3.5 h-3.5" />
+              <span>{t("messageInput.boldLabel", "Gras")}</span>
+            </button>
+          </Tooltip>
           <div className="w-px h-4 bg-zinc-700" />
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => applyFormatting("code")}
-            title={t("messageInput.formatCode", "Code (Ctrl+E)")}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
-          >
-            <Code className="w-3.5 h-3.5" />
-            <span>{t("messageInput.codeLabel", "Code")}</span>
-          </button>
+          <Tooltip content={t("messageInput.formatCodeLabel", "Code")} shortcut="Ctrl+E" side="top">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatting("code")}
+              className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+            >
+              <Code className="w-3.5 h-3.5" />
+              <span>{t("messageInput.codeLabel", "Code")}</span>
+            </button>
+          </Tooltip>
           <div className="w-px h-4 bg-zinc-700" />
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => applyFormatting("spoiler")}
-            title={t("messageInput.formatSpoiler", "Spoiler ||...|| (Ctrl+Maj+S)")}
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-            <span>{t("messageInput.spoilerLabel", "Spoiler")}</span>
-          </button>
+          <Tooltip content={t("messageInput.formatSpoilerLabel", "Spoiler ||...||")} shortcut="Ctrl+Maj+S" side="top">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatting("spoiler")}
+              className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>{t("messageInput.spoilerLabel", "Spoiler")}</span>
+            </button>
+          </Tooltip>
         </div>
       )}
 
       {replyingTo && (
         <div className="flex items-center justify-between gap-2 bg-zinc-900/75 border border-zinc-700/70 border-l-4 border-l-indigo-500 px-3 py-1.5 rounded-lg text-xs shadow-sm">
-          <button
-            type="button"
-            onClick={() => {
-              if (replyingTo?.id && onJumpToMessage) {
-                onJumpToMessage(replyingTo.id);
-              }
-            }}
-            disabled={!onJumpToMessage || !replyingTo?.id}
-            title={t("messageInput.jumpToReplied", "Aller au message cité")}
-            className={`flex-1 min-w-0 flex items-center gap-2 text-left rounded px-1 py-0.5 transition-colors ${
-              onJumpToMessage && replyingTo?.id
-                ? "hover:bg-zinc-800/80 cursor-pointer"
-                : "cursor-default"
-            }`}
-          >
-            <CornerDownRight className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-            <span className="font-semibold text-zinc-200 shrink-0">
-              {t("messageInput.replyingToPrefix", {
-                username: replyAuthorName,
-                defaultValue: "En réponse à @{{username}}",
-              })}
-            </span>
-            {replyPreviewText && (
-              <span className="text-zinc-400 truncate flex items-center gap-1 min-w-0">
-                {!replyingTo.content?.trim() && (
-                  <Paperclip className="w-3 h-3 shrink-0 text-zinc-500" />
-                )}
-                <span className="truncate">{replyPreviewText}</span>
+          <Tooltip content={t("messageInput.jumpToReplied", "Aller au message cité")} disabled={!onJumpToMessage || !replyingTo?.id} side="top">
+            <button
+              type="button"
+              onClick={() => {
+                if (replyingTo?.id && onJumpToMessage) {
+                  onJumpToMessage(replyingTo.id);
+                }
+              }}
+              disabled={!onJumpToMessage || !replyingTo?.id}
+              className={`flex-1 min-w-0 flex items-center gap-2 text-left rounded px-1 py-0.5 transition-colors ${
+                onJumpToMessage && replyingTo?.id
+                  ? "hover:bg-zinc-800/80 cursor-pointer"
+                  : "cursor-default"
+              }`}
+            >
+              <CornerDownRight className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span className="font-semibold text-zinc-200 shrink-0">
+                {t("messageInput.replyingToPrefix", {
+                  username: replyAuthorName,
+                  defaultValue: "En réponse à @{{username}}",
+                })}
               </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onCancelReply}
-            className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors shrink-0"
-            title={t("messageInput.cancelReply", "Annuler la réponse")}
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+              {replyPreviewText && (
+                <span className="text-zinc-400 truncate flex items-center gap-1 min-w-0">
+                  {!replyingTo.content?.trim() && (
+                    <Paperclip className="w-3 h-3 shrink-0 text-zinc-500" />
+                  )}
+                  <span className="truncate">{replyPreviewText}</span>
+                </span>
+              )}
+            </button>
+          </Tooltip>
+          <Tooltip content={t("messageInput.cancelReply", "Annuler la réponse")} side="top">
+            <button
+              type="button"
+              onClick={onCancelReply}
+              className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
         </div>
       )}
 
@@ -1708,15 +2049,16 @@ export default function MessageInput({
         } ${isDragging ? "ring-2 ring-indigo-500 bg-zinc-700/80" : ""}`}
       >
         <div className="relative" ref={addMenuRef}>
-          <button
-            type="button"
-            onClick={() => setShowAddMenu(!showAddMenu)}
-            className="text-zinc-400 hover:text-zinc-200 transition-colors"
-            disabled={isRecording || !!pendingVoice}
-            title="Options d'envoi"
-          >
-            <PlusCircle className="w-6 h-6" />
-          </button>
+          <Tooltip content={t("messageInput.sendOptions", "Options d'envoi")} side="top">
+            <button
+              type="button"
+              onClick={() => setShowAddMenu(!showAddMenu)}
+              className="text-zinc-400 hover:text-zinc-200 transition-colors"
+              disabled={isRecording || !!pendingVoice}
+            >
+              <PlusCircle className="w-6 h-6" />
+            </button>
+          </Tooltip>
 
           {showAddMenu && (
             <div className="absolute bottom-full left-0 mb-4 w-48 bg-zinc-800 border border-zinc-700 rounded-md shadow-lg overflow-hidden z-50">
@@ -1884,7 +2226,7 @@ export default function MessageInput({
             }
             className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-zinc-100 placeholder-zinc-400 resize-none custom-scrollbar py-1 leading-snug"
             rows={1}
-            maxLength={2000}
+            maxLength={MAX_MESSAGE_LENGTH}
             style={{ minHeight: "24px", maxHeight: "120px" }}
           />
         )}
@@ -1892,39 +2234,72 @@ export default function MessageInput({
         <div className="flex items-center gap-1 md:gap-2 relative shrink-0">
           {!isRecording &&
             !pendingVoice &&
+            content.length >= CHAR_COUNTER_THRESHOLD &&
+            (() => {
+              const remaining = Math.max(0, MAX_MESSAGE_LENGTH - content.length);
+              return (
+                <Tooltip
+                  content={t("messageInput.remainingChars", {
+                    count: remaining,
+                    defaultValue: "{{count}} caractères restants",
+                  })}
+                  side="top"
+                >
+                  <span
+                    className={`text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-zinc-800/80 border select-none ${
+                      remaining <= 30
+                        ? "text-red-400 border-red-500/40 font-semibold"
+                        : remaining <= 100
+                        ? "text-amber-400 border-amber-500/35 font-medium"
+                        : "text-zinc-400 border-zinc-600/50"
+                    }`}
+                  >
+                    {content.length} / {MAX_MESSAGE_LENGTH}
+                  </span>
+                </Tooltip>
+              );
+            })()}
+
+          {!isRecording &&
+            !pendingVoice &&
             !content.trim() &&
             pendingFiles.length === 0 && (
-              <button
-                type="button"
-                onClick={startRecording}
-                className="text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center p-1"
-                title={t("messageInput.recordVoice", "Enregistrer un message vocal")}
-              >
-                <Mic className="w-5 h-5" />
-              </button>
+              <Tooltip content={t("messageInput.recordVoice", "Enregistrer un message vocal")} side="top">
+                <button
+                  type="button"
+                  onClick={startRecording}
+                  className="text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center p-1"
+                >
+                  <Mic className="w-5 h-5" />
+                </button>
+              </Tooltip>
             )}
 
           {isRecording && (
-            <button
-              type="button"
-              onClick={stopRecording}
-              className="text-red-500 hover:text-red-400 transition-colors flex items-center justify-center p-1 scale-110"
-              title={t("messageInput.stopRecording", "Arrêter pour pré-écouter")}
-            >
-              <StopCircle className="w-6 h-6" />
-            </button>
+            <Tooltip content={t("messageInput.stopRecording", "Arrêter pour pré-écouter")} side="top">
+              <button
+                type="button"
+                onClick={stopRecording}
+                className="text-red-500 hover:text-red-400 transition-colors flex items-center justify-center p-1 scale-110"
+              >
+                <StopCircle className="w-6 h-6" />
+              </button>
+            </Tooltip>
           )}
 
           {!isRecording && !pendingVoice && (
             <>
-              <button
-                type="button"
-                onClick={handleGifClick}
-                className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
-                title={t("messageInput.addGif", "Ajouter un GIF")}
-              >
-                <ImageIcon className="w-5 h-5" />
-              </button>
+              <Tooltip content={t("messageInput.addGif", "Ajouter un GIF")} side="top">
+                <button
+                  type="button"
+                  data-gif-trigger="true"
+                  onClick={handleGifClick}
+                  className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
+                  aria-label={t("messageInput.addGif", "Ajouter un GIF")}
+                >
+                  <ImageIcon className="w-5 h-5" />
+                </button>
+              </Tooltip>
 
               {showGifPicker && (
                 <GifPicker
@@ -1934,14 +2309,15 @@ export default function MessageInput({
               )}
 
               <div className="relative flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                  className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
-                  title={t("messageInput.addEmoji", "Ajouter un emoji")}
-                >
-                  <SmilePlus className="w-5 h-5" />
-                </button>
+                <Tooltip content={t("messageInput.addEmoji", "Ajouter un emoji")} side="top">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                    className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
+                  >
+                    <SmilePlus className="w-5 h-5" />
+                  </button>
+                </Tooltip>
 
                 {showEmojiPicker && (
                   <div className="absolute right-0 bottom-full mb-4 z-50">
@@ -1974,13 +2350,14 @@ export default function MessageInput({
           {!isRecording &&
             !pendingVoice &&
             (content.trim() || pendingFiles.length > 0) && (
-              <button
-                type="submit"
-                className="text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center p-1 ml-1"
-                title={t("messageInput.send")}
-              >
-                <Send className="w-5 h-5" />
-              </button>
+              <Tooltip content={t("messageInput.send")} shortcut="Entrée" side="top">
+                <button
+                  type="submit"
+                  className="text-indigo-400 hover:text-indigo-300 transition-colors flex items-center justify-center p-1 ml-1"
+                >
+                  <Send className="w-5 h-5" />
+                </button>
+              </Tooltip>
             )}
         </div>
       </form>
@@ -1997,6 +2374,11 @@ export default function MessageInput({
         onSubmit={promptConfig.onSubmit}
         title={promptConfig.title}
         inputLabel={promptConfig.label}
+        placeholder={promptConfig.placeholder}
+        defaultValue={promptConfig.defaultValue}
+        submitText={promptConfig.submitText}
+        maxLength={promptConfig.maxLength}
+        allowEmpty={promptConfig.allowEmpty}
       />
     </div>
   );

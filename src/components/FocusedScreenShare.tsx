@@ -7,6 +7,7 @@ import { Minimize2, X, Columns2, Rows2, MessageSquare, PanelRightClose, PanelBot
 import { useEscapeKey } from '../lib/useEscapeKey';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
+import { Tooltip } from './ui/Tooltip';
 
 export default function FocusedScreenShare() {
   const { t } = useTranslation();
@@ -109,100 +110,109 @@ export default function FocusedScreenShare() {
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Disposition vue scindée (desktop) */}
           <div className="hidden md:flex items-center bg-black/55 border border-white/10 rounded-full p-0.5 backdrop-blur-sm">
-            <button
-              type="button"
-              onClick={() => {
-                setStreamSplitLayout('horizontal');
-                if (!isStreamChatOpen) setIsStreamChatOpen(true);
-              }}
-              className={clsx(
-                'p-1.5 rounded-full transition-colors',
-                isStreamChatOpen && streamSplitLayout === 'horizontal'
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
-              )}
-              title={t('voice.splitHorizontal', 'Vue scindée côte à côte (chat à droite)')}
-            >
-              <Columns2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setStreamSplitLayout('vertical');
-                if (!isStreamChatOpen) setIsStreamChatOpen(true);
-              }}
-              className={clsx(
-                'p-1.5 rounded-full transition-colors',
-                isStreamChatOpen && streamSplitLayout === 'vertical'
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
-              )}
-              title={t('voice.splitVertical', 'Vue scindée empilée (chat en bas)')}
-            >
-              <Rows2 className="w-4 h-4" />
-            </button>
+            <Tooltip content={t('voice.splitHorizontal', 'Vue scindée côte à côte (chat à droite)')} side="bottom">
+              <button
+                type="button"
+                onClick={() => {
+                  setStreamSplitLayout('horizontal');
+                  if (!isStreamChatOpen) setIsStreamChatOpen(true);
+                }}
+                className={clsx(
+                  'p-1.5 rounded-full transition-colors',
+                  isStreamChatOpen && streamSplitLayout === 'horizontal'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                )}
+              >
+                <Columns2 className="w-4 h-4" />
+              </button>
+            </Tooltip>
+            <Tooltip content={t('voice.splitVertical', 'Vue scindée empilée (chat en bas)')} side="bottom">
+              <button
+                type="button"
+                onClick={() => {
+                  setStreamSplitLayout('vertical');
+                  if (!isStreamChatOpen) setIsStreamChatOpen(true);
+                }}
+                className={clsx(
+                  'p-1.5 rounded-full transition-colors',
+                  isStreamChatOpen && streamSplitLayout === 'vertical'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                )}
+              >
+                <Rows2 className="w-4 h-4" />
+              </button>
+            </Tooltip>
           </div>
 
           {/* Bouton Replier / Déplier le chat */}
-          <button
-            type="button"
-            onClick={() => setIsStreamChatOpen(!isStreamChatOpen)}
-            className={clsx(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border backdrop-blur-sm transition-colors',
-              isStreamChatOpen
-                ? 'bg-black/55 border-white/15 text-zinc-100 hover:bg-black/80'
-                : 'bg-indigo-500 border-indigo-400 text-white hover:bg-indigo-600'
-            )}
-            title={
+          <Tooltip
+            content={
               isStreamChatOpen
                 ? t('voice.hideChatTooltip', 'Replier le panneau de chat')
                 : t('voice.showChatTooltip', 'Afficher le panneau de chat')
             }
+            side="bottom"
           >
-            {isStreamChatOpen ? (
-              <CollapseChatIcon className="w-4 h-4" />
-            ) : (
-              <MessageSquare className="w-4 h-4" />
-            )}
-            <span className="hidden sm:inline">
-              {isStreamChatOpen
-                ? t('voice.hideChat', 'Masquer chat')
-                : t('voice.showChat', 'Afficher chat')}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setIsStreamChatOpen(!isStreamChatOpen)}
+              className={clsx(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border backdrop-blur-sm transition-colors',
+                isStreamChatOpen
+                  ? 'bg-black/55 border-white/15 text-zinc-100 hover:bg-black/80'
+                  : 'bg-indigo-500 border-indigo-400 text-white hover:bg-indigo-600'
+              )}
+            >
+              {isStreamChatOpen ? (
+                <CollapseChatIcon className="w-4 h-4" />
+              ) : (
+                <MessageSquare className="w-4 h-4" />
+              )}
+              <span className="hidden sm:inline">
+                {isStreamChatOpen
+                  ? t('voice.hideChat', 'Masquer chat')
+                  : t('voice.showChat', 'Afficher chat')}
+              </span>
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={handleMinimize}
-            className="hidden md:flex p-2 rounded-full bg-black/55 border border-white/10 text-white hover:bg-black/80 transition-colors backdrop-blur-sm"
-            title={t('voice.minimizeToPip', 'Réduire en vignette flottante')}
-          >
-            <Minimize2 className="w-4 h-4" />
-          </button>
+          <Tooltip content={t('voice.minimizeToPip', 'Réduire en vignette flottante')} side="bottom">
+            <button
+              type="button"
+              onClick={handleMinimize}
+              className="hidden md:flex p-2 rounded-full bg-black/55 border border-white/10 text-white hover:bg-black/80 transition-colors backdrop-blur-sm"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={handleClose}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg"
-            title={t('common.closeStream', 'Fermer le stream')}
-          >
-            <span className="text-xs font-bold md:hidden">{t('voice.leaveShort', 'Quitter')}</span>
-            <X className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
+          <Tooltip content={t('common.closeStream', 'Fermer le stream')} shortcut="Esc" side="bottom">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg"
+            >
+              <span className="text-xs font-bold md:hidden">{t('voice.leaveShort', 'Quitter')}</span>
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
       {/* Bouton discret pour rouvrir le chat si replié (desktop quand non survolé) */}
       {!isStreamChatOpen && (
-        <button
-          type="button"
-          onClick={() => setIsStreamChatOpen(true)}
-          className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-900/85 hover:bg-indigo-500 text-zinc-100 border border-zinc-700/80 shadow-lg text-xs font-medium backdrop-blur-sm absolute top-3 right-3 z-10 opacity-90 group-hover/focus:opacity-0 pointer-events-auto group-hover/focus:pointer-events-none transition-all"
-          title={t('voice.showChatTooltip', 'Afficher le panneau de chat')}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          {t('voice.chatLabel', 'Chat')}
-        </button>
+        <Tooltip content={t('voice.showChatTooltip', 'Afficher le panneau de chat')} side="left">
+          <button
+            type="button"
+            onClick={() => setIsStreamChatOpen(true)}
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-900/85 hover:bg-indigo-500 text-zinc-100 border border-zinc-700/80 shadow-lg text-xs font-medium backdrop-blur-sm absolute top-3 right-3 z-10 opacity-90 group-hover/focus:opacity-0 pointer-events-auto group-hover/focus:pointer-events-none transition-all"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            {t('voice.chatLabel', 'Chat')}
+          </button>
+        </Tooltip>
       )}
 
       <div className="flex-1 relative min-w-0 min-h-0">

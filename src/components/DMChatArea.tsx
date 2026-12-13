@@ -26,6 +26,7 @@ import socket from '../lib/socket';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { retryOptimisticMessage } from '../lib/sendMessage';
 import type { PreviewableFileInfo } from '../lib/downloadFile';
+import { Tooltip } from './ui/Tooltip';
 
 export default function DMChatArea() {
   const { t, i18n } = useTranslation();
@@ -1413,13 +1414,14 @@ export default function DMChatArea() {
             <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
               {!otherUser?.is_saved_messages && (
                 <>
-                  <button 
-                    className="p-2 hover:bg-zinc-700 rounded-md text-zinc-400 hover:text-zinc-100 transition-colors"
-                    title={t('friends.addFriends')}
-                    onClick={() => setIsAddFriendsModalOpen(true)}
-                  >
-                    <UserPlus className="w-5 h-5" />
-                  </button>
+                  <Tooltip content={t('friends.addFriends')} side="bottom">
+                    <button 
+                      className="p-2 hover:bg-zinc-700 rounded-md text-zinc-400 hover:text-zinc-100 transition-colors"
+                      onClick={() => setIsAddFriendsModalOpen(true)}
+                    >
+                      <UserPlus className="w-5 h-5" />
+                    </button>
+                  </Tooltip>
                 </>
               )}
               
@@ -1433,13 +1435,14 @@ export default function DMChatArea() {
               />
 
               <div className="relative">
-                <button 
-                  onClick={() => setShowPins(!showPins)}
-                  className={`p-2 rounded-md transition-colors ${showPins ? 'bg-zinc-700 text-zinc-100' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50'}`}
-                  title={t('chatArea.pinnedMessages')}
-                >
-                  <Pin className="w-5 h-5" />
-                </button>
+                <Tooltip content={t('chatArea.pinnedMessages')} side="bottom">
+                  <button 
+                    onClick={() => setShowPins(!showPins)}
+                    className={`p-2 rounded-md transition-colors ${showPins ? 'bg-zinc-700 text-zinc-100' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50'}`}
+                  >
+                    <Pin className="w-5 h-5" />
+                  </button>
+                </Tooltip>
                 
                 <AnimatePresence>
                   {showPins && (
@@ -1457,13 +1460,14 @@ export default function DMChatArea() {
                 </AnimatePresence>
               </div>
 
-              <button 
-                onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
-                className={`hidden md:block p-2 rounded-md transition-colors ${isRightSidebarOpen ? 'bg-zinc-700 text-zinc-100' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50'}`}
-                title={t('chatArea.toggleMemberList')}
-              >
-                <Users className="w-5 h-5" />
-              </button>
+              <Tooltip content={t('chatArea.toggleMemberList')} side="bottom">
+                <button 
+                  onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
+                  className={`hidden md:block p-2 rounded-md transition-colors ${isRightSidebarOpen ? 'bg-zinc-700 text-zinc-100' : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50'}`}
+                >
+                  <Users className="w-5 h-5" />
+                </button>
+              </Tooltip>
             </div>
           </div>
 
@@ -1646,17 +1650,18 @@ export default function DMChatArea() {
       <div className="relative z-10 bg-zinc-800">
         <AnimatePresence>
           {showScrollButton && (
-            <motion.button 
-              initial={{ opacity: 0, y: 10, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.9 }}
-              onClick={scrollToBottom}
-              className={`absolute -top-12 right-4 bg-zinc-700 hover:bg-zinc-600 text-zinc-200 p-2 rounded-full shadow-lg transition-all z-20 flex items-center gap-2 ${unreadCount > 0 ? 'px-4 bg-indigo-500 hover:bg-indigo-600 text-white' : ''}`}
-              title={t('chatArea.goToRecent')}
-            >
-              {unreadCount > 0 && <span className="text-xs font-bold">{unreadCount} {unreadCount > 1 ? t('chatArea.newNouveaux') : t('chatArea.newNouveau')}</span>}
-              <ArrowDown className="w-5 h-5 transition-transform group-hover:translate-y-0.5" />
-            </motion.button>
+            <Tooltip content={t('chatArea.goToRecent')} side="left">
+              <motion.button 
+                initial={{ opacity: 0, y: 10, scale: 0.9 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.9 }}
+                onClick={scrollToBottom}
+                className={`absolute -top-12 right-4 bg-zinc-700 hover:bg-zinc-600 text-zinc-200 p-2 rounded-full shadow-lg transition-all z-20 flex items-center gap-2 ${unreadCount > 0 ? 'px-4 bg-indigo-500 hover:bg-indigo-600 text-white' : ''}`}
+              >
+                {unreadCount > 0 && <span className="text-xs font-bold">{unreadCount} {unreadCount > 1 ? t('chatArea.newNouveaux') : t('chatArea.newNouveau')}</span>}
+                <ArrowDown className="w-5 h-5 transition-transform group-hover:translate-y-0.5" />
+              </motion.button>
+            </Tooltip>
           )}
         </AnimatePresence>
         <div className="h-6 px-4 flex items-center gap-2 text-xs text-zinc-300 bg-zinc-800 shrink-0 overflow-hidden">

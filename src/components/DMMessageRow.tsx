@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import UserAvatar from './ui/UserAvatar';
+import { Tooltip } from './ui/Tooltip';
 import VoicePlayer from './VoicePlayer';
 import PollDisplay from './PollDisplay';
 import MessageContent from './MessageContent';
@@ -601,13 +602,14 @@ const DMMessageRow = React.memo(function DMMessageRow({
               )}
             >
               <div className="relative" ref={activePickerMode !== null ? emojiPickerRef : null}>
-                <button
-                  onClick={(e) => onEmojiPickerToggle(e, msg.id)}
-                  className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors rounded-l-md"
-                  title={t('chatArea.addReaction')}
-                >
-                  <SmilePlus className="w-4 h-4" />
-                </button>
+                <Tooltip content={t('chatArea.addReaction')} side="top">
+                  <button
+                    onClick={(e) => onEmojiPickerToggle(e, msg.id)}
+                    className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors rounded-l-md"
+                  >
+                    <SmilePlus className="w-4 h-4" />
+                  </button>
+                </Tooltip>
 
                 {activePickerMode === 'quick' && (
                   <div
@@ -628,13 +630,14 @@ const DMMessageRow = React.memo(function DMMessageRow({
                       </button>
                     ))}
                     <div className="w-px h-6 bg-zinc-700 mx-1"></div>
-                    <button
-                      onClick={() => onOpenFullEmojiPicker(msg.id)}
-                      className="p-2 hover:bg-zinc-700 rounded text-zinc-400 hover:text-zinc-200 transition-colors"
-                      title={t('chatArea.moreEmojis')}
-                    >
-                      <Plus className="w-5 h-5" />
-                    </button>
+                    <Tooltip content={t('chatArea.moreEmojis')} side="top">
+                      <button
+                        onClick={() => onOpenFullEmojiPicker(msg.id)}
+                        className="p-2 hover:bg-zinc-700 rounded text-zinc-400 hover:text-zinc-200 transition-colors"
+                      >
+                        <Plus className="w-5 h-5" />
+                      </button>
+                    </Tooltip>
                   </div>
                 )}
 
@@ -670,40 +673,47 @@ const DMMessageRow = React.memo(function DMMessageRow({
                 )}
               </div>
 
-              <button
-                onClick={() => onReply(msg)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors"
-                title={t('chatArea.replyingTo')}
-              >
-                <Reply className="w-4 h-4" />
-              </button>
+              <Tooltip content={t('chatArea.replyingTo')} side="top">
+                <button
+                  onClick={() => onReply(msg)}
+                  className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors"
+                >
+                  <Reply className="w-4 h-4" />
+                </button>
+              </Tooltip>
 
-              <button
-                onClick={() => onPin(msg.id, msg.is_pinned)}
-                className={`p-1.5 hover:bg-zinc-700 transition-colors ${
-                  msg.is_pinned ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-                title={msg.is_pinned ? t('chatArea.unpinMessage') : t('chatArea.pinMessage')}
-              >
-                <Pin className="w-4 h-4" />
-              </button>
+              <Tooltip content={msg.is_pinned ? t('chatArea.unpinMessage') : t('chatArea.pinMessage')} side="top">
+                <button
+                  onClick={() => onPin(msg.id, msg.is_pinned)}
+                  className={`p-1.5 hover:bg-zinc-700 transition-colors ${
+                    msg.is_pinned ? 'text-indigo-400' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Pin className="w-4 h-4" />
+                </button>
+              </Tooltip>
 
               {isOwner && (
                 <>
-                  <button
-                    onClick={() => onEditStart(msg)}
-                    className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors"
-                    title={t('chatArea.editMessage')}
+                  <Tooltip content={t('chatArea.editMessage')} side="top">
+                    <button
+                      onClick={() => onEditStart(msg)}
+                      className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 transition-colors"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip
+                    content={t('chatArea.deleteMessageWithShift', 'Supprimer (Maj + Clic pour supprimer sans confirmation)')}
+                    side="top"
                   >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={(e) => onDelete(msg.id, e.shiftKey)}
-                    className="p-1.5 text-red-400 hover:text-red-300 hover:bg-zinc-700 transition-colors rounded-r-md"
-                    title={t('chatArea.deleteMessageWithShift', 'Supprimer (Maj + Clic pour supprimer sans confirmation)')}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    <button
+                      onClick={(e) => onDelete(msg.id, e.shiftKey)}
+                      className="p-1.5 text-red-400 hover:text-red-300 hover:bg-zinc-700 transition-colors rounded-r-md"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </Tooltip>
                 </>
               )}
             </div>

@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import UserSettingsModal from './ui/UserSettingsModal';
 import { InstanceSettingsModal } from './InstanceSettingsModal';
 import UserAvatar from './ui/UserAvatar';
+import { Tooltip } from './ui/Tooltip';
 import UserContextMenu from './ui/UserContextMenu';
 import { useInstanceStore } from '../store/instanceStore';
 import { useTranslation } from 'react-i18next';
@@ -521,16 +522,17 @@ export default function DMSidebar() {
             {dmName}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={(e) => togglePinDm(e, dm.id)}
-              className={clsx(
-                "w-5 h-5 flex items-center justify-center rounded hover:bg-zinc-700/50 transition-all",
-                isPinned ? "text-indigo-400 opacity-100" : "text-zinc-500 opacity-0 group-hover:opacity-100"
-              )}
-              title={isPinned ? t('common.unpin') : t('common.pin')}
-            >
-              <Pin className={clsx("w-3.5 h-3.5", isPinned && "rotate-45")} />
-            </button>
+            <Tooltip content={isPinned ? t('common.unpin') : t('common.pin')} side="top">
+              <button
+                onClick={(e) => togglePinDm(e, dm.id)}
+                className={clsx(
+                  "w-5 h-5 flex items-center justify-center rounded hover:bg-zinc-700/50 transition-all",
+                  isPinned ? "text-indigo-400 opacity-100" : "text-zinc-500 opacity-0 group-hover:opacity-100"
+                )}
+              >
+                <Pin className={clsx("w-3.5 h-3.5", isPinned && "rotate-45")} />
+              </button>
+            </Tooltip>
             {isUnread && (
               <div className="bg-red-500 text-white text-[11px] font-bold min-w-[20px] h-[20px] flex items-center justify-center px-1 rounded-full border-2 border-zinc-900 shadow-[0_0_10px_rgba(239,68,68,0.5)] ring-1 ring-white/10 animate-in zoom-in duration-300">
                 {unreadCount > 99 ? '99+' : unreadCount}
@@ -559,14 +561,16 @@ export default function DMSidebar() {
             />
             <Search className="w-4 h-4 text-zinc-400 absolute left-2 top-1.5" />
           </div>
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('drocsid:open-quick-switcher'))}
-            className="p-1.5 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-100 transition-colors shrink-0"
-            title={t('quickSwitcher.openShortcut', 'Accès rapide (Ctrl+K)')}
-          >
-            <Command className="w-4 h-4" />
-          </button>
+          <Tooltip content={t('quickSwitcher.openTooltip', 'Recherche rapide')} shortcut="Ctrl+K" side="bottom">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('drocsid:open-quick-switcher'))}
+              className="p-1.5 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-100 transition-colors shrink-0"
+              aria-label={t('quickSwitcher.openShortcut', 'Accès rapide (Ctrl+K)')}
+            >
+              <Command className="w-4 h-4" />
+            </button>
+          </Tooltip>
         </div>
 
         <div className="flex-1 overflow-y-auto min-h-0 py-2 custom-scrollbar">

@@ -247,7 +247,16 @@
       "surpriseMe": "Surprends-moi !",
       "appearance": "Apparence",
       "colors": "Couleurs",
-      "intensity": "Intensité de la couleur"
+      "intensity": "Intensité de la couleur",
+      "savedThemesTitle": "Thèmes sauvegardés (max 3)",
+      "emptySlot": "Emplacement {{num}}",
+      "clickToSave": "Enregistrer l'actuel",
+      "savedSlotDefaultName": "Thème {{num}}",
+      "themeSaved": "Thème personnalisé enregistré dans l'emplacement {{num}}",
+      "renameTheme": "Renommer",
+      "renameThemeTitle": "Renommer le thème",
+      "themeNameLabel": "Nom du thème",
+      "overwriteTheme": "Mettre à jour avec les réglages actuels"
     },
     "notificationsSettings": {
       "notificationType": "TYPE DE NOTIFICATIONS",
@@ -517,7 +526,10 @@
       "aboutMe": "À propos de moi",
       "noAboutMe": "Aucune information fournie.",
       "memberSince": "Membre depuis",
-      "roles": "Rôles"
+      "roles": "Rôles",
+      "rolesAndBadges": "Rôles & badges",
+      "ownerBadge": "Propriétaire",
+      "viewFullProfile": "Voir le profil complet"
     },
     "userContextMenu": {
       "profile": "Profil",
@@ -826,7 +838,28 @@
     "recordVoice": "Enregistrer un message vocal",
     "stopRecording": "Arrêter pour pré-écouter",
     "addGif": "Ajouter un GIF",
-    "addEmoji": "Ajouter un emoji"
+    "addEmoji": "Ajouter un emoji",
+    "sendOptions": "Options d'envoi",
+    "formatBoldLabel": "Gras",
+    "formatCodeLabel": "Code",
+    "formatSpoilerLabel": "Spoiler ||...||",
+    "remainingChars_one": "{{count}} caractère restant",
+    "remainingChars_other": "{{count}} caractères restants",
+    "slashTitle": "Commandes slash",
+    "slashCommands": {
+      "sondage": "Créer un sondage interactif",
+      "spoiler": "Masquer un texte derrière un spoiler ||...||",
+      "spoilerUsage": "[texte]",
+      "shrug": "Insérer ¯\\_(ツ)_/¯ dans le message",
+      "shrugUsage": "[message]",
+      "statut": "Définir votre statut personnalisé (25 car. max)",
+      "statutUsage": "[statut]",
+      "clear": "Effacer le brouillon, la réponse et les fichiers joints",
+      "statusUpdated": "Statut mis à jour : \"{{status}}\"",
+      "statusCleared": "Statut personnalisé effacé",
+      "statusModalTitle": "Statut personnalisé",
+      "statusModalLabel": "Nouveau statut (laisser vide pour effacer)"
+    }
   },
   "app": {
     "loading": "Chargement...",
@@ -1082,7 +1115,9 @@
     "copied": "Image copiée !",
     "close": "Fermer",
     "zoomOut": "Dézoomer (-)",
+    "zoomOutLabel": "Dézoomer",
     "zoomIn": "Zoomer (+)",
+    "zoomInLabel": "Zoomer",
     "resetZoom": "Réinitialiser le zoom (100%)",
     "actualSizeHint": "Double-clic : taille réelle / ajustée"
   },
@@ -1099,7 +1134,8 @@
     "hintDms": "Messages privés",
     "hintServers": "Serveurs",
     "enterToJump": "Entrée pour ouvrir",
-    "openShortcut": "Accès rapide (Ctrl+K)"
+    "openShortcut": "Accès rapide (Ctrl+K)",
+    "openTooltip": "Recherche rapide"
   },
   "network": {
     "offline": "Vous êtes hors ligne. Vérifiez votre connexion Internet.",
@@ -1139,5 +1175,11 @@
     "previewFile": "Aperçu du fichier",
     "previewBadge": "Aperçu",
     "preview": "Prévisualiser"
+  },
+  "status": {
+    "online": "En ligne",
+    "idle": "Absent",
+    "dnd": "Ne pas déranger",
+    "offline": "Hors ligne"
   }
 }

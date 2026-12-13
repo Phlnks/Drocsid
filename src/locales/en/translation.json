@@ -247,7 +247,16 @@
       "surpriseMe": "Surprise me!",
       "appearance": "Appearance",
       "colors": "Colors",
-      "intensity": "Color intensity"
+      "intensity": "Color intensity",
+      "savedThemesTitle": "Saved themes (max 3)",
+      "emptySlot": "Slot {{num}}",
+      "clickToSave": "Save current theme",
+      "savedSlotDefaultName": "Theme {{num}}",
+      "themeSaved": "Custom theme saved in slot {{num}}",
+      "renameTheme": "Rename",
+      "renameThemeTitle": "Rename theme",
+      "themeNameLabel": "Theme name",
+      "overwriteTheme": "Update with current settings"
     },
     "notificationsSettings": {
       "notificationType": "NOTIFICATION TYPE",
@@ -517,7 +526,10 @@
       "aboutMe": "About Me",
       "noAboutMe": "No information provided.",
       "memberSince": "Member since",
-      "roles": "Roles"
+      "roles": "Roles",
+      "rolesAndBadges": "Roles & badges",
+      "ownerBadge": "Owner",
+      "viewFullProfile": "View full profile"
     },
     "userContextMenu": {
       "profile": "Profile",
@@ -826,7 +838,28 @@
     "recordVoice": "Record voice message",
     "stopRecording": "Stop to preview",
     "addGif": "Add a GIF",
-    "addEmoji": "Add an emoji"
+    "addEmoji": "Add an emoji",
+    "sendOptions": "Send options",
+    "formatBoldLabel": "Bold",
+    "formatCodeLabel": "Code",
+    "formatSpoilerLabel": "Spoiler ||...||",
+    "remainingChars_one": "{{count}} character remaining",
+    "remainingChars_other": "{{count}} characters remaining",
+    "slashTitle": "Slash commands",
+    "slashCommands": {
+      "sondage": "Create an interactive poll",
+      "spoiler": "Hide text behind a ||...|| spoiler",
+      "spoilerUsage": "[text]",
+      "shrug": "Insert ¯\\_(ツ)_/¯ into the message",
+      "shrugUsage": "[message]",
+      "statut": "Set your custom status (max 25 chars)",
+      "statutUsage": "[status]",
+      "clear": "Clear draft, reply, and attached files",
+      "statusUpdated": "Status updated: \"{{status}}\"",
+      "statusCleared": "Custom status cleared",
+      "statusModalTitle": "Custom status",
+      "statusModalLabel": "New status (leave empty to clear)"
+    }
   },
   "app": {
     "loading": "Loading...",
@@ -1082,7 +1115,9 @@
     "copied": "Image copied!",
     "close": "Close",
     "zoomOut": "Zoom out (-)",
+    "zoomOutLabel": "Zoom out",
     "zoomIn": "Zoom in (+)",
+    "zoomInLabel": "Zoom in",
     "resetZoom": "Reset zoom (100%)",
     "actualSizeHint": "Double-click: actual size / fit"
   },
@@ -1099,7 +1134,8 @@
     "hintDms": "Direct messages",
     "hintServers": "Servers",
     "enterToJump": "Enter to jump",
-    "openShortcut": "Quick Switcher (Ctrl+K)"
+    "openShortcut": "Quick Switcher (Ctrl+K)",
+    "openTooltip": "Quick search"
   },
   "network": {
     "offline": "You are offline. Please check your internet connection.",
@@ -1139,5 +1175,11 @@
     "previewFile": "Preview file",
     "previewBadge": "Preview",
     "preview": "Preview"
+  },
+  "status": {
+    "online": "Online",
+    "idle": "Idle",
+    "dnd": "Do Not Disturb",
+    "offline": "Offline"
   }
 }

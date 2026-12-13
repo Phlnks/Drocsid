@@ -16,6 +16,8 @@ import { InstanceSetupScreen } from './components/InstanceSetupScreen';
 import { InstanceSettingsModal } from './components/InstanceSettingsModal';
 import { motion } from 'motion/react';
 import Toaster from './components/ui/Toaster';
+import { GlobalTooltipProvider } from './components/ui/Tooltip';
+import { initClickAnchorTracker } from './lib/clickAnchor';
 import socket from './lib/socket';
 import ThemeManager from './components/ThemeManager';
 import {
@@ -816,6 +818,7 @@ export default function App() {
   }, [userId, setCurrentUserProfile]);
 
   useEffect(() => {
+    initClickAnchorTracker();
     // Check current session immediately on mount
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
@@ -933,6 +936,7 @@ export default function App() {
   return (
     <>
       <Toaster />
+      <GlobalTooltipProvider />
       <Routes>
         <Route path="/download" element={<DownloadPage />} />
         <Route path="*" element={<MainAppContent />} />
