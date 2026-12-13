@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { X, ChevronLeft, ChevronRight, Download, Copy, Check, ZoomIn, ZoomOut } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Download, Copy, Check, ZoomIn, ZoomOut, EyeOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { downloadFile } from '../../lib/downloadFile';
@@ -9,6 +9,7 @@ interface ImageInfo {
   url: string;
   name?: string;
   messageId: string;
+  spoiler?: boolean;
 }
 
 interface ImageModalProps {
@@ -46,8 +47,16 @@ async function convertBlobToPng(blob: Blob): Promise<Blob> {
 
 export default function ImageModal({ images, initialIndex, onClose }: ImageModalProps) {
   const { t } = useTranslation();
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const safeInitialIndex =
+    images.length > 0
+      ? Math.max(0, Math.min(initialIndex >= 0 ? initialIndex : 0, images.length - 1))
+      : 0;
+  const [currentIndex, setCurrentIndex] = useState(safeInitialIndex);
   const [copied, setCopied] = useState(false);
+  const [revealedUrls, setRevealedUrls] = useState<Set<string>>(() => {
+    const initialUrl = images[safeInitialIndex]?.url;
+    return initialUrl ? new Set([initialUrl]) : new Set();
+  });
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -56,6 +65,7 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const thumbRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
@@ -64,7 +74,16 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
   zoomRef.current = zoom;
   panRef.current = pan;
 
+  useEffect(() => {
+    if (images.length === 0) return;
+    setCurrentIndex((prev) => Math.max(0, Math.min(prev, images.length - 1)));
+  }, [images.length]);
+
   const currentImage = images[currentIndex];
+  const isCurrentSpoilerMasked =
+    Boolean(currentImage?.spoiler) &&
+    Boolean(currentImage?.url) &&
+    !revealedUrls.has(currentImage.url);
 
   useEffect(() => {
     setZoom(1);
@@ -73,6 +92,10 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
     setNaturalSize(null);
     dragStartRef.current = null;
     didDragRef.current = false;
+    const activeThumb = thumbRefs.current[currentIndex];
+    if (activeThumb) {
+      activeThumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
   }, [currentIndex]);
 
   const clampPan = useCallback((x: number, y: number, targetZoom: number) => {
@@ -217,12 +240,14 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
 
   const handlePrev = useCallback((e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setCurrentIndex((prev) => (prev > 0 ? prev - 1 : prev));
-  }, []);
+    if (images.length <= 1) return;
+    setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
+  }, [images.length]);
 
   const handleNext = useCallback((e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setCurrentIndex((prev) => (prev < images.length - 1 ? prev + 1 : prev));
+    if (images.length <= 1) return;
+    setCurrentIndex((prev) => (prev + 1) % images.length);
   }, [images.length]);
 
   const handleCopyImage = useCallback(async (e?: React.SyntheticEvent) => {
@@ -282,9 +307,15 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft') {
-        handlePrev();
+        if (images.length > 1) {
+          e.preventDefault();
+          handlePrev();
+        }
       } else if (e.key === 'ArrowRight') {
-        handleNext();
+        if (images.length > 1) {
+          e.preventDefault();
+          handleNext();
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
         handleCopyImage();
       } else if (e.key === '+' || e.key === '=') {
@@ -427,77 +458,144 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
         ref={stageRef}
         className="relative w-full h-full flex items-center justify-center overflow-hidden"
       >
-        {currentIndex > 0 && (
-          <button
-            type="button"
-            onClick={handlePrev}
-            className="absolute left-4 p-3 text-white bg-white/10 hover:bg-white/20 rounded-full transition-all z-20 backdrop-blur-sm cursor-pointer"
-          >
-            <ChevronLeft className="w-6 h-6" />
-          </button>
+        {images.length > 1 && (
+          <div className="absolute left-3 sm:left-5 z-20" onClick={(e) => e.stopPropagation()}>
+            <Tooltip content={t('imageModal.previous', 'Image précédente')} shortcut="←" side="right">
+              <button
+                type="button"
+                onClick={handlePrev}
+                aria-label={t('imageModal.previous', 'Image précédente')}
+                className="p-3 text-white bg-zinc-900/70 hover:bg-zinc-800/90 border border-white/15 rounded-full transition-all backdrop-blur-sm cursor-pointer shadow-lg hover:scale-105 active:scale-95"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
+            </Tooltip>
+          </div>
         )}
 
-        <img
-          ref={imgRef}
-          src={currentImage.url}
-          alt={currentImage.name || 'Preview'}
-          draggable={false}
-          onLoad={(e) => {
-            const img = e.currentTarget;
-            if (img.naturalWidth && img.naturalHeight) {
-              setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+        <div className="relative flex items-center justify-center max-w-full max-h-full">
+          <img
+            ref={imgRef}
+            src={currentImage.url}
+            alt={currentImage.name || 'Preview'}
+            draggable={false}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalWidth && img.naturalHeight) {
+                setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+              }
+            }}
+            style={{
+              transform: isCurrentSpoilerMasked
+                ? 'scale(1)'
+                : `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transition: isDragging ? 'none' : 'transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+              touchAction: 'none',
+            }}
+            className={`max-w-full max-h-[80vh] object-contain shadow-2xl select-none origin-center transition-[filter] duration-200 ${
+              isCurrentSpoilerMasked
+                ? 'blur-2xl brightness-50 pointer-events-none rounded-lg'
+                : zoom > 1.01
+                ? isDragging
+                  ? 'cursor-grabbing'
+                  : 'cursor-grab'
+                : 'cursor-zoom-in'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              if (!isCurrentSpoilerMasked) handleToggleActualSize(e);
+            }}
+            onPointerDown={isCurrentSpoilerMasked ? undefined : handlePointerDown}
+            onPointerMove={isCurrentSpoilerMasked ? undefined : handlePointerMove}
+            onPointerUp={isCurrentSpoilerMasked ? undefined : handlePointerUp}
+            onPointerCancel={isCurrentSpoilerMasked ? undefined : handlePointerUp}
+            onContextMenu={(e) => {
+              e.stopPropagation();
+              if (!isCurrentSpoilerMasked) handleCopyImage(e);
+            }}
+            title={
+              isCurrentSpoilerMasked
+                ? undefined
+                : t('imageModal.actualSizeHint', 'Double-clic : taille réelle / ajustée')
             }
-          }}
-          style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-            transition: isDragging ? 'none' : 'transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-            touchAction: 'none',
-          }}
-          className={`max-w-full max-h-full object-contain shadow-2xl select-none origin-center ${
-            zoom > 1.01
-              ? isDragging
-                ? 'cursor-grabbing'
-                : 'cursor-grab'
-              : 'cursor-zoom-in'
-          }`}
-          onClick={(e) => e.stopPropagation()}
-          onDoubleClick={handleToggleActualSize}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onContextMenu={(e) => {
-            e.stopPropagation();
-            handleCopyImage(e);
-          }}
-          title={t('imageModal.actualSizeHint', 'Double-clic : taille réelle / ajustée')}
-        />
+          />
 
-        {currentIndex < images.length - 1 && (
-          <button
-            type="button"
-            onClick={handleNext}
-            className="absolute right-4 p-3 text-white bg-white/10 hover:bg-white/20 rounded-full transition-all z-20 backdrop-blur-sm cursor-pointer"
-          >
-            <ChevronRight className="w-6 h-6" />
-          </button>
+          {isCurrentSpoilerMasked && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setRevealedUrls((prev) => {
+                  const next = new Set(prev);
+                  next.add(currentImage.url);
+                  return next;
+                });
+              }}
+              className="absolute inset-0 flex items-center justify-center cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-600 text-sm font-bold tracking-widest text-zinc-100 uppercase shadow-xl">
+                <EyeOff className="w-4 h-4" />
+                {t('messageInput.spoilerBadge', 'SPOILER')} — {t('chatArea.clickToRevealAttachment', 'Cliquer pour afficher')}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {images.length > 1 && (
+          <div className="absolute right-3 sm:right-5 z-20" onClick={(e) => e.stopPropagation()}>
+            <Tooltip content={t('imageModal.next', 'Image suivante')} shortcut="→" side="left">
+              <button
+                type="button"
+                onClick={handleNext}
+                aria-label={t('imageModal.next', 'Image suivante')}
+                className="p-3 text-white bg-zinc-900/70 hover:bg-zinc-800/90 border border-white/15 rounded-full transition-all backdrop-blur-sm cursor-pointer shadow-lg hover:scale-105 active:scale-95"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            </Tooltip>
+          </div>
         )}
       </div>
 
       {images.length > 1 && (
         <div
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 overflow-x-auto max-w-[90%] p-2 no-scrollbar z-30"
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 overflow-x-auto max-w-[90%] p-2 rounded-xl bg-black/55 border border-white/10 backdrop-blur-md no-scrollbar z-30"
           onClick={(e) => e.stopPropagation()}
         >
-          {images.map((img, idx) => (
-            <div
-              key={img.messageId + idx}
-              onClick={(e) => { e.stopPropagation(); setCurrentIndex(idx); }}
-              className={`w-12 h-12 rounded cursor-pointer border-2 transition-all shrink-0 ${idx === currentIndex ? 'border-indigo-500 scale-110 shadow-lg shadow-indigo-500/20' : 'border-transparent opacity-50 hover:opacity-100 hover:border-zinc-500'}`}
-            >
-              <img src={img.url} className="w-full h-full object-cover rounded" />
-            </div>
-          ))}
+          {images.map((img, idx) => {
+            const thumbMasked = Boolean(img.spoiler) && !revealedUrls.has(img.url);
+            return (
+              <button
+                key={`${img.messageId}-${idx}`}
+                ref={(el) => {
+                  thumbRefs.current[idx] = el;
+                }}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCurrentIndex(idx);
+                }}
+                className={`relative w-12 h-12 rounded-md overflow-hidden cursor-pointer border-2 transition-all shrink-0 ${
+                  idx === currentIndex
+                    ? 'border-indigo-500 scale-110 shadow-lg shadow-indigo-500/20'
+                    : 'border-transparent opacity-55 hover:opacity-100 hover:border-zinc-500'
+                }`}
+              >
+                <img
+                  src={img.url}
+                  alt={img.name || `Image ${idx + 1}`}
+                  className={`w-full h-full object-cover ${
+                    thumbMasked ? 'blur-md scale-110 brightness-50' : ''
+                  }`}
+                />
+                {thumbMasked && (
+                  <span className="absolute inset-0 flex items-center justify-center text-white/90">
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

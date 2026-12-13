@@ -127,6 +127,7 @@ export interface PendingAttachment {
   file: File;
   kind: 'image' | 'video' | 'audio' | 'file';
   previewUrl: string | null;
+  spoiler?: boolean;
 }
 
 export interface PendingVoiceDraft {
@@ -162,6 +163,7 @@ export interface OptimisticRetryContext {
   pollData?: any;
   replyingTo?: any | null;
   previewUrls?: string[];
+  fileSpoilers?: boolean[];
 }
 
 export interface OptimisticMessageItem {
@@ -282,6 +284,8 @@ interface AppState {
     launchAtStartup: boolean;
     dateFormat: 'dd/MM/yyyy' | 'MM/dd/yyyy' | 'yyyy-MM-dd';
     timeFormat: 'HH:mm' | 'hh:mm a';
+    displayMode: 'comfortable' | 'compact';
+    fontSize: 14 | 15 | 16;
   };
   serverOrder: string[];
   
@@ -449,7 +453,14 @@ export const useAppStore = create<AppState>((set) => ({
     initialTab: null
   },
   keybinds: safeParse('drocsid-keybinds', { mute: 'CommandOrControl+Shift+M', deafen: 'CommandOrControl+Shift+D', pushToTalk: '' }),
-  appSettings: safeParse('drocsid-app-settings', { launchAtStartup: false, dateFormat: 'dd/MM/yyyy', timeFormat: 'HH:mm' }),
+  appSettings: {
+    launchAtStartup: false,
+    dateFormat: 'dd/MM/yyyy',
+    timeFormat: 'HH:mm',
+    displayMode: 'comfortable',
+    fontSize: 15,
+    ...safeParse('drocsid-app-settings', {}),
+  },
   serverOrder: safeParse('drocsid-server-order', []),
   optimisticMessages: {},
   

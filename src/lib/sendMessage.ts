@@ -220,11 +220,13 @@ async function executeSendAttempt({
         }
 
         const attachmentType = forcedType || detectAttachmentKind(currentFile);
+        const isSpoiler = Boolean(retryContext.fileSpoilers?.[i]);
         const uploadedObj = {
           url: uploadedUrl,
           type: attachmentType,
           name: currentFile.name || 'file',
           size: currentFile.size || 0,
+          ...(isSpoiler ? { spoiler: true } : {}),
         };
         uploadedCache[i] = uploadedObj;
         attachmentsArray.push(uploadedObj);
@@ -532,6 +534,7 @@ export async function sendMessageOptimistic({
   textToSend,
   files,
   previewUrls = [],
+  fileSpoilers = [],
   gifUrl = null,
   forcedType,
   pollData,
@@ -548,6 +551,7 @@ export async function sendMessageOptimistic({
   textToSend: string;
   files: File[];
   previewUrls?: (string | null)[];
+  fileSpoilers?: boolean[];
   gifUrl?: string | null;
   forcedType?: string;
   pollData?: any;
@@ -564,12 +568,14 @@ export async function sendMessageOptimistic({
   files.forEach((f, idx) => {
     const kind = forcedType || detectAttachmentKind(f);
     const localPreview = previewUrls[idx] || null;
+    const isSpoiler = Boolean(fileSpoilers[idx]);
     if (localPreview) ownedPreviewUrls.push(localPreview);
     optimisticAttachments.push({
       url: localPreview || '',
       type: kind,
       name: f.name || 'file',
       size: f.size || 0,
+      ...(isSpoiler ? { spoiler: true } : {}),
       _isLocalPreview: true,
     });
   });
@@ -602,6 +608,7 @@ export async function sendMessageOptimistic({
     pollData,
     replyingTo: replyingTo || null,
     previewUrls: ownedPreviewUrls,
+    fileSpoilers,
   };
 
   const item: OptimisticMessageItem = {

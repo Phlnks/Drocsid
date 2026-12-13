@@ -980,6 +980,123 @@ export default function UserSettingsModal({
                   </div>
                 </div>
 
+                {/* Display Density & Text Size */}
+                <div className="pt-3 border-t border-zinc-700/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                      {t("settings.appearanceSettings.displayDensityTitle", "Affichage & Taille du texte")}
+                    </h3>
+                  </div>
+
+                  <div className="bg-zinc-900/60 p-3.5 rounded-xl border border-zinc-700/60 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
+                          {t("settings.appearanceSettings.displayModeLabel", "Densité des messages")}
+                        </label>
+                        <div className="grid grid-cols-2 gap-1 bg-zinc-800 p-1 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setAppSettings({ displayMode: "comfortable" })}
+                            className={`py-1.5 px-2 rounded-md text-xs font-medium transition-all ${
+                              (appSettings.displayMode || "comfortable") === "comfortable"
+                                ? "bg-indigo-500 text-white shadow-sm"
+                                : "text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            {t("settings.appearanceSettings.modeComfortable", "Confortable")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAppSettings({ displayMode: "compact" })}
+                            className={`py-1.5 px-2 rounded-md text-xs font-medium transition-all ${
+                              appSettings.displayMode === "compact"
+                                ? "bg-indigo-500 text-white shadow-sm"
+                                : "text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            {t("settings.appearanceSettings.modeCompact", "Compact")}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
+                          {t("settings.appearanceSettings.fontSizeLabel", "Taille du texte")}
+                        </label>
+                        <div className="grid grid-cols-3 gap-1 bg-zinc-800 p-1 rounded-lg">
+                          {([14, 15, 16] as const).map((sz) => (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() => setAppSettings({ fontSize: sz })}
+                              className={`py-1.5 px-2 rounded-md text-xs font-mono font-medium transition-all tabular-nums ${
+                                (appSettings.fontSize || 15) === sz
+                                  ? "bg-indigo-500 text-white shadow-sm"
+                                  : "text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              {sz}px
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Live density & font size preview */}
+                    <div className="rounded-lg bg-zinc-800/80 border border-zinc-700/60 px-3 py-2.5 space-y-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
+                        {t("settings.appearanceSettings.previewLabel", "Aperçu")}
+                      </div>
+                      {appSettings.displayMode === "compact" ? (
+                        <div className="space-y-0.5">
+                          <div className="flex items-baseline gap-2">
+                            <span className="w-9 text-right text-[11px] font-mono text-zinc-500 shrink-0 tabular-nums">14:32</span>
+                            <span className="text-sm font-medium text-indigo-400 shrink-0">Alex</span>
+                          </div>
+                          <div className="flex items-baseline gap-2">
+                            <span className="w-9 shrink-0" />
+                            <span
+                              className={`text-zinc-200 leading-tight ${
+                                (appSettings.fontSize || 15) === 14
+                                  ? "text-[14px]"
+                                  : (appSettings.fontSize || 15) === 16
+                                  ? "text-[16px]"
+                                  : "text-[15px]"
+                              }`}
+                            >
+                              {t("settings.appearanceSettings.previewSample1", "Mode compact idéal en vue scindée.")}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-start gap-3">
+                          <div className="w-8 h-8 rounded-full bg-indigo-500/80 flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5">
+                            A
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-baseline gap-2">
+                              <span className="text-sm font-medium text-indigo-400">Alex</span>
+                              <span className="text-[11px] text-zinc-500">14:32</span>
+                            </div>
+                            <p
+                              className={`text-zinc-200 leading-snug ${
+                                (appSettings.fontSize || 15) === 14
+                                  ? "text-[14px]"
+                                  : (appSettings.fontSize || 15) === 16
+                                  ? "text-[16px]"
+                                  : "text-[15px]"
+                              }`}
+                            >
+                              {t("settings.appearanceSettings.previewSample2", "Affichage confortable avec avatars complets.")}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Custom Theme Studio + 3 Saved Slots */}
                 <div className="pt-3 border-t border-zinc-700/50 space-y-3">
                   <div className="flex items-center justify-between gap-3">

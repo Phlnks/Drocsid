@@ -143,7 +143,10 @@
     "adding": "Adding...",
     "add": "Add",
     "addFriends": "Add Friends",
-    "removeFriend": "Remove Friend"
+    "removeFriend": "Remove Friend",
+    "filterPlaceholder": "Filter friends...",
+    "noMatchingFriends": "No friends match your filter.",
+    "clearFilter": "Clear filter"
   },
   "notifications": {
     "title": "Notifications",
@@ -256,7 +259,15 @@
       "renameTheme": "Rename",
       "renameThemeTitle": "Rename theme",
       "themeNameLabel": "Theme name",
-      "overwriteTheme": "Update with current settings"
+      "overwriteTheme": "Update with current settings",
+      "displayDensityTitle": "Display & Text Size",
+      "displayModeLabel": "Message density",
+      "modeComfortable": "Comfortable",
+      "modeCompact": "Compact",
+      "fontSizeLabel": "Text size",
+      "previewLabel": "Preview",
+      "previewSample1": "Compact mode is ideal for split-screen views.",
+      "previewSample2": "Comfortable view with full avatars."
     },
     "notificationsSettings": {
       "notificationType": "NOTIFICATION TYPE",
@@ -437,7 +448,9 @@
     "noChannelSelectedDesc": "Select a channel from the sidebar or jump into the conversation in one click.",
     "noChannelsCreateDesc": "This server does not have any visible channels yet. Create one to start the conversation.",
     "noChannelsYetDesc": "No channels are accessible on this server right now.",
-    "openChannel": "Open #{{channel}}"
+    "openChannel": "Open #{{channel}}",
+    "hideSpoiler": "Hide spoiler",
+    "clickToRevealAttachment": "Click to reveal"
   },
   "modals": {
     "addServer": {
@@ -852,6 +865,9 @@
     "listShortLabel": "List",
     "remainingChars_one": "{{count}} character remaining",
     "remainingChars_other": "{{count}} characters remaining",
+    "markAsSpoiler": "Mark as spoiler",
+    "unmarkSpoiler": "Unmark spoiler",
+    "spoilerBadge": "SPOILER",
     "slashTitle": "Slash commands",
     "slashCommands": {
       "sondage": "Create an interactive poll",
@@ -1126,7 +1142,9 @@
     "zoomIn": "Zoom in (+)",
     "zoomInLabel": "Zoom in",
     "resetZoom": "Reset zoom (100%)",
-    "actualSizeHint": "Double-click: actual size / fit"
+    "actualSizeHint": "Double-click: actual size / fit",
+    "previous": "Previous image",
+    "next": "Next image"
   },
   "quickSwitcher": {
     "placeholder": "Where would you like to go? (#channel, @user, *server)",

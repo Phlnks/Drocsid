@@ -143,7 +143,10 @@
     "adding": "Ajout en cours...",
     "add": "Ajouter",
     "addFriends": "Ajouter des amis",
-    "removeFriend": "Retirer de mes amis"
+    "removeFriend": "Retirer de mes amis",
+    "filterPlaceholder": "Filtrer les amis...",
+    "noMatchingFriends": "Aucun ami ne correspond à votre filtre.",
+    "clearFilter": "Effacer le filtre"
   },
   "notifications": {
     "title": "Notifications",
@@ -256,7 +259,15 @@
       "renameTheme": "Renommer",
       "renameThemeTitle": "Renommer le thème",
       "themeNameLabel": "Nom du thème",
-      "overwriteTheme": "Mettre à jour avec les réglages actuels"
+      "overwriteTheme": "Mettre à jour avec les réglages actuels",
+      "displayDensityTitle": "Affichage & Taille du texte",
+      "displayModeLabel": "Densité des messages",
+      "modeComfortable": "Confortable",
+      "modeCompact": "Compact",
+      "fontSizeLabel": "Taille du texte",
+      "previewLabel": "Aperçu",
+      "previewSample1": "Mode compact idéal en vue scindée.",
+      "previewSample2": "Affichage confortable avec avatars complets."
     },
     "notificationsSettings": {
       "notificationType": "TYPE DE NOTIFICATIONS",
@@ -437,7 +448,9 @@
     "noChannelSelectedDesc": "Sélectionnez un salon dans la barre latérale ou rejoignez la conversation en un clic.",
     "noChannelsCreateDesc": "Ce serveur ne contient pas encore de salon visible. Créez-en un pour lancer les discussions.",
     "noChannelsYetDesc": "Aucun salon n'est encore accessible sur ce serveur pour le moment.",
-    "openChannel": "Ouvrir #{{channel}}"
+    "openChannel": "Ouvrir #{{channel}}",
+    "hideSpoiler": "Masquer le spoiler",
+    "clickToRevealAttachment": "Cliquer pour afficher"
   },
   "modals": {
     "addServer": {
@@ -852,6 +865,9 @@
     "listShortLabel": "Liste",
     "remainingChars_one": "{{count}} caractère restant",
     "remainingChars_other": "{{count}} caractères restants",
+    "markAsSpoiler": "Marquer comme spoiler",
+    "unmarkSpoiler": "Retirer le spoiler",
+    "spoilerBadge": "SPOILER",
     "slashTitle": "Commandes slash",
     "slashCommands": {
       "sondage": "Créer un sondage interactif",
@@ -1126,7 +1142,9 @@
     "zoomIn": "Zoomer (+)",
     "zoomInLabel": "Zoomer",
     "resetZoom": "Réinitialiser le zoom (100%)",
-    "actualSizeHint": "Double-clic : taille réelle / ajustée"
+    "actualSizeHint": "Double-clic : taille réelle / ajustée",
+    "previous": "Image précédente",
+    "next": "Image suivante"
   },
   "quickSwitcher": {
     "placeholder": "Où veux-tu aller ? (#salon, @utilisateur, *serveur)",

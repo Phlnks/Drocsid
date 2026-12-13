@@ -15,6 +15,7 @@ import {
   Flag,
   RotateCcw,
   Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import UserAvatar from './ui/UserAvatar';
@@ -23,6 +24,7 @@ import VoicePlayer from './VoicePlayer';
 import PollDisplay from './PollDisplay';
 import MessageContent from './MessageContent';
 import InlineMessageEditor from './InlineMessageEditor';
+import { getCleanPlainSnippet } from '../lib/messageSnippet';
 import {
   detectPreviewableKind,
   downloadFile,
@@ -67,6 +69,8 @@ export interface ChatMessageRowProps {
   usersMap: Record<string, any>;
   dateFormat: string;
   timeFormat: string;
+  displayMode?: 'comfortable' | 'compact';
+  fontSize?: 14 | 15 | 16;
   onMessageContextMenu: (e: React.MouseEvent, msg: any) => void;
   onAuthorContextMenu: (e: React.MouseEvent, userId: string, username: string) => void;
   onSelectUser: (user: { id: string } & ResolvedRowUser) => void;
@@ -119,6 +123,8 @@ function areChatRowPropsEqual(prev: ChatMessageRowProps, next: ChatMessageRowPro
     prev.selectedServerId !== next.selectedServerId ||
     prev.dateFormat !== next.dateFormat ||
     prev.timeFormat !== next.timeFormat ||
+    prev.displayMode !== next.displayMode ||
+    prev.fontSize !== next.fontSize ||
     prev.getReactionTooltip !== next.getReactionTooltip
   ) {
     return false;
@@ -176,6 +182,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
   usersMap,
   dateFormat,
   timeFormat,
+  displayMode = 'comfortable',
+  fontSize = 15,
   onMessageContextMenu,
   onAuthorContextMenu,
   onSelectUser,
@@ -202,8 +210,23 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
   getReactionTooltip,
 }: ChatMessageRowProps) {
   const { t } = useTranslation();
+  const isCompact = displayMode === 'compact';
   const optimisticStatus = msg._optimisticStatus as 'sending' | 'failed' | undefined;
   const optimisticError = msg._optimisticError as string | undefined;
+  const [revealedSpoilers, setRevealedSpoilers] = React.useState<{
+    msgId: string;
+    indices: Record<number, boolean>;
+  }>({ msgId: msg.id, indices: {} });
+
+  const toggleRevealSpoiler = (idx: number, reveal: boolean) => {
+    setRevealedSpoilers((prev) => ({
+      msgId: msg.id,
+      indices: {
+        ...(prev.msgId === msg.id ? prev.indices : {}),
+        [idx]: reveal,
+      },
+    }));
+  };
 
   return (
     <div className="flex flex-col">
@@ -227,15 +250,16 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
         </div>
       )}
 
-      <div className="px-4 pb-0.5">
+      <div className={clsx('px-4', isCompact ? 'pb-0' : 'pb-0.5')}>
         <div
           id={`message-${msg.id}`}
           onContextMenu={(e) => {
             if (!optimisticStatus) onMessageContextMenu(e, msg);
           }}
           className={clsx(
-            'relative group flex flex-col px-2 pr-2 md:pr-24 py-0.5 -mx-2 rounded transition-colors duration-300',
-            showHeader && !showDaySeparator && !isFirst && 'mt-3',
+            'relative group flex flex-col px-2 pr-2 md:pr-24 -mx-2 rounded transition-colors duration-300',
+            isCompact ? 'py-0' : 'py-0.5',
+            showHeader && !showDaySeparator && !isFirst && (isCompact ? 'mt-1' : 'mt-3'),
             optimisticStatus === 'sending' && 'opacity-70',
             optimisticStatus === 'failed' && 'bg-red-500/10 border border-red-500/30',
             isHighlighted
@@ -257,37 +281,54 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 e.stopPropagation();
                 onScrollToMessage(repliedMsg.id);
               }}
-              className="flex items-center gap-2 text-xs text-zinc-400 mb-1 ml-12 relative cursor-pointer hover:text-zinc-200 group/reply before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-600 before:rounded-tl-md"
+              className={clsx(
+                "flex items-center gap-2 text-xs text-zinc-400 mb-0.5 relative cursor-pointer hover:text-zinc-200 group/reply before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-600 before:rounded-tl-md",
+                isCompact ? 'ml-[52px]' : 'ml-12 mb-1'
+              )}
             >
               <UserAvatar user={replyUserData} size="xs" showStatus={false} />
               <span className="font-medium group-hover/reply:underline" style={{ color: replyUserData.color }}>
                 @{replyUserData.username}
               </span>
               <span className="truncate max-w-md opacity-80">
-                {repliedMsg.content || (repliedMsg.attachments?.length ? `[${t('chatArea.attachedFile', 'Fichier joint')}]` : '')}
+                {getCleanPlainSnippet(repliedMsg.content || '') || (repliedMsg.attachments?.length ? `[${t('chatArea.attachedFile', 'Fichier joint')}]` : '')}
               </span>
             </div>
           ) : (
             isReplyDeleted && (
-              <div className="flex items-center gap-2 text-xs text-zinc-500 italic mb-1 ml-12 relative before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-700 before:rounded-tl-md">
+              <div
+                className={clsx(
+                  "flex items-center gap-2 text-xs text-zinc-500 italic mb-1 relative before:content-[''] before:absolute before:-left-8 before:top-1/2 before:w-6 before:h-4 before:border-l-2 before:border-t-2 before:border-zinc-700 before:rounded-tl-md",
+                  isCompact ? 'ml-[52px]' : 'ml-12'
+                )}
+              >
                 <span>{t('chatArea.originalMessageDeleted', "Message d'origine supprimé")}</span>
               </div>
             )
           )}
 
-          <div className="flex gap-4">
+          <div className={clsx('flex', isCompact ? 'gap-2' : 'gap-4')}>
             {showHeader ? (
-              <div
-                className="mt-0.5 cursor-pointer"
-                onClick={() => onSelectUser({ id: msg.author_id, ...userData })}
-                onContextMenu={(e) => onAuthorContextMenu(e, msg.author_id, userData.username)}
-              >
-                <UserAvatar user={userData} size="lg" showStatus={false} />
-              </div>
+              isCompact ? (
+                <div className="w-11 flex-shrink-0 text-[11px] font-mono text-zinc-500 text-right pt-0.5 select-none tabular-nums">
+                  {format(new Date(msg.created_at), timeFormat)}
+                </div>
+              ) : (
+                <div
+                  className="mt-0.5 cursor-pointer"
+                  onClick={() => onSelectUser({ id: msg.author_id, ...userData })}
+                  onContextMenu={(e) => onAuthorContextMenu(e, msg.author_id, userData.username)}
+                >
+                  <UserAvatar user={userData} size="lg" showStatus={false} />
+                </div>
+              )
             ) : (
               <div
                 className={clsx(
-                  'w-10 flex-shrink-0 text-xs text-zinc-500 text-center pt-1 flex items-center justify-center gap-1',
+                  'flex-shrink-0 text-zinc-500 flex items-center gap-1 select-none',
+                  isCompact
+                    ? 'w-11 text-[11px] font-mono justify-end pt-0.5 tabular-nums'
+                    : 'w-10 text-xs justify-center pt-1 text-center',
                   isMobileActionActive ? 'opacity-100 md:opacity-0 md:group-hover:opacity-100' : 'opacity-0 md:group-hover:opacity-100'
                 )}
               >
@@ -297,28 +338,36 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
             <div className="flex-1 min-w-0">
               {showHeader && (
-                <div className="flex items-baseline gap-2 mb-1">
+                <div className={clsx('flex items-baseline gap-2', isCompact ? 'mb-0' : 'mb-1')}>
                   <span
-                    className="font-medium cursor-pointer hover:underline"
+                    className={clsx('font-medium cursor-pointer hover:underline', isCompact && 'text-sm')}
                     style={{ color: userData.color }}
                     onClick={() => onSelectUser({ id: msg.author_id, ...userData })}
                     onContextMenu={(e) => onAuthorContextMenu(e, msg.author_id, userData.username)}
                   >
                     {userData.username}
                   </span>
-                  <span className="text-xs text-zinc-400 flex items-center gap-1">
-                    {isToday(new Date(msg.created_at))
-                      ? `${t('chatArea.today')} ${format(new Date(msg.created_at), timeFormat)}`
-                      : isYesterday(new Date(msg.created_at))
-                      ? `${t('chatArea.yesterday')} ${format(new Date(msg.created_at), timeFormat)}`
-                      : format(new Date(msg.created_at), `${dateFormat} ${timeFormat}`)}
-                    {optimisticStatus === 'sending' && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-indigo-300 ml-1">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>{t('chatArea.sending', 'Envoi...')}</span>
-                      </span>
-                    )}
-                  </span>
+                  {!isCompact && (
+                    <span className="text-xs text-zinc-400 flex items-center gap-1">
+                      {isToday(new Date(msg.created_at))
+                        ? `${t('chatArea.today')} ${format(new Date(msg.created_at), timeFormat)}`
+                        : isYesterday(new Date(msg.created_at))
+                        ? `${t('chatArea.yesterday')} ${format(new Date(msg.created_at), timeFormat)}`
+                        : format(new Date(msg.created_at), `${dateFormat} ${timeFormat}`)}
+                      {optimisticStatus === 'sending' && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-indigo-300 ml-1">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>{t('chatArea.sending', 'Envoi...')}</span>
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {isCompact && optimisticStatus === 'sending' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-indigo-300">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>{t('chatArea.sending', 'Envoi...')}</span>
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -344,6 +393,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                         serverId={selectedServerId}
                         isEdited={!!msg.is_edited}
                         editedLabel={t('chatArea.edited')}
+                        fontSize={fontSize}
+                        compact={isCompact}
+                        onPreviewImage={onPreviewImage}
                       />
                     </div>
                   )}
@@ -386,6 +438,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                         }
 
                         const isMultiple = msg.attachments.length > 1;
+                        const isSpoiler = Boolean(attachment.spoiler);
+                        const isSpoilerRevealed =
+                          revealedSpoilers.msgId === msg.id &&
+                          Boolean(revealedSpoilers.indices[i]);
+                        const shouldMaskSpoiler = isSpoiler && !isSpoilerRevealed;
                         const wrapperClass =
                           renderType === 'poll'
                             ? 'w-full max-w-md'
@@ -399,15 +456,26 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                               <div
                                 className={
                                   attachment._isLocalPreview
-                                    ? 'cursor-pointer inline-block rounded-md'
-                                    : `cursor-pointer inline-block ${isMultiple ? 'min-h-[140px] min-w-[140px]' : 'min-h-[200px] min-w-[200px]'} bg-zinc-900/50 rounded-md animate-pulse`
+                                    ? 'relative group/att cursor-pointer inline-block rounded-md overflow-hidden'
+                                    : `relative group/att cursor-pointer inline-block overflow-hidden ${isMultiple ? 'min-h-[140px] min-w-[140px]' : 'min-h-[200px] min-w-[200px]'} bg-zinc-900/50 rounded-md animate-pulse`
                                 }
-                                onClick={() => onPreviewImage(attachment.url)}
+                                onClick={(e) => {
+                                  if (shouldMaskSpoiler) {
+                                    e.stopPropagation();
+                                    toggleRevealSpoiler(i, true);
+                                    return;
+                                  }
+                                  onPreviewImage(attachment.url);
+                                }}
                               >
                                 <img
                                   src={attachment.url}
                                   alt={attachment.name || 'Attachment'}
-                                  className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md object-contain hover:opacity-90 transition-opacity`}
+                                  className={`${isMultiple ? 'max-w-xs max-h-64' : 'max-w-sm max-h-80'} rounded-md object-contain transition-all duration-200 ${
+                                    shouldMaskSpoiler
+                                      ? 'blur-2xl scale-105 brightness-50 pointer-events-none select-none'
+                                      : 'hover:opacity-90'
+                                  }`}
                                   loading="lazy"
                                   onLoad={(e) => {
                                     const target = e.target as HTMLImageElement;
@@ -421,7 +489,46 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                                     );
                                   }}
                                 />
+                                {shouldMaskSpoiler && (
+                                  <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/35">
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-900/90 border border-zinc-600/80 text-xs font-bold tracking-widest text-zinc-100 uppercase shadow-lg">
+                                      <EyeOff className="w-3.5 h-3.5 text-zinc-300" />
+                                      {t('messageInput.spoilerBadge', 'SPOILER')}
+                                    </span>
+                                  </div>
+                                )}
+                                {isSpoiler && isSpoilerRevealed && (
+                                  <Tooltip content={t('chatArea.hideSpoiler', 'Masquer le spoiler')} side="top">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleRevealSpoiler(i, false);
+                                      }}
+                                      className="absolute top-2 right-2 p-1.5 rounded-full bg-zinc-900/85 hover:bg-zinc-900 text-zinc-200 border border-zinc-700 opacity-0 group-hover/att:opacity-100 transition-opacity shadow"
+                                    >
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                    </button>
+                                  </Tooltip>
+                                )}
                               </div>
+                            ) : shouldMaskSpoiler && renderType !== 'poll' ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleRevealSpoiler(i, true);
+                                }}
+                                className="flex items-center justify-center gap-2 bg-zinc-900/85 hover:bg-zinc-900 border border-zinc-700/80 rounded-md px-4 py-3 text-xs font-semibold text-zinc-200 transition-colors cursor-pointer"
+                              >
+                                <EyeOff className="w-4 h-4 text-zinc-400" />
+                                <span className="uppercase tracking-wider">
+                                  {t('messageInput.spoilerBadge', 'SPOILER')}
+                                </span>
+                                <span className="text-zinc-400 font-normal">
+                                  — {t('chatArea.clickToRevealAttachment', 'Cliquer pour afficher')}
+                                </span>
+                              </button>
                             ) : renderType === 'video' && attachment.url ? (
                               <video
                                 src={attachment.url}

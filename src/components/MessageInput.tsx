@@ -25,6 +25,7 @@ import {
   Pause,
   Bold,
   Code,
+  Eye,
   EyeOff,
   CornerDownRight,
   Paperclip,
@@ -318,6 +319,14 @@ export default function MessageInput({
       }
       return prev.filter((item) => item.id !== id);
     });
+  };
+
+  const toggleFileSpoiler = (id: string) => {
+    setFileDrafts(channelId, (prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, spoiler: !item.spoiler } : item
+      )
+    );
   };
 
   const clearPendingFiles = () => {
@@ -1325,7 +1334,8 @@ export default function MessageInput({
     gifUrl: string | null = null,
     forcedType?: string,
     pollData?: any,
-    stagedPreviewUrls?: (string | null)[]
+    stagedPreviewUrls?: (string | null)[],
+    stagedSpoilers?: boolean[]
   ) => {
     const filesToSend = Array.isArray(fileOrFiles)
       ? fileOrFiles
@@ -1388,6 +1398,7 @@ export default function MessageInput({
       textToSend,
       files: filesToSend,
       previewUrls: stagedPreviewUrls,
+      fileSpoilers: stagedSpoilers,
       gifUrl,
       forcedType,
       pollData,
@@ -1428,13 +1439,15 @@ export default function MessageInput({
     const stagedSnapshot = [...pendingFiles];
     const stagedFiles = stagedSnapshot.map((item) => item.file);
     const stagedPreviews = stagedSnapshot.map((item) => item.previewUrl);
+    const stagedSpoilers = stagedSnapshot.map((item) => Boolean(item.spoiler));
     await sendPayload(
       content,
       stagedFiles.length > 0 ? stagedFiles : null,
       null,
       undefined,
       undefined,
-      stagedPreviews
+      stagedPreviews,
+      stagedSpoilers
     );
   };
 
@@ -2009,12 +2022,46 @@ export default function MessageInput({
             </div>
           </div>
 
-          <div className="flex items-stretch gap-2.5 overflow-x-auto custom-scrollbar pt-2 pr-2 pb-1">
+          <div className="flex items-stretch gap-2.5 overflow-x-auto custom-scrollbar pt-2 px-2 pb-1">
             {pendingFiles.map((item) => (
               <div
                 key={item.id}
-                className="relative shrink-0 w-36 bg-zinc-900/90 border border-zinc-700/80 rounded-lg p-2 flex flex-col gap-1.5"
+                className={`relative shrink-0 w-36 bg-zinc-900/90 border rounded-lg p-2 flex flex-col gap-1.5 transition-colors ${
+                  item.spoiler
+                    ? "border-indigo-500/70 ring-1 ring-indigo-500/20"
+                    : "border-zinc-700/80"
+                }`}
               >
+                <Tooltip
+                  content={
+                    item.spoiler
+                      ? t("messageInput.unmarkSpoiler", "Retirer le spoiler")
+                      : t("messageInput.markAsSpoiler", "Marquer comme spoiler")
+                  }
+                  side="top"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleFileSpoiler(item.id)}
+                    aria-label={
+                      item.spoiler
+                        ? t("messageInput.unmarkSpoiler", "Retirer le spoiler")
+                        : t("messageInput.markAsSpoiler", "Marquer comme spoiler")
+                    }
+                    className={`absolute -top-1.5 -left-1.5 z-10 w-5 h-5 rounded-full border flex items-center justify-center shadow transition-colors ${
+                      item.spoiler
+                        ? "bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400"
+                        : "bg-zinc-800 hover:bg-indigo-500 text-zinc-300 hover:text-white border-zinc-600"
+                    }`}
+                  >
+                    {item.spoiler ? (
+                      <EyeOff className="w-3 h-3" />
+                    ) : (
+                      <Eye className="w-3 h-3" />
+                    )}
+                  </button>
+                </Tooltip>
+
                 <button
                   type="button"
                   onClick={() => removePendingFile(item.id)}
@@ -2030,7 +2077,9 @@ export default function MessageInput({
                     <img
                       src={item.previewUrl}
                       alt={item.file.name}
-                      className="w-full h-full object-cover"
+                      className={`w-full h-full object-cover transition-all duration-200 ${
+                        item.spoiler ? "blur-md scale-110 brightness-60" : ""
+                      }`}
                     />
                   ) : item.kind === "video" && item.previewUrl ? (
                     <>
@@ -2039,7 +2088,9 @@ export default function MessageInput({
                         muted
                         playsInline
                         preload="metadata"
-                        className="w-full h-full object-cover"
+                        className={`w-full h-full object-cover transition-all duration-200 ${
+                          item.spoiler ? "blur-md scale-110 brightness-60" : ""
+                        }`}
                       />
                       <div className="absolute bottom-1 right-1 bg-black/75 text-white rounded px-1 py-0.5 flex items-center gap-1 text-[10px]">
                         <Film className="w-3 h-3" />
@@ -2052,6 +2103,17 @@ export default function MessageInput({
                   ) : (
                     <div className="flex flex-col items-center justify-center text-zinc-400">
                       <FileIcon className="w-8 h-8" />
+                    </div>
+                  )}
+
+                  {item.spoiler && (
+                    <div
+                      onClick={() => toggleFileSpoiler(item.id)}
+                      className="absolute inset-0 bg-zinc-950/35 flex items-center justify-center cursor-pointer"
+                    >
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-900/90 border border-zinc-600/80 text-[10px] font-bold tracking-widest text-zinc-100 uppercase shadow">
+                        {t("messageInput.spoilerBadge", "SPOILER")}
+                      </span>
                     </div>
                   )}
                 </div>

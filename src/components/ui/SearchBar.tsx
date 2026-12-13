@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { useAuthStore } from '../../store/authStore';
 import { useAppStore } from '../../store/appStore';
+import { MessageSnippet } from '../../lib/messageSnippet';
 
 interface SearchBarProps {
   channelId: string;
@@ -489,11 +490,12 @@ export default function SearchBar({
           if (filterHas === 'file' || filterHas === 'files' || filterHas === 'fichier' || filterHas === 'fichiers') return true;
 
           return msg.attachments.some((att: any) => {
-            if ((filterHas === 'image' || filterHas === 'images') && att.type === 'image') return true;
-            if ((filterHas === 'video' || filterHas === 'videos') && att.type === 'video') return true;
+            const attType = String(att.type || '').toLowerCase();
+            if ((filterHas === 'image' || filterHas === 'images') && (attType === 'image' || attType.startsWith('image/'))) return true;
+            if ((filterHas === 'video' || filterHas === 'videos') && (attType === 'video' || attType.startsWith('video/'))) return true;
             if (
               (filterHas === 'audio' || filterHas === 'vocal' || filterHas === 'vocaux') &&
-              (att.type === 'audio' || att.type === 'voice')
+              (attType === 'audio' || attType === 'voice' || attType.startsWith('audio/'))
             )
               return true;
             return false;
@@ -693,6 +695,7 @@ export default function SearchBar({
   };
 
   const hasFiltersActive = !!(query.trim() || dateAfter || dateBefore);
+  const parsedSearchText = useMemo(() => parseSearchQuery(query).search, [query]);
 
   return (
     <div className="relative" ref={containerRef}>
@@ -1091,8 +1094,8 @@ export default function SearchBar({
                           </span>
                         </div>
 
-                        <div className="text-sm text-zinc-300 line-clamp-3 ml-7">
-                          {msg.content}
+                        <div className="text-sm text-zinc-300 line-clamp-3 ml-7 break-words">
+                          <MessageSnippet content={msg.content} highlightQuery={parsedSearchText} />
                         </div>
 
                         {msg.attachments && msg.attachments.length > 0 && (

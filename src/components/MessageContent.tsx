@@ -458,6 +458,9 @@ interface MessageContentProps {
   serverId?: string | null;
   isEdited?: boolean;
   editedLabel?: string;
+  fontSize?: 14 | 15 | 16;
+  compact?: boolean;
+  onPreviewImage?: (url: string) => void;
 }
 
 function MessageContentInner({
@@ -466,6 +469,9 @@ function MessageContentInner({
   serverId = null,
   isEdited = false,
   editedLabel = "",
+  fontSize = 15,
+  compact = false,
+  onPreviewImage,
 }: MessageContentProps) {
   const { t } = useTranslation();
   const [contextMenu, setContextMenu] = useState<{
@@ -669,12 +675,12 @@ function MessageContentInner({
         </ul>
       ),
       li: ({ node, children, className, ...props }: any) => (
-        <li className={`leading-snug ${className || ""}`} {...props}>
+        <li className={`${compact ? "leading-tight" : "leading-snug"} ${className || ""}`} {...props}>
           {children}
         </li>
       ),
       p: ({ node, children, ...props }: any) => (
-        <p className="leading-snug" {...props}>
+        <p className={compact ? "leading-tight" : "leading-snug"} {...props}>
           {children}
         </p>
       ),
@@ -895,24 +901,38 @@ function MessageContentInner({
           <img
             src={src}
             alt={alt}
-            className="rounded-md max-w-full max-h-80 object-contain my-1"
+            onClick={
+              onPreviewImage
+                ? (e) => {
+                    e.stopPropagation();
+                    onPreviewImage(src);
+                  }
+                : undefined
+            }
+            className={`rounded-md max-w-full max-h-80 object-contain my-1 ${
+              onPreviewImage ? "cursor-pointer hover:opacity-90 transition-opacity" : ""
+            }`}
             referrerPolicy="no-referrer"
             loading="lazy"
           />
         );
       },
     };
-  }, [parsed.emojiOnly, serverId, t]);
+  }, [parsed.emojiOnly, serverId, t, compact, onPreviewImage]);
 
   if (!content) return null;
 
   const { emojiOnly, youtubeIds, imageUrls, genericUrls, processedContent } = parsed;
+  const textSizeClass =
+    fontSize === 14 ? "text-[14px]" : fontSize === 16 ? "text-[16px]" : "text-[15px]";
 
   return (
     <div className="flex flex-col gap-1.5 relative">
       <div
         className={`text-zinc-100 markdown-body break-words ${
-          emojiOnly ? "text-[42px] leading-tight" : "text-[15px] leading-snug"
+          emojiOnly
+            ? "text-[42px] leading-tight"
+            : `${textSizeClass} ${compact ? "leading-tight" : "leading-snug"}`
         }`}
       >
         <ReactMarkdown
@@ -954,12 +974,22 @@ function MessageContentInner({
       {imageUrls.map((url) => (
         <div
           key={url}
-          className="mt-1 max-w-md bg-zinc-900/50 rounded-md min-h-[100px] flex items-center justify-center"
+          onClick={
+            onPreviewImage
+              ? (e) => {
+                  e.stopPropagation();
+                  onPreviewImage(url);
+                }
+              : undefined
+          }
+          className={`mt-1 max-w-md bg-zinc-900/50 rounded-md min-h-[100px] flex items-center justify-center ${
+            onPreviewImage ? "cursor-pointer" : ""
+          }`}
         >
           <img
             src={url}
             alt="Embedded"
-            className="rounded-md max-h-80 object-contain"
+            className="rounded-md max-h-80 object-contain hover:opacity-90 transition-opacity"
             referrerPolicy="no-referrer"
             loading="lazy"
           />
@@ -979,7 +1009,9 @@ const MessageContent = React.memo(
     prev.content === next.content &&
     prev.serverId === next.serverId &&
     prev.isEdited === next.isEdited &&
-    prev.editedLabel === next.editedLabel
+    prev.editedLabel === next.editedLabel &&
+    prev.fontSize === next.fontSize &&
+    prev.compact === next.compact
 );
 
 export default MessageContent;

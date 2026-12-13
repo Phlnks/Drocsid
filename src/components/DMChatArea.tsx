@@ -26,6 +26,7 @@ import socket from '../lib/socket';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { retryOptimisticMessage } from '../lib/sendMessage';
 import type { PreviewableFileInfo } from '../lib/downloadFile';
+import { isImageAttachment } from '../lib/attachmentUtils';
 import { Tooltip } from './ui/Tooltip';
 
 export default function DMChatArea() {
@@ -1333,11 +1334,27 @@ export default function DMChatArea() {
     }
   };
 
-  const allAttachedImages = displayMessages.flatMap(m => 
-    (m.attachments || [])
-      .filter((a: any) => a.type === 'image' && !!a.url)
-      .map((a: any) => ({ url: a.url, name: a.name, messageId: m.id }))
+  const allAttachedImages = useMemo(
+    () =>
+      displayMessages.flatMap((m) =>
+        (m.attachments || [])
+          .filter((a: any) => isImageAttachment(a))
+          .map((a: any) => ({
+            url: a.url,
+            name: a.name,
+            messageId: m.id,
+            spoiler: Boolean(a.spoiler),
+          }))
+      ),
+    [displayMessages]
   );
+
+  const modalImages = useMemo(() => {
+    if (!previewImage) return [];
+    const idx = allAttachedImages.findIndex((img) => img.url === previewImage);
+    if (idx !== -1) return allAttachedImages;
+    return [{ url: previewImage, messageId: 'preview' }, ...allAttachedImages];
+  }, [previewImage, allAttachedImages]);
 
   if (!selectedDmId) {
     return (
@@ -1611,6 +1628,8 @@ export default function DMChatArea() {
                   usersMap={usersMap}
                   dateFormat={appSettings.dateFormat}
                   timeFormat={appSettings.timeFormat}
+                  displayMode={appSettings.displayMode}
+                  fontSize={appSettings.fontSize}
                   onMessageContextMenu={handleMessageContextMenu}
                   onAuthorContextMenu={handleContextMenu}
                   onSelectUser={setSelectedUser}
@@ -1744,8 +1763,8 @@ export default function DMChatArea() {
 
       {previewImage && (
         <ImageModal 
-          images={allAttachedImages}
-          initialIndex={allAttachedImages.findIndex(img => img.url === previewImage)}
+          images={modalImages}
+          initialIndex={Math.max(0, modalImages.findIndex(img => img.url === previewImage))}
           onClose={() => setPreviewImage(null)} 
         />
       )}

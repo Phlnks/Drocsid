@@ -6,6 +6,7 @@ import { format } from 'date-fns';
 import UserAvatar from './ui/UserAvatar';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import { MessageSnippet } from '../lib/messageSnippet';
 
 interface PinnedMessagesPopoverProps {
   channelId: string;
@@ -109,9 +110,9 @@ export default function PinnedMessagesPopover({ channelId, isDM = false, onClose
                   <span className="font-medium text-sm text-zinc-100">{userData.username}</span>
                   <span className="text-[10px] text-zinc-500">{format(new Date(msg.created_at), 'dd/MM/yyyy')}</span>
                 </div>
-                <p className="text-sm text-zinc-300 line-clamp-3 break-words">
-                  {msg.content}
-                </p>
+                <div className="text-sm text-zinc-300 line-clamp-3 break-words">
+                  <MessageSnippet content={msg.content} />
+                </div>
                 {msg.attachments && msg.attachments.length > 0 && (
                   <div className="mt-2 text-[10px] text-indigo-400 flex items-center gap-1">
                     <MessageSquare className="w-3 h-3" />

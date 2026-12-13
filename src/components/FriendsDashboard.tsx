@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
-import { Users, MessageSquare, Check, X, UserPlus, MoreVertical, ArrowLeft } from 'lucide-react';
+import { Users, MessageSquare, Check, X, UserPlus, ArrowLeft, Search } from 'lucide-react';
 import UserAvatar from './ui/UserAvatar';
 import { useTranslation } from 'react-i18next';
 
@@ -17,6 +17,7 @@ export default function FriendsDashboard() {
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [addMessage, setAddMessage] = useState({ type: '', text: '' });
+  const [friendFilter, setFriendFilter] = useState('');
   
   const { user, currentUserProfile } = useAuthStore();
   const { setSelectedDmId, setIsMobileNavOpen, connectedVoiceChannelId, addNotification, onlineUserIds } = useAppStore();
@@ -294,24 +295,81 @@ export default function FriendsDashboard() {
       );
     }
 
-    return (
-      <div className="space-y-1 mt-4">
-        <h2 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-4 px-2">
-          {t('friends.friendsCount', { count: list.length })}
-        </h2>
-        {list.map(rel => {
-          const otherUserId = getOtherUserId(rel);
-          const otherUser = usersMap[otherUserId];
-          if (!otherUser) return null;
-          
-          const displayStatus = getDisplayStatus(otherUser);
-
+    const filterNeedle = friendFilter.trim().toLowerCase();
+    const filteredList = filterNeedle
+      ? list.filter((rel) => {
+          const otherUser = usersMap[getOtherUserId(rel)];
+          if (!otherUser) return false;
+          const username = String(otherUser.username || '').toLowerCase();
+          const displayName = String(otherUser.display_name || '').toLowerCase();
+          const customStatus = String(otherUser.custom_status || '').toLowerCase();
           return (
-            <div 
-              key={rel.id} 
-              onClick={() => handleMessage(otherUserId)}
-              className="flex items-center justify-between p-3 hover:bg-zinc-800/50 rounded-lg group border-t border-zinc-800/50 first:border-0 cursor-pointer"
+            username.includes(filterNeedle) ||
+            displayName.includes(filterNeedle) ||
+            customStatus.includes(filterNeedle)
+          );
+        })
+      : list;
+
+    return (
+      <div className="space-y-1 mt-1">
+        <div className="relative mb-4">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={friendFilter}
+            onChange={(e) => setFriendFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && friendFilter) {
+                e.stopPropagation();
+                setFriendFilter('');
+              }
+            }}
+            placeholder={t('friends.filterPlaceholder', 'Filtrer les amis...')}
+            className="w-full bg-zinc-900/90 border border-zinc-700/80 focus:border-indigo-500 rounded-lg pl-9 pr-9 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none transition-colors"
+          />
+          {friendFilter && (
+            <button
+              type="button"
+              onClick={() => setFriendFilter('')}
+              aria-label={t('common.clear', 'Effacer')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
             >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <h2 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3 px-2">
+          {t('friends.friendsCount', { count: filteredList.length })}
+        </h2>
+
+        {filteredList.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 text-center text-zinc-500">
+            <Search className="w-10 h-10 mb-3 opacity-25" />
+            <p className="text-sm">{t('friends.noMatchingFriends', 'Aucun ami ne correspond à votre filtre.')}</p>
+            <button
+              type="button"
+              onClick={() => setFriendFilter('')}
+              className="mt-3 px-3 py-1.5 rounded-md bg-zinc-700/60 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition-colors"
+            >
+              {t('friends.clearFilter', 'Effacer le filtre')}
+            </button>
+          </div>
+        ) : (
+          filteredList.map(rel => {
+            const otherUserId = getOtherUserId(rel);
+            const otherUser = usersMap[otherUserId];
+            if (!otherUser) return null;
+            
+            const displayStatus = getDisplayStatus(otherUser);
+
+            return (
+              <div 
+                key={rel.id} 
+                onClick={() => handleMessage(otherUserId)}
+                className="flex items-center justify-between p-3 hover:bg-zinc-800/50 rounded-lg group border-t border-zinc-800/50 first:border-0 cursor-pointer"
+              >
               <div className="flex items-center gap-3">
                 <UserAvatar user={{...otherUser, status: displayStatus}} size="md" />
                 <div>
@@ -342,8 +400,9 @@ export default function FriendsDashboard() {
                 </button>
               </div>
             </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     );
   };

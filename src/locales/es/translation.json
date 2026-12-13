@@ -143,7 +143,10 @@
     "adding": "Añadiendo...",
     "add": "Añadir",
     "addFriends": "Añadir amigos",
-    "removeFriend": "Eliminar amigo"
+    "removeFriend": "Eliminar amigo",
+    "filterPlaceholder": "Filtrar amigos...",
+    "noMatchingFriends": "Ningún amigo coincide con tu filtro.",
+    "clearFilter": "Borrar filtro"
   },
   "notifications": {
     "kickedFromServer": "Has sido expulsado del servidor",
@@ -256,7 +259,15 @@
       "renameTheme": "Renombrar",
       "renameThemeTitle": "Renombrar el tema",
       "themeNameLabel": "Nombre del tema",
-      "overwriteTheme": "Actualizar con los ajustes actuales"
+      "overwriteTheme": "Actualizar con los ajustes actuales",
+      "displayDensityTitle": "Visualización y tamaño del texto",
+      "displayModeLabel": "Densidad de mensajes",
+      "modeComfortable": "Cómodo",
+      "modeCompact": "Compacto",
+      "fontSizeLabel": "Tamaño del texto",
+      "previewLabel": "Vista previa",
+      "previewSample1": "El modo compacto es ideal en vista dividida.",
+      "previewSample2": "Vista cómoda con avatares completos."
     },
     "notificationsSettings": {
       "notificationType": "TIPO DE NOTIFICACIÓN",
@@ -437,7 +448,9 @@
     "noChannelSelectedDesc": "Selecciona un canal de la barra lateral o únete a la conversación con un clic.",
     "noChannelsCreateDesc": "Este servidor aún no tiene canales visibles. Crea uno para empezar a chatear.",
     "noChannelsYetDesc": "No hay canales accesibles en este servidor en este momento.",
-    "openChannel": "Abrir #{{channel}}"
+    "openChannel": "Abrir #{{channel}}",
+    "hideSpoiler": "Ocultar spoiler",
+    "clickToRevealAttachment": "Haz clic para mostrar"
   },
   "modals": {
     "addServer": {
@@ -852,6 +865,9 @@
     "listShortLabel": "Lista",
     "remainingChars_one": "{{count}} carácter restante",
     "remainingChars_other": "{{count}} caracteres restantes",
+    "markAsSpoiler": "Marcar como spoiler",
+    "unmarkSpoiler": "Quitar spoiler",
+    "spoilerBadge": "SPOILER",
     "slashTitle": "Comandos slash",
     "slashCommands": {
       "sondage": "Crear una encuesta interactiva",
@@ -1126,7 +1142,9 @@
     "zoomIn": "Acercar (+)",
     "zoomInLabel": "Acercar",
     "resetZoom": "Restablecer zoom (100%)",
-    "actualSizeHint": "Doble clic: tamaño real / ajustado"
+    "actualSizeHint": "Doble clic: tamaño real / ajustado",
+    "previous": "Imagen anterior",
+    "next": "Siguiente imagen"
   },
   "quickSwitcher": {
     "placeholder": "¿A dónde quieres ir? (#canal, @usuario, *servidor)",
