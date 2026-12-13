@@ -465,7 +465,12 @@ export default function App() {
 			handlePTTDown();
 		  }
 		} else if (payload.type === 'keyup') {
-		  if (checkShortcut(payload, keybinds.pushToTalk)) {
+		  const { keybinds, isPTTActive } = useAppStore.getState();
+		  if (checkShortcut(payload, keybinds.pushToTalk) || (isPTTActive && (
+			(keybinds.pushToTalk?.includes('CommandOrControl') && (payload.key === 'Control' || payload.key === 'Meta' || payload.key === 'CommandOrControl')) ||
+			(keybinds.pushToTalk?.includes('Alt') && payload.key === 'Alt') ||
+			(keybinds.pushToTalk?.includes('Shift') && payload.key === 'Shift')
+		  ))) {
 			handlePTTUp();
 		  }
 		} else if (payload.type === 'mousedown') {
@@ -524,8 +529,12 @@ export default function App() {
 
     const handleKeyUp = (e: KeyboardEvent) => {
       if ((window as any).electron?.onGlobalInputEvent) return;
-      const { keybinds } = useAppStore.getState();
-      if (checkShortcut(e, keybinds.pushToTalk)) {
+      const { keybinds, isPTTActive } = useAppStore.getState();
+      if (checkShortcut(e, keybinds.pushToTalk) || (isPTTActive && (
+        (keybinds.pushToTalk?.includes('CommandOrControl') && (e.key === 'Control' || e.key === 'Meta')) ||
+        (keybinds.pushToTalk?.includes('Alt') && e.key === 'Alt') ||
+        (keybinds.pushToTalk?.includes('Shift') && e.key === 'Shift')
+      ))) {
         handlePTTUp();
       }
     };

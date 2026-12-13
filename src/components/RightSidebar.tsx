@@ -99,10 +99,16 @@ export default function RightSidebar({
         if (rolesRes.data) setServerRoles(rolesRes.data);
         if (membersRes.data) setServerMembers(membersRes.data);
 
-        // Fetch profiles only for these members
         if (membersRes.data && membersRes.data.length > 0) {
           const memberIds = membersRes.data.map((m) => m.user_id);
           setLocalUsers(memberIds);
+          const missingIds = memberIds.filter(id => !globalProfiles[id]);
+          if (missingIds.length > 0) {
+            const { data: profs } = await supabase.from('profiles').select('*').in('id', missingIds);
+            if (profs) useAppStore.getState().setGlobalProfiles(profs);
+          }
+        } else {
+          setLocalUsers([]);
         }
       } else {
         // In DM view, only fetch profiles for DMs you are part of
@@ -110,14 +116,20 @@ export default function RightSidebar({
           .from("dms")
           .select("participants")
           .contains("participants", [currentUser?.id]);
-        if (dms) {
+        if (dms && dms.length > 0) {
           const participants = new Set<string>();
           dms.forEach((dm) =>
             dm.participants.forEach((p: string) => participants.add(p))
           );
-          if (participants.size > 0) {
-            setLocalUsers(Array.from(participants));
+          const pArr = Array.from(participants);
+          setLocalUsers(pArr);
+          const missingIds = pArr.filter(id => !globalProfiles[id]);
+          if (missingIds.length > 0) {
+            const { data: profs } = await supabase.from('profiles').select('*').in('id', missingIds);
+            if (profs) useAppStore.getState().setGlobalProfiles(profs);
           }
+        } else {
+          setLocalUsers([]);
         }
         setServerRoles([]);
         setServerMembers([]);

@@ -224,7 +224,8 @@ export default function UserSettingsModal({
   useEffect(() => {
     const loadDevices = async () => {
       try {
-        await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
         const devices = await navigator.mediaDevices.enumerateDevices();
         setAudioInputs(devices.filter((d) => d.kind === "audioinput"));
         setAudioOutputs(devices.filter((d) => d.kind === "audiooutput"));

@@ -886,6 +886,7 @@ export default function WebRTCManager() {
     currentUser,
     activeShareSource,
     screenShareHasAudio,
+    roomRef.current,
   ]);
 
 
@@ -1511,6 +1512,71 @@ export default function WebRTCManager() {
         await room.connect(livekitUrl, token);
         console.log('[WebRTC] Connected to LiveKit Room:', connectedVoiceChannelId);        
         console.warn('[LK 1] ✅ Room connectée | state:', room.state, '| participants distants:', room.remoteParticipants.size);
+
+        // ── Explicitly acquire and publish microphone stream on room connect/switch ──
+        try {
+          if (rawMicStreamRef.current) {
+            rawMicStreamRef.current.getTracks().forEach(t => t.stop());
+          }
+
+          const currentSettings = useAppStore.getState().voiceSettings;
+          const currentIsMuted = useAppStore.getState().isVoiceMuted;
+          const currentIsDeafened = useAppStore.getState().isDeafened;
+          
+          let newStream: MediaStream | null = null;
+          try {
+            newStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: currentSettings.echoCancellation ?? true,
+                noiseSuppression: currentSettings.noiseSuppression ?? true,
+                autoGainControl: currentSettings.autoGainControl ?? true,
+                ...(currentSettings.selectedMicrophoneId ? { deviceId: { exact: currentSettings.selectedMicrophoneId } } : {})
+              }
+            });
+          } catch (e) {
+            console.warn('[WebRTC] Connect mic acquisition with exact constraint failed, falling back to default:', e);
+            newStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: currentSettings.echoCancellation ?? true,
+                noiseSuppression: currentSettings.noiseSuppression ?? true,
+                autoGainControl: currentSettings.autoGainControl ?? true,
+              }
+            });
+          }
+
+          rawMicStreamRef.current = newStream;
+
+          const existingPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+          if (existingPub && existingPub.track) {
+            await room.localParticipant.unpublishTrack(existingPub.track as LocalAudioTrack);
+          }
+
+          if (noiseFilterPipelineRef.current) {
+            noiseFilterPipelineRef.current.destroy();
+            noiseFilterPipelineRef.current = null;
+          }
+          const pipeline = await createNoiseFilterPipeline(newStream, currentSettings.rnnoiseEnabled !== false);
+          noiseFilterPipelineRef.current = pipeline;
+
+          await setupLocalAnalyser(pipeline);
+          const audioTrack = pipeline.outputTrack;
+          if (audioTrack && isMounted) {
+            const localAudioTrack = new LocalAudioTrack(audioTrack);
+            if (currentIsMuted || currentIsDeafened) {
+              await localAudioTrack.mute();
+            }
+
+            await room.localParticipant.publishTrack(localAudioTrack, {
+              source: Track.Source.Microphone,
+              red: true,
+              dtx: true,
+            });
+
+            console.log('[WebRTC] Microphone track successfully published on initial connection/switch.');
+          }
+        } catch (err) {
+          console.error("[WebRTC] Connect mic publish error:", err);
+        }
 
         if (isMounted) {
           latestQuality = mapConnectionQuality(room.localParticipant?.connectionQuality);
