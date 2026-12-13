@@ -368,20 +368,41 @@ html, body {
 /* Markdown body styling to override Tailwind resets */
 .markdown-body ul {
   list-style-type: disc;
-  padding-left: 1.5em;
-  margin-top: 0.25em;
+  padding-left: 1.4em;
+  margin-top: 0.2em;
   margin-bottom: 0.25em;
 }
 
 .markdown-body ol {
   list-style-type: decimal;
-  padding-left: 1.5em;
-  margin-top: 0.25em;
+  padding-left: 1.4em;
+  margin-top: 0.2em;
   margin-bottom: 0.25em;
 }
 
+.markdown-body ul ul,
+.markdown-body ol ol,
+.markdown-body ul ol,
+.markdown-body ol ul {
+  margin-top: 0.1em;
+  margin-bottom: 0.1em;
+}
+
+.markdown-body ul.contains-task-list {
+  list-style-type: none;
+  padding-left: 0.25em;
+}
+
+.markdown-body li.task-list-item {
+  list-style-type: none;
+}
+
 .markdown-body li {
-  margin-bottom: 0.15em;
+  margin-bottom: 0.125em;
+}
+
+.markdown-body li:last-child {
+  margin-bottom: 0;
 }
 
 .markdown-body li > p {
@@ -390,7 +411,11 @@ html, body {
 }
 
 .markdown-body p {
+  margin-top: 0.15em;
   margin-bottom: 0.25em;
+}
+
+.markdown-body p:first-child {
   margin-top: 0;
 }
 
@@ -398,22 +423,39 @@ html, body {
   margin-bottom: 0;
 }
 
-.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 {
-  font-weight: 600;
-  margin-top: 1em;
-  margin-bottom: 0.5em;
+.markdown-body > *:first-child {
+  margin-top: 0;
 }
 
-.markdown-body h1 { font-size: 1.5em; }
-.markdown-body h2 { font-size: 1.25em; }
-.markdown-body h3 { font-size: 1.125em; }
+.markdown-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 {
+  font-weight: 600;
+  margin-top: 0.65em;
+  margin-bottom: 0.3em;
+  line-height: 1.3;
+}
+
+.markdown-body h1:first-child,
+.markdown-body h2:first-child,
+.markdown-body h3:first-child {
+  margin-top: 0;
+}
+
+.markdown-body h1 { font-size: 1.35em; }
+.markdown-body h2 { font-size: 1.2em; }
+.markdown-body h3 { font-size: 1.075em; }
 
 .markdown-body blockquote {
-  border-left: 4px solid rgba(255, 255, 255, 0.2);
-  padding-left: 1em;
-  color: rgba(255, 255, 255, 0.7);
-  margin-top: 0.5em;
-  margin-bottom: 0.5em;
+  border-left: 3px solid rgba(161, 161, 170, 0.55);
+  padding: 0.2em 0.75em;
+  color: rgba(228, 228, 231, 0.85);
+  background: rgba(24, 24, 27, 0.35);
+  border-radius: 0 0.25rem 0.25rem 0;
+  margin-top: 0.3em;
+  margin-bottom: 0.3em;
 }
 
 .markdown-body strong {

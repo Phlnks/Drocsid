@@ -106,16 +106,9 @@ export default function DMChatArea() {
     };
   }, [editingMessageId]);
 
-  const handleEditContentChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setEditContent(e.target.value);
+  const handleEditContentChange = useCallback((nextValue: string) => {
+    setEditContent(nextValue);
   }, []);
-
-  React.useLayoutEffect(() => {
-    if (editingMessageId && editInputRef.current) {
-      editInputRef.current.style.height = "auto";
-      editInputRef.current.style.height = `${editInputRef.current.scrollHeight}px`;
-    }
-  }, [editContent, editingMessageId]);
   const [showEmojiPicker, setShowEmojiPicker] = useState<string | null>(null);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState<string | null>(null);
   const [emojiPickerDirection, setEmojiPickerDirection] = useState<'up' | 'down'>('up');

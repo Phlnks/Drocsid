@@ -30,6 +30,7 @@ import {
   Paperclip,
   Sparkles,
   Eraser,
+  List,
 } from "lucide-react";
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 import PromptModal from "./ui/PromptModal";
@@ -50,11 +51,17 @@ import {
   filterStandardEmojis,
   type StandardEmojiItem,
 } from "../lib/emojiAutocomplete";
+import {
+  applyMarkdownFormat,
+  CHAR_COUNTER_THRESHOLD,
+  handleSmartListEnter,
+  MAX_MESSAGE_LENGTH,
+  wrapSelectionWithUrl,
+  type MarkdownFormatKind,
+} from "../lib/textFormatting";
 
 const MAX_PENDING_FILES = 10;
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
-const MAX_MESSAGE_LENGTH = 2000;
-const CHAR_COUNTER_THRESHOLD = 1750;
 const EMPTY_PENDING_FILES: PendingAttachment[] = [];
 
 type AutocompleteTrigger =
@@ -1162,84 +1169,35 @@ export default function MessageInput({
     }
   };
 
-  const applyFormatting = (kind: "bold" | "code" | "spoiler") => {
+  const applyFormatting = (kind: MarkdownFormatKind) => {
     const el = inputRef.current;
     if (!el) return;
 
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? 0;
-    const selected = content.slice(start, end);
+    const result = applyMarkdownFormat(
+      content,
+      start,
+      end,
+      kind,
+      MAX_MESSAGE_LENGTH
+    );
+    if (!result) return;
 
-    let prefix = "**";
-    let suffix = "**";
-    let placeholder = "texte";
-
-    if (kind === "code") {
-      if (selected.includes("\n")) {
-        prefix = "```\n";
-        suffix = "\n```";
-      } else {
-        prefix = "`";
-        suffix = "`";
-      }
-      placeholder = "code";
-    } else if (kind === "spoiler") {
-      prefix = "||";
-      suffix = "||";
-      placeholder = "spoiler";
-    }
-
-    let replacement = "";
-    let nextSelStart = start;
-    let nextSelEnd = end;
-
-    if (selected.length === 0) {
-      replacement = `${prefix}${placeholder}${suffix}`;
-      nextSelStart = start + prefix.length;
-      nextSelEnd = nextSelStart + placeholder.length;
-    } else if (
-      kind !== "code" &&
-      selected.startsWith(prefix) &&
-      selected.endsWith(suffix) &&
-      selected.length > prefix.length + suffix.length
-    ) {
-      // Unwrap if already formatted
-      replacement = selected.slice(prefix.length, selected.length - suffix.length);
-      nextSelStart = start;
-      nextSelEnd = start + replacement.length;
-    } else if (
-      kind === "code" &&
-      ((selected.startsWith("`") &&
-        selected.endsWith("`") &&
-        !selected.startsWith("```") &&
-        selected.length > 2) ||
-        (selected.startsWith("```\n") &&
-          selected.endsWith("\n```") &&
-          selected.length > 8))
-    ) {
-      const trimLen = selected.startsWith("```\n") ? 4 : 1;
-      replacement = selected.slice(trimLen, selected.length - trimLen);
-      nextSelStart = start;
-      nextSelEnd = start + replacement.length;
-    } else {
-      replacement = `${prefix}${selected}${suffix}`;
-      nextSelStart = start + prefix.length;
-      nextSelEnd = nextSelStart + selected.length;
-    }
-
-    const nextContent =
-      content.slice(0, start) + replacement + content.slice(end);
-    setContent(nextContent);
-    setDraft(channelId, nextContent);
+    setContent(result.nextContent);
+    setDraft(channelId, result.nextContent);
     setAutocomplete(null);
 
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.focus();
-        inputRef.current.setSelectionRange(nextSelStart, nextSelEnd);
+        inputRef.current.setSelectionRange(
+          result.nextSelStart,
+          result.nextSelEnd
+        );
         setSelectionRange(
-          nextSelEnd > nextSelStart
-            ? { start: nextSelStart, end: nextSelEnd }
+          result.nextSelEnd > result.nextSelStart
+            ? { start: result.nextSelStart, end: result.nextSelEnd }
             : null
         );
       }
@@ -1325,6 +1283,34 @@ export default function MessageInput({
       e.preventDefault();
       onEditLastMessage();
       return;
+    }
+
+    if (e.key === "Enter" && e.shiftKey) {
+      const el = inputRef.current;
+      if (el) {
+        const result = handleSmartListEnter(
+          content,
+          el.selectionStart ?? 0,
+          el.selectionEnd ?? 0,
+          MAX_MESSAGE_LENGTH
+        );
+        if (result) {
+          e.preventDefault();
+          setContent(result.nextContent);
+          setDraft(channelId, result.nextContent);
+          setAutocomplete(null);
+          requestAnimationFrame(() => {
+            if (inputRef.current) {
+              inputRef.current.focus();
+              inputRef.current.setSelectionRange(
+                result.nextSelStart,
+                result.nextSelEnd
+              );
+            }
+          });
+          return;
+        }
+      }
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1490,6 +1476,39 @@ export default function MessageInput({
     if (pastedFiles.length > 0) {
       e.preventDefault();
       void stageFiles(pastedFiles);
+      return;
+    }
+
+    const el = inputRef.current;
+    if (el) {
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      if (end > start) {
+        const pastedText = e.clipboardData?.getData("text/plain") || "";
+        const result = wrapSelectionWithUrl(
+          content,
+          start,
+          end,
+          pastedText,
+          MAX_MESSAGE_LENGTH
+        );
+        if (result) {
+          e.preventDefault();
+          setContent(result.nextContent);
+          setDraft(channelId, result.nextContent);
+          setAutocomplete(null);
+          setSelectionRange(null);
+          requestAnimationFrame(() => {
+            if (inputRef.current) {
+              inputRef.current.focus();
+              inputRef.current.setSelectionRange(
+                result.nextSelStart,
+                result.nextSelEnd
+              );
+            }
+          });
+        }
+      }
     }
   };
 
@@ -1888,6 +1907,18 @@ export default function MessageInput({
             >
               <EyeOff className="w-3.5 h-3.5" />
               <span>{t("messageInput.spoilerLabel", "Spoiler")}</span>
+            </button>
+          </Tooltip>
+          <div className="w-px h-4 bg-zinc-700" />
+          <Tooltip content={t("messageInput.bulletListLabel", "Liste à puces")} side="top">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatting("bulletList")}
+              className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>{t("messageInput.listShortLabel", "Liste")}</span>
             </button>
           </Tooltip>
         </div>

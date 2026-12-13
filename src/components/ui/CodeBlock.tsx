@@ -21,6 +21,12 @@ import php from 'react-syntax-highlighter/dist/esm/languages/prism/php';
 import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown';
 import diff from 'react-syntax-highlighter/dist/esm/languages/prism/diff';
 
+import { useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Tooltip } from './Tooltip';
+import { copyToClipboard } from '../../lib/utils';
+
 PrismLight.registerLanguage('javascript', javascript);
 PrismLight.registerLanguage('js', javascript);
 PrismLight.registerLanguage('typescript', typescript);
@@ -54,20 +60,66 @@ PrismLight.registerLanguage('md', markdown);
 PrismLight.registerLanguage('diff', diff);
 
 interface CodeBlockProps {
-  language: string;
+  language?: string;
   code: string;
 }
 
+export function CodeCopyButton({ code }: { code: string }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const ok = await copyToClipboard(code);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
+  return (
+    <Tooltip
+      content={copied ? t('chatArea.codeCopied', 'Copié !') : t('chatArea.copyCode', 'Copier le code')}
+      side="top"
+    >
+      <button
+        type="button"
+        onClick={handleCopy}
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans font-medium transition-colors cursor-pointer ${
+          copied
+            ? 'text-emerald-400 bg-emerald-500/15'
+            : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/70'
+        }`}
+      >
+        {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+        <span>{copied ? t('chatArea.codeCopied', 'Copié !') : t('chatArea.copyCodeShort', 'Copier')}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
 export default function CodeBlock({ language, code }: CodeBlockProps) {
+  const normalizedLang = (language || '').toLowerCase();
+  if (!normalizedLang || normalizedLang === 'text' || normalizedLang === 'plaintext') {
+    return (
+      <pre className="m-0 p-3.5 bg-[#1e1e1e] text-zinc-200 font-mono text-[13px] leading-relaxed overflow-x-auto">
+        <code>{code}</code>
+      </pre>
+    );
+  }
+
   return (
     <PrismLight
       style={vscDarkPlus as any}
-      language={language.toLowerCase()}
+      language={normalizedLang}
       PreTag="div"
       customStyle={{
         margin: 0,
-        padding: '1rem',
+        padding: '0.875rem 1rem',
         background: '#1e1e1e',
+        fontSize: '0.8125rem',
+        lineHeight: 1.5,
       }}
     >
       {code}

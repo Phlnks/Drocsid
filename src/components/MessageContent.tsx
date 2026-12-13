@@ -1,8 +1,13 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 import LinkPreview from "./ui/LinkPreview";
 import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
+import { Check, Copy } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import UserContextMenu from "./ui/UserContextMenu";
+import { Tooltip } from "./ui/Tooltip";
+import { copyToClipboard } from "../lib/utils";
 import { useAppStore } from "../store/appStore";
 
 const CodeBlock = lazy(() => import("./ui/CodeBlock"));
@@ -21,8 +26,8 @@ type MdastNode = {
 const SPOILER_MARKER = Symbol("spoiler-marker");
 type SpoilerToken = MdastNode | { type: typeof SPOILER_MARKER };
 
-const SKIP_SPOILER_DESCEND = new Set(["code", "inlineCode", "html"]);
-const PHRASING_SPOILER_CONTAINERS = new Set([
+const SKIP_INLINE_TRANSFORM = new Set(["code", "inlineCode", "html"]);
+const PHRASING_CONTAINERS = new Set([
   "paragraph",
   "heading",
   "tableCell",
@@ -120,7 +125,7 @@ function applySpoilersToChildren(children: MdastNode[]): MdastNode[] {
 }
 
 function transformSpoilers(node: MdastNode): void {
-  if (!Array.isArray(node.children) || SKIP_SPOILER_DESCEND.has(node.type)) {
+  if (!Array.isArray(node.children) || SKIP_INLINE_TRANSFORM.has(node.type)) {
     return;
   }
 
@@ -137,7 +142,7 @@ function transformSpoilers(node: MdastNode): void {
     transformSpoilers(child);
   }
 
-  if (PHRASING_SPOILER_CONTAINERS.has(node.type)) {
+  if (PHRASING_CONTAINERS.has(node.type)) {
     node.children = applySpoilersToChildren(node.children);
   }
 }
@@ -145,6 +150,76 @@ function transformSpoilers(node: MdastNode): void {
 function remarkSpoilers() {
   return (tree: MdastNode) => {
     transformSpoilers(tree);
+  };
+}
+
+const MENTION_BOUNDARY_RE = /[\s(\[{'"«*_~|]/;
+const MENTION_AT_RE = /@(?:"([^"\n\r]+)"|([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))/g;
+
+function applyUserMentionsToChildren(children: MdastNode[]): MdastNode[] {
+  const output: MdastNode[] = [];
+
+  for (const child of children) {
+    if (child.type === "text" && typeof child.value === "string" && child.value.includes("@")) {
+      const text = child.value;
+      let cursor = 0;
+      MENTION_AT_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+
+      while ((match = MENTION_AT_RE.exec(text)) !== null) {
+        const idx = match.index;
+        if (idx > 0 && !MENTION_BOUNDARY_RE.test(text[idx - 1])) {
+          continue;
+        }
+        const username = match[1] || match[2];
+        if (!username) continue;
+
+        if (idx > cursor) {
+          output.push({ type: "text", value: text.slice(cursor, idx) });
+        }
+
+        output.push({
+          type: "link",
+          url: `https://mention.local/${encodeURIComponent(username)}`,
+          children: [{ type: "text", value: `@${username}` }],
+        });
+
+        cursor = idx + match[0].length;
+      }
+
+      if (cursor < text.length) {
+        output.push({ type: "text", value: text.slice(cursor) });
+      }
+    } else {
+      output.push(child);
+    }
+  }
+
+  return output;
+}
+
+function transformUserMentions(node: MdastNode): void {
+  if (
+    !Array.isArray(node.children) ||
+    SKIP_INLINE_TRANSFORM.has(node.type) ||
+    node.type === "link" ||
+    node.type === "image"
+  ) {
+    return;
+  }
+
+  for (const child of node.children) {
+    transformUserMentions(child);
+  }
+
+  if (PHRASING_CONTAINERS.has(node.type)) {
+    node.children = applyUserMentionsToChildren(node.children);
+  }
+}
+
+function remarkUserMentions() {
+  return (tree: MdastNode) => {
+    transformUserMentions(tree);
   };
 }
 
@@ -162,12 +237,12 @@ function applyChannelMentionsToChildren(
       let i = 0;
 
       while (i < text.length) {
-        if (text[i] === "#" && (i === 0 || /[\s(]/.test(text[i - 1]))) {
+        if (text[i] === "#" && (i === 0 || MENTION_BOUNDARY_RE.test(text[i - 1]))) {
           const restLower = text.slice(i + 1).toLowerCase();
           const matched = sortedChannels.find((ch) => {
             if (!restLower.startsWith(ch.lowerName)) return false;
             const nextChar = text[i + 1 + ch.lowerName.length];
-            return !nextChar || /[\s.,!?;:)\]}"']/.test(nextChar);
+            return !nextChar || /[\s.,!?;:)\]}"'*_|]/.test(nextChar);
           });
 
           if (matched) {
@@ -203,7 +278,12 @@ function transformChannelMentions(
   node: MdastNode,
   sortedChannels: { id: string; name: string; lowerName: string }[]
 ): void {
-  if (!Array.isArray(node.children) || SKIP_SPOILER_DESCEND.has(node.type) || node.type === "link") {
+  if (
+    !Array.isArray(node.children) ||
+    SKIP_INLINE_TRANSFORM.has(node.type) ||
+    node.type === "link" ||
+    node.type === "image"
+  ) {
     return;
   }
 
@@ -211,38 +291,135 @@ function transformChannelMentions(
     transformChannelMentions(child, sortedChannels);
   }
 
-  if (PHRASING_SPOILER_CONTAINERS.has(node.type)) {
+  if (PHRASING_CONTAINERS.has(node.type)) {
     node.children = applyChannelMentionsToChildren(node.children, sortedChannels);
   }
 }
 
-const BASE_REMARK_PLUGINS = [remarkGfm, remarkSpoilers];
+/**
+ * Supports Discord-style multiline blockquotes (`>>> ...`) outside fenced code blocks.
+ */
+function preprocessDiscordQuotes(raw: string): string {
+  if (!raw.includes(">>>")) return raw;
+  const lines = raw.split("\n");
+  const out: string[] = [];
+  let inFence = false;
+  let fenceMarker = "";
+  let inMultiQuote = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker;
+      } else if (marker === fenceMarker) {
+        inFence = false;
+        fenceMarker = "";
+      }
+    }
+
+    if (!inFence && !inMultiQuote) {
+      const multiMatch = line.match(/^>>>(?:\s(.*))?$/);
+      if (multiMatch) {
+        inMultiQuote = true;
+        const firstBody = multiMatch[1] ?? "";
+        if (firstBody.length > 0) {
+          out.push(`> ${firstBody}`);
+        }
+        continue;
+      }
+    }
+
+    if (inMultiQuote) {
+      out.push(line.startsWith(">") ? line : line.length > 0 ? `> ${line}` : ">");
+    } else {
+      out.push(line);
+    }
+  }
+
+  return out.join("\n");
+}
+
+/**
+ * Strips fenced code blocks, inline code, and ||spoilers|| before scanning for auto-embeds/previews
+ * so hidden URLs or code examples don't leak into visible embed cards below the message.
+ */
+function stripHiddenPreviewSources(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/~~~[\s\S]*?~~~/g, " ")
+    .replace(/`[^`\n]+`/g, " ")
+    .replace(/\|\|[\s\S]*?\|\|/g, " ");
+}
 
 const YOUTUBE_ID_REGEX = /^[a-zA-Z0-9_-]{6,20}$/;
 const YOUTUBE_TEST_REGEX =
   /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{6,20})(?=[?&#/\s<>"']|$)/i;
 const IMAGE_TEST_REGEX = /^https?:\/\/.*\.(?:png|jpg|jpeg|gif|webp)$/i;
+const CUSTOM_EMOJI_TOKEN_RE = /!\[custom_emoji:[^\]]*\]\([^)]+\)/g;
+const UNICODE_EMOJI_CLUSTER_RE =
+  /(?:\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|\p{Extended_Pictographic})(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D(?:\p{Emoji_Presentation}|\p{Extended_Pictographic})(?:\uFE0F|\p{Emoji_Modifier})?)*)/gu;
 
 function isSafeHttpUrl(rawUrl: string): boolean {
   try {
     const parsedUrl = new URL(rawUrl);
     return (
       (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") &&
-      parsedUrl.hostname !== "mention.local"
+      parsedUrl.hostname !== "mention.local" &&
+      parsedUrl.hostname !== "channel.local"
     );
   } catch {
     return false;
   }
 }
 
+const InlineCodeCopyButton = ({ code }: { code: string }) => {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const ok = await copyToClipboard(code);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
+  return (
+    <Tooltip
+      content={copied ? t("chatArea.codeCopied", "Copié !") : t("chatArea.copyCode", "Copier le code")}
+      side="top"
+    >
+      <button
+        type="button"
+        onClick={handleCopy}
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans font-medium transition-colors cursor-pointer ${
+          copied
+            ? "text-emerald-400 bg-emerald-500/15"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/70"
+        }`}
+      >
+        {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+        <span>{copied ? t("chatArea.codeCopied", "Copié !") : t("chatArea.copyCodeShort", "Copier")}</span>
+      </button>
+    </Tooltip>
+  );
+};
+
 const Spoiler = ({ children }: { children: React.ReactNode }) => {
+  const { t } = useTranslation();
   const [revealed, setRevealed] = useState(false);
 
   useEffect(() => {
     if (revealed) {
       const timer = setTimeout(() => {
         setRevealed(false);
-      }, 20000); // Dévoiler pendant 20 secondes
+      }, 20000);
       return () => clearTimeout(timer);
     }
   }, [revealed]);
@@ -250,7 +427,7 @@ const Spoiler = ({ children }: { children: React.ReactNode }) => {
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center rounded px-2 py-0.5 mx-0.5 cursor-pointer transition-all duration-200 min-h-[1.5em] min-w-[50px] border-none outline-none ${
+      className={`inline-flex items-center justify-center rounded px-2 py-0.5 mx-0.5 cursor-pointer transition-all duration-200 min-h-[1.4em] min-w-[50px] border-none outline-none align-baseline ${
         revealed
           ? "bg-zinc-700/50"
           : "bg-zinc-800 ring-1 ring-zinc-700 hover:bg-zinc-100 hover:ring-zinc-200 active:scale-95 group/spoiler"
@@ -262,7 +439,7 @@ const Spoiler = ({ children }: { children: React.ReactNode }) => {
           setRevealed(true);
         }
       }}
-      title={!revealed ? "Cliquez pour révéler le spoiler" : ""}
+      title={!revealed ? t("chatArea.revealSpoiler", "Cliquez pour révéler le spoiler") : ""}
     >
       {revealed ? (
         <span className="text-zinc-100">{children}</span>
@@ -279,13 +456,18 @@ interface MessageContentProps {
   content: string;
   usersMap?: Record<string, any>;
   serverId?: string | null;
+  isEdited?: boolean;
+  editedLabel?: string;
 }
 
 function MessageContentInner({
   content,
   usersMap = {},
   serverId = null,
+  isEdited = false,
+  editedLabel = "",
 }: MessageContentProps) {
+  const { t } = useTranslation();
   const [contextMenu, setContextMenu] = useState<{
     userId: string;
     username: string;
@@ -311,20 +493,6 @@ function MessageContentInner({
       .sort((a, b) => b.lowerName.length - a.lowerName.length);
   }, [serverId, serverChannels]);
 
-  const remarkPlugins = useMemo(() => {
-    if (sortedChannelsForMentions.length === 0) return BASE_REMARK_PLUGINS;
-    return [
-      remarkGfm,
-      remarkSpoilers,
-      () => (tree: MdastNode) => {
-        transformChannelMentions(tree, sortedChannelsForMentions);
-      },
-    ];
-  }, [sortedChannelsForMentions]);
-
-  const usersMapRef = useRef(usersMap);
-  usersMapRef.current = usersMap;
-
   const parsed = useMemo(() => {
     if (!content) {
       return {
@@ -336,13 +504,21 @@ function MessageContentInner({
       };
     }
 
-    const noSpaces = content.replace(/\s/g, "");
-    const emojiOnly =
-      noSpaces.length > 0 &&
-      noSpaces.replace(
-        /[\p{Emoji_Presentation}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Emoji_Component}\uFE0F\u200D]/gu,
-        ""
-      ).length === 0;
+    // Detect emoji-only messages (including custom server emojis + Unicode emojis)
+    let emojiCount = 0;
+    const withoutCustom = content.replace(CUSTOM_EMOJI_TOKEN_RE, () => {
+      emojiCount++;
+      return "";
+    });
+    const withoutUnicode = withoutCustom.replace(UNICODE_EMOJI_CLUSTER_RE, () => {
+      emojiCount++;
+      return "";
+    });
+    const emojiRemainder = withoutUnicode.replace(/[\s\uFE0F\u200D]/g, "");
+    const emojiOnly = emojiCount >= 1 && emojiCount <= 15 && emojiRemainder.length === 0;
+
+    // Scan previews from a version stripped of code blocks, inline code, and spoilers
+    const scanSource = stripHiddenPreviewSources(content);
 
     const youtubeRegex =
       /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{6,20})(?:[^\s<]*)?/g;
@@ -351,7 +527,7 @@ function MessageContentInner({
 
     const youtubeIds: string[] = [];
     let match: RegExpExecArray | null;
-    while ((match = youtubeRegex.exec(content)) !== null) {
+    while ((match = youtubeRegex.exec(scanSource)) !== null) {
       const candidateId = match[1];
       if (YOUTUBE_ID_REGEX.test(candidateId) && !youtubeIds.includes(candidateId)) {
         youtubeIds.push(candidateId);
@@ -359,10 +535,10 @@ function MessageContentInner({
     }
 
     const imageUrls: string[] = [];
-    while ((match = imageRegex.exec(content)) !== null) {
+    while ((match = imageRegex.exec(scanSource)) !== null) {
       const isMarkdownImage =
         match.index > 1 &&
-        content.substring(match.index - 2, match.index) === "](";
+        scanSource.substring(match.index - 2, match.index) === "](";
       const url = match[1];
       if (!isMarkdownImage && isSafeHttpUrl(url) && !imageUrls.includes(url)) {
         imageUrls.push(url);
@@ -370,10 +546,10 @@ function MessageContentInner({
     }
 
     const genericUrls: string[] = [];
-    while ((match = urlRegex.exec(content)) !== null) {
+    while ((match = urlRegex.exec(scanSource)) !== null) {
       const isMarkdownImage =
         match.index > 1 &&
-        content.substring(match.index - 2, match.index) === "](";
+        scanSource.substring(match.index - 2, match.index) === "](";
       const url = match[1];
       if (
         !isMarkdownImage &&
@@ -386,16 +562,7 @@ function MessageContentInner({
       }
     }
 
-    // Pre-process content for mentions - handle @username and @"user name"
-    const processedContent = content.replace(
-      /@(?:"([^"\n\r]+)"|([a-zA-Z0-9_.\-]+))/g,
-      (_match, p1, p2) => {
-        const username = p1 || p2;
-        const safeLabel = username.replace(/[[\]\\]/g, "\\$&");
-        const encodedUsername = encodeURIComponent(username);
-        return `[@${safeLabel}](https://mention.local/${encodedUsername})`;
-      }
-    );
+    const processedContent = preprocessDiscordQuotes(content);
 
     return {
       emojiOnly,
@@ -405,6 +572,51 @@ function MessageContentInner({
       processedContent,
     };
   }, [content]);
+
+  const remarkPlugins = useMemo(() => {
+    const plugins: any[] = [remarkGfm, remarkBreaks, remarkUserMentions];
+    if (sortedChannelsForMentions.length > 0) {
+      plugins.push(() => (tree: MdastNode) => {
+        transformChannelMentions(tree, sortedChannelsForMentions);
+      });
+    }
+    plugins.push(remarkSpoilers);
+
+    if (isEdited && editedLabel) {
+      plugins.push(() => (tree: MdastNode) => {
+        if (!Array.isArray(tree.children) || tree.children.length === 0) return;
+        const lastNode = tree.children[tree.children.length - 1];
+        if (
+          !parsed.emojiOnly &&
+          (lastNode.type === "paragraph" || lastNode.type === "heading") &&
+          Array.isArray(lastNode.children)
+        ) {
+          lastNode.children.push({
+            type: "editedBadge",
+            data: {
+              hName: "span",
+              hProperties: { className: ["edited-badge"] },
+            },
+            children: [{ type: "text", value: editedLabel }],
+          });
+        } else {
+          tree.children.push({
+            type: "editedBadgeBlock",
+            data: {
+              hName: "span",
+              hProperties: { className: ["edited-badge-block"] },
+            },
+            children: [{ type: "text", value: editedLabel }],
+          });
+        }
+      });
+    }
+
+    return plugins;
+  }, [sortedChannelsForMentions, isEdited, editedLabel, parsed.emojiOnly]);
+
+  const usersMapRef = useRef(usersMap);
+  usersMapRef.current = usersMap;
 
   const components = useMemo(() => {
     const handleMentionContextMenu = (e: React.MouseEvent, username: string) => {
@@ -436,34 +648,122 @@ function MessageContentInner({
       }
     };
 
+    const extractTextFromReactNode = (node: React.ReactNode): string => {
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      if (Array.isArray(node)) return node.map(extractTextFromReactNode).join("");
+      if (React.isValidElement(node)) {
+        return extractTextFromReactNode((node.props as any)?.children);
+      }
+      return "";
+    };
+
     return {
-      ol: ({ node, children, ...props }: any) => (
-        <ol className="list-decimal pl-5 my-1 space-y-1" {...props}>
+      ol: ({ node, children, className, ...props }: any) => (
+        <ol className={`list-decimal pl-5 my-0.5 space-y-0.5 ${className || ""}`} {...props}>
           {children}
         </ol>
       ),
-      ul: ({ node, children, ...props }: any) => (
-        <ul className="list-disc pl-5 my-1 space-y-1" {...props}>
+      ul: ({ node, children, className, ...props }: any) => (
+        <ul className={`list-disc pl-5 my-0.5 space-y-0.5 ${className || ""}`} {...props}>
           {children}
         </ul>
       ),
-      li: ({ node, children, ...props }: any) => (
-        <li className="" {...props}>
+      li: ({ node, children, className, ...props }: any) => (
+        <li className={`leading-snug ${className || ""}`} {...props}>
           {children}
         </li>
       ),
       p: ({ node, children, ...props }: any) => (
-        <p className="my-1 whitespace-pre-wrap" {...props}>
+        <p className="leading-snug" {...props}>
           {children}
         </p>
       ),
+      blockquote: ({ node, children, ...props }: any) => (
+        <blockquote {...props}>{children}</blockquote>
+      ),
+      hr: ({ node, ...props }: any) => (
+        <hr className="my-2 border-0 border-t border-zinc-700/70" {...props} />
+      ),
+      del: ({ node, children, ...props }: any) => (
+        <del className="line-through text-zinc-400/80" {...props}>
+          {children}
+        </del>
+      ),
+      table: ({ node, children, ...props }: any) => (
+        <div className="my-1.5 overflow-x-auto rounded-md border border-zinc-700/70 bg-zinc-900/40 max-w-full">
+          <table className="w-full text-left border-collapse text-sm" {...props}>
+            {children}
+          </table>
+        </div>
+      ),
+      thead: ({ node, children, ...props }: any) => (
+        <thead className="bg-zinc-800/85 text-zinc-100" {...props}>
+          {children}
+        </thead>
+      ),
+      tbody: ({ node, children, ...props }: any) => (
+        <tbody className="divide-y divide-zinc-800/80" {...props}>
+          {children}
+        </tbody>
+      ),
+      tr: ({ node, children, ...props }: any) => (
+        <tr className="even:bg-zinc-900/35" {...props}>
+          {children}
+        </tr>
+      ),
+      th: ({ node, children, ...props }: any) => (
+        <th
+          className="px-3 py-1.5 font-semibold border-b border-r last:border-r-0 border-zinc-700/70 whitespace-nowrap"
+          {...props}
+        >
+          {children}
+        </th>
+      ),
+      td: ({ node, children, ...props }: any) => (
+        <td
+          className="px-3 py-1.5 border-r last:border-r-0 border-zinc-800/80 text-zinc-300"
+          {...props}
+        >
+          {children}
+        </td>
+      ),
+      input: ({ node, type, checked, ...props }: any) => {
+        if (type === "checkbox") {
+          return (
+            <input
+              type="checkbox"
+              checked={Boolean(checked)}
+              readOnly
+              tabIndex={-1}
+              className="mr-1.5 align-middle accent-indigo-500 rounded cursor-default pointer-events-none"
+            />
+          );
+        }
+        return <input type={type} {...props} />;
+      },
       span: ({ node, className, children, ...props }: any) => {
-        const isSpoiler =
-          className === "spoiler-tag" ||
-          (Array.isArray(className) && className.includes("spoiler-tag")) ||
-          (typeof className === "string" && className.split(/\s+/).includes("spoiler-tag"));
-        if (isSpoiler) {
+        const classes = Array.isArray(className)
+          ? className
+          : typeof className === "string"
+          ? className.split(/\s+/)
+          : [];
+
+        if (classes.includes("spoiler-tag")) {
           return <Spoiler>{children}</Spoiler>;
+        }
+        if (classes.includes("edited-badge")) {
+          return (
+            <span className="text-[10px] text-zinc-500 ml-1.5 select-none inline-block align-baseline font-normal">
+              {children}
+            </span>
+          );
+        }
+        if (classes.includes("edited-badge-block")) {
+          return (
+            <span className="block text-[10px] text-zinc-500 mt-0.5 select-none leading-none font-normal">
+              {children}
+            </span>
+          );
         }
         return (
           <span className={className} {...props}>
@@ -471,31 +771,51 @@ function MessageContentInner({
           </span>
         );
       },
-      code({ node, inline, className, children, ...props }: any) {
-        const match = /language-(\w+)/.exec(className || "");
-        if (!inline && match) {
-          const codeString = String(children).replace(/\n$/, "");
-          return (
-            <div className="rounded-md overflow-hidden my-2 border border-zinc-700/50">
-              <div className="bg-zinc-800/80 px-4 py-1 text-xs text-zinc-400 font-mono flex items-center justify-between border-b border-zinc-700/50">
-                <span>{match[1]}</span>
-              </div>
+      pre: ({ node, children, ...props }: any) => {
+        const codeChild = React.Children.toArray(children).find((child) =>
+          React.isValidElement(child)
+        ) as React.ReactElement<any> | undefined;
+
+        if (!codeChild) {
+          return <pre {...props}>{children}</pre>;
+        }
+
+        const childClassName = String(codeChild.props?.className || "");
+        const langMatch = /language-([^\s]+)/.exec(childClassName);
+        const language = langMatch ? langMatch[1] : "";
+        const codeString = extractTextFromReactNode(codeChild.props?.children).replace(/\n$/, "");
+
+        return (
+          <div className="rounded-md overflow-hidden my-1.5 border border-zinc-700/60 bg-[#1e1e1e]">
+            <div className="bg-zinc-800/90 px-3 py-1 text-[11px] text-zinc-400 font-mono flex items-center justify-between border-b border-zinc-700/60">
+              <span className="uppercase tracking-wider text-[10px] font-semibold text-zinc-400">
+                {language || "text"}
+              </span>
+              <InlineCodeCopyButton code={codeString} />
+            </div>
+            {language && language.toLowerCase() !== "text" && language.toLowerCase() !== "plaintext" ? (
               <Suspense
                 fallback={
-                  <pre className="m-0 p-4 bg-[#1e1e1e] text-zinc-200 font-mono text-sm overflow-x-auto">
+                  <pre className="m-0 p-3.5 bg-[#1e1e1e] text-zinc-200 font-mono text-[13px] leading-relaxed overflow-x-auto">
                     <code>{codeString}</code>
                   </pre>
                 }
               >
-                <CodeBlock language={match[1]} code={codeString} />
+                <CodeBlock language={language} code={codeString} />
               </Suspense>
-            </div>
-          );
-        }
+            ) : (
+              <pre className="m-0 p-3.5 bg-[#1e1e1e] text-zinc-200 font-mono text-[13px] leading-relaxed overflow-x-auto">
+                <code>{codeString}</code>
+              </pre>
+            )}
+          </div>
+        );
+      },
+      code({ node, className, children, ...props }: any) {
         return (
           <code
             {...props}
-            className={`${className || ""} bg-zinc-800 text-indigo-300 px-1.5 py-0.5 rounded-md font-mono text-sm`}
+            className={`${className || ""} bg-zinc-800/90 text-indigo-300 px-1.5 py-0.5 rounded font-mono text-[0.875em] border border-zinc-700/40`}
           >
             {children}
           </code>
@@ -533,7 +853,7 @@ function MessageContentInner({
                 }
                 store.setSelectedChannelId(targetChannelId);
               }}
-              title="Aller vers ce salon"
+              title={t("chatArea.goToChannel", "Aller vers ce salon")}
             >
               {children}
             </span>
@@ -548,7 +868,7 @@ function MessageContentInner({
             {...props}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-indigo-400 hover:underline"
+            className="text-indigo-400 hover:underline break-all"
           >
             {children}
           </a>
@@ -557,12 +877,17 @@ function MessageContentInner({
       img: ({ node, src, alt }: any) => {
         if (!src) return null;
         if (alt?.startsWith("custom_emoji:")) {
+          const name = alt.replace("custom_emoji:", "");
           return (
             <img
               src={src}
-              title={alt.replace("custom_emoji:", "")}
-              className="w-6 h-6 inline-block align-middle mx-0.5"
-              alt={alt.replace("custom_emoji:", "")}
+              title={`:${name}:`}
+              className={
+                parsed.emojiOnly
+                  ? "w-11 h-11 inline-block align-middle mx-0.5 object-contain"
+                  : "w-6 h-6 inline-block align-middle mx-0.5 object-contain"
+              }
+              alt={name}
             />
           );
         }
@@ -570,26 +895,24 @@ function MessageContentInner({
           <img
             src={src}
             alt={alt}
-            className="rounded-md max-w-full max-h-80 object-contain"
+            className="rounded-md max-w-full max-h-80 object-contain my-1"
             referrerPolicy="no-referrer"
             loading="lazy"
           />
         );
       },
     };
-  }, []);
+  }, [parsed.emojiOnly, serverId, t]);
 
   if (!content) return null;
 
   const { emojiOnly, youtubeIds, imageUrls, genericUrls, processedContent } = parsed;
 
   return (
-    <div className="flex flex-col gap-2 relative">
+    <div className="flex flex-col gap-1.5 relative">
       <div
         className={`text-zinc-100 markdown-body break-words ${
-          emojiOnly
-            ? "text-[45px] leading-tight"
-            : "text-[15px] leading-snug"
+          emojiOnly ? "text-[42px] leading-tight" : "text-[15px] leading-snug"
         }`}
       >
         <ReactMarkdown
@@ -613,7 +936,7 @@ function MessageContentInner({
       {youtubeIds.map((id) => (
         <div
           key={id}
-          className="mt-2 max-w-[400px] rounded-md overflow-hidden border border-zinc-700/50 aspect-video bg-zinc-900/50"
+          className="mt-1 max-w-[400px] rounded-md overflow-hidden border border-zinc-700/50 aspect-video bg-zinc-900/50"
         >
           <iframe
             width="100%"
@@ -631,7 +954,7 @@ function MessageContentInner({
       {imageUrls.map((url) => (
         <div
           key={url}
-          className="mt-2 max-w-md bg-zinc-900/50 rounded-md min-h-[100px] flex items-center justify-center"
+          className="mt-1 max-w-md bg-zinc-900/50 rounded-md min-h-[100px] flex items-center justify-center"
         >
           <img
             src={url}
@@ -652,7 +975,11 @@ function MessageContentInner({
 
 const MessageContent = React.memo(
   MessageContentInner,
-  (prev, next) => prev.content === next.content && prev.serverId === next.serverId
+  (prev, next) =>
+    prev.content === next.content &&
+    prev.serverId === next.serverId &&
+    prev.isEdited === next.isEdited &&
+    prev.editedLabel === next.editedLabel
 );
 
 export default MessageContent;

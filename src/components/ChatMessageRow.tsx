@@ -22,6 +22,7 @@ import { Tooltip } from './ui/Tooltip';
 import VoicePlayer from './VoicePlayer';
 import PollDisplay from './PollDisplay';
 import MessageContent from './MessageContent';
+import InlineMessageEditor from './InlineMessageEditor';
 import {
   detectPreviewableKind,
   downloadFile,
@@ -77,7 +78,7 @@ export interface ChatMessageRowProps {
   onReply: (msg: any) => void;
   onPin: (msgId: string, isPinned: boolean) => void;
   onEditStart: (msg: any) => void;
-  onEditChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
+  onEditChange: (value: string) => void;
   onEditSave: (msgId: string) => void;
   onEditCancel: () => void;
   onReport: (msg: any) => void;
@@ -322,33 +323,28 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               )}
 
               {isEditing ? (
-                <div className="mt-1">
-                  <textarea
-                    ref={editInputRef}
-                    value={editContent}
-                    onChange={onEditChange}
-                    className="w-full bg-zinc-900 text-zinc-100 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none max-h-[300px] overflow-y-auto leading-snug"
-                    maxLength={2000}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        onEditSave(msg.id);
-                      }
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onEditCancel();
-                      }
-                    }}
-                  />
-                  <div className="text-xs text-zinc-400 mt-1">{t('chatArea.editInstructions')}</div>
-                </div>
+                <InlineMessageEditor
+                  messageId={msg.id}
+                  value={editContent}
+                  inputRef={editInputRef}
+                  usersMap={usersMap}
+                  serverId={selectedServerId}
+                  isDM={false}
+                  onChange={onEditChange}
+                  onSave={onEditSave}
+                  onCancel={onEditCancel}
+                />
               ) : (
                 <>
                   {msg.content && (
-                    <div className="text-zinc-300 break-words whitespace-pre-wrap">
-                      <MessageContent content={msg.content} usersMap={usersMap} serverId={selectedServerId} />
-                      {msg.is_edited && <span className="text-[10px] text-zinc-500 ml-2">{t('chatArea.edited')}</span>}
+                    <div className="text-zinc-300 break-words">
+                      <MessageContent
+                        content={msg.content}
+                        usersMap={usersMap}
+                        serverId={selectedServerId}
+                        isEdited={!!msg.is_edited}
+                        editedLabel={t('chatArea.edited')}
+                      />
                     </div>
                   )}
 
