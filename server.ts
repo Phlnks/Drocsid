@@ -873,48 +873,31 @@ async function startServer() {
 
       let totalSize = 0;
       let totalFiles = 0;
-      const buckets = ["avatars", "chat-attachments", "server-icons", "server-sounds"];
+      const buckets = ["avatars", "chat-attachments", "server-icons"];
       const stats: Record<string, { size: number; count: number }> = {};
 
-      async function listAllBucketFiles(bucket: string, folder = ""): Promise<any[]> {
-        let results: any[] = [];
-        let offset = 0;
-        const limit = 100;
-        while (true) {
-          const { data, error } = await supabaseAdmin.storage.from(bucket).list(folder, {
-            limit,
-            offset,
-            sortBy: { column: "name", order: "asc" },
-          });
-          if (error || !data || data.length === 0) break;
-          for (const item of data) {
-            const itemPath = folder ? `${folder}/${item.name}` : item.name;
-            if (!item.id || (item as any).id === null || (item as any).metadata === null) {
-              const subItems = await listAllBucketFiles(bucket, itemPath);
-              results.push(...subItems);
-            } else {
-              results.push(item);
-            }
-          }
-          if (data.length < limit) break;
-          offset += limit;
-        }
-        return results;
-      }
-
       for (const bucket of buckets) {
+        const { data, error } = await supabaseAdmin.storage.from(bucket).list("", {
+          limit: 1000,
+          offset: 0,
+          sortBy: { column: "name", order: "asc" },
+        });
+
+        if (error) {
+          stats[bucket] = { size: 0, count: 0 };
+          continue;
+        }
+
         let bucketSize = 0;
         let bucketFiles = 0;
-        try {
-          const allFiles = await listAllBucketFiles(bucket, "");
-          for (const file of allFiles) {
-            const size = file.metadata?.size || file.size || 0;
-            bucketSize += size;
+
+        for (const file of data || []) {
+          if ((file as any).id) {
+            bucketSize += (file as any).metadata?.size || 0;
             bucketFiles += 1;
           }
-        } catch (e) {
-          console.error(`[AdminStorage] Error listing bucket ${bucket}:`, e);
         }
+
         stats[bucket] = { size: bucketSize, count: bucketFiles };
         totalSize += bucketSize;
         totalFiles += bucketFiles;

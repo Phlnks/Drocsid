@@ -7,13 +7,6 @@
 - **💬 Real-Time Messaging**: Instant chat with Markdown support, syntax highlighting, emojis, GIFs, and file sharing.
 - **🔊 Voice Channels & Video**: Connect instantly via voice and video with your friends, powered by LiveKit WebRTC.
 - **🖥️ Screen Sharing**: Share your screen or a specific window directly in voice channels or DMs.
-- **🖼️ Advanced Media Viewer**: Image carousel with keyboard navigation, zoom (mouse wheel / double-click 100% actual size), drag-to-pan, copy image to clipboard, and direct download.
-- **👁️ Spoiler Previews**: Blur attachments and images with a spoiler tag option before sending.
-- **⚡ Slash Commands**: Quick autocomplete commands (`/sondage`, `/spoiler`, `/shrug`, `/statut`, `/clear`) directly in the message input.
-- **👤 Quick Profile Popover**: Fast user card popover on click with quick messaging, roles/badges, and status preview.
-- **🎨 Custom Themes & Saved Slots**: Generate custom themes on the fly and save up to 3 custom theme slots.
-- **📐 Comfortable / Compact Display Mode**: Adjustable text sizing (14/15/16px) and density settings.
-- **🔍 Clean Search & Pinned Messages**: Clean message snippets with keyword highlighting in search results and pins.
 - **🛡️ Granular Permissions**:
     - **Private Channels**: Make any channel invisible to everyone except specific roles.
     - **Read-Only Channels**: Create announcement-only channels where only specific roles can write.
@@ -23,6 +16,7 @@
 - **🛡️ Role Hierarchy**: Advanced role system with priority ordering. A member with a lower-ranked role cannot perform administrative actions on a higher-ranked member.
 - **🔗 Invite System**: Generate unique invitation codes to grow your community.
 - **🔔 Smart Notifications**: Web Push Notifications, desktop notifications, and sound alerts.
+- **🎨 Custom Themes**: Multiple themes (Dark, Indigo, Nature, Matrix, etc.) to adapt the application to your preferences.
 - **📱 Cross-Platform**: Works in your browser, and includes support for **Electron** (Desktop) and **Capacitor** (Android).
 - **📝 Personal Notes**: A dedicated space in your DMs to keep track of your own thoughts.
 

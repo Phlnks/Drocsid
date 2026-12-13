@@ -354,20 +354,6 @@ export default function MessageInput({
   }, [channelId, pendingVoice?.id, pendingVoice?.duration]);
 
   useEffect(() => {
-    return () => {
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
-        try {
-          mediaRecorder.stream.getTracks().forEach((t) => t.stop());
-          mediaRecorder.stop();
-        } catch {}
-      }
-      if (recordingIntervalRef.current) {
-        clearInterval(recordingIntervalRef.current);
-      }
-    };
-  }, [mediaRecorder]);
-
-  useEffect(() => {
     const el = voicePreviewAudioRef.current;
     if (!el) return;
     const speakerId = voiceSettings?.selectedSpeakerId || "";
