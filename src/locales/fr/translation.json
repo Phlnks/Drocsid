@@ -162,7 +162,11 @@
     "filterReactions": "Réactions",
     "clearRead": "Effacer les lues",
     "clearReadTitle": "Supprimer toutes les notifications déjà lues",
-    "newNotification": "Nouvelle notification"
+    "newNotification": "Nouvelle notification",
+    "levelTitle": "Notifications",
+    "levelAll": "Tous les messages",
+    "levelMentions": "@Mentions uniquement",
+    "levelMuted": "Muet"
   },
   "settings": {
     "title": "Paramètres utilisateur",
@@ -413,7 +417,13 @@
     "deleteConfirmDesc": "Voulez-vous vraiment supprimer ce message ? Cette action est irréversible.",
     "attachmentPreviewCount_one": "{{count}} pièce jointe",
     "attachmentPreviewCount_other": "{{count}} pièces jointes",
-    "deleteShiftTip": "Astuce : maintenez Maj (Shift) + Clic sur Supprimer pour supprimer instantanément sans confirmation."
+    "deleteShiftTip": "Astuce : maintenez Maj (Shift) + Clic sur Supprimer pour supprimer instantanément sans confirmation.",
+    "noChannelSelectedTitle": "Prêt à discuter ?",
+    "noChannelsYetTitle": "Aucun salon disponible",
+    "noChannelSelectedDesc": "Sélectionnez un salon dans la barre latérale ou rejoignez la conversation en un clic.",
+    "noChannelsCreateDesc": "Ce serveur ne contient pas encore de salon visible. Créez-en un pour lancer les discussions.",
+    "noChannelsYetDesc": "Aucun salon n'est encore accessible sur ce serveur pour le moment.",
+    "openChannel": "Ouvrir #{{channel}}"
   },
   "modals": {
     "addServer": {
@@ -795,7 +805,28 @@
     "serverEmoji": "Emoji du serveur",
     "formatBold": "Gras (Ctrl+B)",
     "formatCode": "Code (Ctrl+E)",
-    "formatSpoiler": "Spoiler ||...|| (Ctrl+Maj+S)"
+    "formatSpoiler": "Spoiler ||...|| (Ctrl+Maj+S)",
+    "placeholder": "Message...",
+    "pollAttachment": "Sondage",
+    "voiceAttachment": "Message vocal",
+    "imageAttachment": "Image",
+    "channelTypeVoice": "Vocal",
+    "channelTypeText": "Texte",
+    "boldLabel": "Gras",
+    "codeLabel": "Code",
+    "spoilerLabel": "Spoiler",
+    "jumpToReplied": "Aller au message cité",
+    "replyingToPrefix": "En réponse à @{{username}}",
+    "cancelReply": "Annuler la réponse",
+    "recordingInProgress": "Enregistrement en cours...",
+    "pauseVoice": "Pause",
+    "listenVoice": "Écouter",
+    "seekVoice": "Cliquer pour avancer/reculer",
+    "replyPlaceholder": "Répondre à @{{username}}...",
+    "recordVoice": "Enregistrer un message vocal",
+    "stopRecording": "Arrêter pour pré-écouter",
+    "addGif": "Ajouter un GIF",
+    "addEmoji": "Ajouter un emoji"
   },
   "app": {
     "loading": "Chargement...",
@@ -811,7 +842,9 @@
       "friends": "Amis",
       "savedMessages": "Mes notes",
       "pinned": "ÉPINGLÉS",
-      "members": "Membres"
+      "members": "Membres",
+      "servers": "Serveurs",
+      "settings": "Paramètres"
     },
     "serverList": {
       "invalidInvite": "Invitation invalide ou expirée.",
@@ -1047,7 +1080,11 @@
     "download": "Télécharger",
     "copyImage": "Copier l'image",
     "copied": "Image copiée !",
-    "close": "Fermer"
+    "close": "Fermer",
+    "zoomOut": "Dézoomer (-)",
+    "zoomIn": "Zoomer (+)",
+    "resetZoom": "Réinitialiser le zoom (100%)",
+    "actualSizeHint": "Double-clic : taille réelle / ajustée"
   },
   "quickSwitcher": {
     "placeholder": "Où veux-tu aller ? (#salon, @utilisateur, *serveur)",

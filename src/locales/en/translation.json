@@ -162,7 +162,11 @@
     "filterReactions": "Reactions",
     "clearRead": "Clear read",
     "clearReadTitle": "Delete all read notifications",
-    "newNotification": "New notification"
+    "newNotification": "New notification",
+    "levelTitle": "Notifications",
+    "levelAll": "All messages",
+    "levelMentions": "@Mentions only",
+    "levelMuted": "Muted"
   },
   "settings": {
     "title": "User Settings",
@@ -413,7 +417,13 @@
     "deleteConfirmDesc": "Are you sure you want to delete this message? This action cannot be undone.",
     "attachmentPreviewCount_one": "{{count}} attachment",
     "attachmentPreviewCount_other": "{{count}} attachments",
-    "deleteShiftTip": "Tip: Hold Shift + Click Delete to delete immediately without confirmation."
+    "deleteShiftTip": "Tip: Hold Shift + Click Delete to delete immediately without confirmation.",
+    "noChannelSelectedTitle": "Ready to chat?",
+    "noChannelsYetTitle": "No channels available",
+    "noChannelSelectedDesc": "Select a channel from the sidebar or jump into the conversation in one click.",
+    "noChannelsCreateDesc": "This server does not have any visible channels yet. Create one to start the conversation.",
+    "noChannelsYetDesc": "No channels are accessible on this server right now.",
+    "openChannel": "Open #{{channel}}"
   },
   "modals": {
     "addServer": {
@@ -795,7 +805,28 @@
     "serverEmoji": "Server emoji",
     "formatBold": "Bold (Ctrl+B)",
     "formatCode": "Code (Ctrl+E)",
-    "formatSpoiler": "Spoiler ||...|| (Ctrl+Shift+S)"
+    "formatSpoiler": "Spoiler ||...|| (Ctrl+Shift+S)",
+    "placeholder": "Message...",
+    "pollAttachment": "Poll",
+    "voiceAttachment": "Voice message",
+    "imageAttachment": "Image",
+    "channelTypeVoice": "Voice",
+    "channelTypeText": "Text",
+    "boldLabel": "Bold",
+    "codeLabel": "Code",
+    "spoilerLabel": "Spoiler",
+    "jumpToReplied": "Jump to quoted message",
+    "replyingToPrefix": "Replying to @{{username}}",
+    "cancelReply": "Cancel reply",
+    "recordingInProgress": "Recording...",
+    "pauseVoice": "Pause",
+    "listenVoice": "Listen",
+    "seekVoice": "Click to seek",
+    "replyPlaceholder": "Reply to @{{username}}...",
+    "recordVoice": "Record voice message",
+    "stopRecording": "Stop to preview",
+    "addGif": "Add a GIF",
+    "addEmoji": "Add an emoji"
   },
   "app": {
     "loading": "Loading...",
@@ -811,7 +842,9 @@
       "friends": "Friends",
       "savedMessages": "My Notes",
       "pinned": "PINNED",
-      "members": "Members"
+      "members": "Members",
+      "servers": "Servers",
+      "settings": "Settings"
     },
     "serverList": {
       "invalidInvite": "Invalid or expired invite.",
@@ -1047,7 +1080,11 @@
     "download": "Download",
     "copyImage": "Copy Image",
     "copied": "Image copied!",
-    "close": "Close"
+    "close": "Close",
+    "zoomOut": "Zoom out (-)",
+    "zoomIn": "Zoom in (+)",
+    "resetZoom": "Reset zoom (100%)",
+    "actualSizeHint": "Double-click: actual size / fit"
   },
   "quickSwitcher": {
     "placeholder": "Where would you like to go? (#channel, @user, *server)",

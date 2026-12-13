@@ -1,9 +1,7 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { X, ChevronLeft, ChevronRight, Download, Copy, Check } from 'lucide-react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { X, ChevronLeft, ChevronRight, Download, Copy, Check, ZoomIn, ZoomOut } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
-import { getFreshAccessToken } from '../../supabase';
-import { useInstanceStore } from '../../store/instanceStore';
 import { downloadFile } from '../../lib/downloadFile';
 
 interface ImageInfo {
@@ -17,6 +15,9 @@ interface ImageModalProps {
   initialIndex: number;
   onClose: () => void;
 }
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 5;
 
 async function convertBlobToPng(blob: Blob): Promise<Blob> {
   return new Promise((resolve) => {
@@ -47,7 +48,171 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [copied, setCopied] = useState(false);
 
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const didDragRef = useRef(false);
+
+  zoomRef.current = zoom;
+  panRef.current = pan;
+
   const currentImage = images[currentIndex];
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setIsDragging(false);
+    setNaturalSize(null);
+    dragStartRef.current = null;
+    didDragRef.current = false;
+  }, [currentIndex]);
+
+  const clampPan = useCallback((x: number, y: number, targetZoom: number) => {
+    if (targetZoom <= 1.001) return { x: 0, y: 0 };
+    const stageEl = stageRef.current;
+    const imgEl = imgRef.current;
+    if (!stageEl || !imgEl) return { x, y };
+
+    const scaledW = imgEl.offsetWidth * targetZoom;
+    const scaledH = imgEl.offsetHeight * targetZoom;
+    const maxX = Math.max(0, (scaledW - stageEl.clientWidth) / 2 + (scaledW > stageEl.clientWidth ? 24 : 0));
+    const maxY = Math.max(0, (scaledH - stageEl.clientHeight) / 2 + (scaledH > stageEl.clientHeight ? 48 : 0));
+
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  }, []);
+
+  const applyZoom = useCallback((nextZoomRaw: number, focalPoint?: { clientX: number; clientY: number }) => {
+    const prevZoom = zoomRef.current;
+    const prevPan = panRef.current;
+    const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(nextZoomRaw.toFixed(3))));
+
+    if (clampedZoom <= 1.01) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+
+    let nextPanX = prevPan.x;
+    let nextPanY = prevPan.y;
+
+    if (focalPoint && stageRef.current) {
+      const rect = stageRef.current.getBoundingClientRect();
+      const cx = focalPoint.clientX - (rect.left + rect.width / 2);
+      const cy = focalPoint.clientY - (rect.top + rect.height / 2);
+      const ratio = clampedZoom / prevZoom;
+      nextPanX = cx - (cx - prevPan.x) * ratio;
+      nextPanY = cy - (cy - prevPan.y) * ratio;
+    } else {
+      const ratio = clampedZoom / prevZoom;
+      nextPanX = prevPan.x * ratio;
+      nextPanY = prevPan.y * ratio;
+    }
+
+    setZoom(clampedZoom);
+    setPan(clampPan(nextPanX, nextPanY, clampedZoom));
+  }, [clampPan]);
+
+  const resetZoom = useCallback((e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  const handleZoomIn = useCallback((e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    applyZoom(zoomRef.current * 1.35);
+  }, [applyZoom]);
+
+  const handleZoomOut = useCallback((e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    applyZoom(zoomRef.current / 1.35);
+  }, [applyZoom]);
+
+  const getActualSizeZoom = useCallback(() => {
+    if (naturalSize && imgRef.current && imgRef.current.offsetWidth > 0) {
+      const ratio = naturalSize.width / imgRef.current.offsetWidth;
+      if (ratio > 1.15) {
+        return Math.min(MAX_ZOOM, Math.max(1.25, ratio));
+      }
+    }
+    return 2.25;
+  }, [naturalSize]);
+
+  const handleToggleActualSize = useCallback((e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (zoomRef.current > 1.05) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    } else {
+      const target = getActualSizeZoom();
+      applyZoom(target, e ? { clientX: e.clientX, clientY: e.clientY } : undefined);
+    }
+  }, [applyZoom, getActualSizeZoom]);
+
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = Math.exp(-e.deltaY * 0.002);
+      const nextZoom = zoomRef.current * factor;
+      applyZoom(nextZoom, { clientX: e.clientX, clientY: e.clientY });
+    };
+
+    stageEl.addEventListener('wheel', handleWheel, { passive: false });
+    return () => stageEl.removeEventListener('wheel', handleWheel);
+  }, [applyZoom, currentIndex]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
+    if (e.button !== 0) return;
+    if (zoomRef.current <= 1.01) return;
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
+    didDragRef.current = false;
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: panRef.current.x,
+      panY: panRef.current.y,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLImageElement>) => {
+    if (!dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      didDragRef.current = true;
+    }
+    setPan(clampPan(dragStartRef.current.panX + dx, dragStartRef.current.panY + dy, zoomRef.current));
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLImageElement>) => {
+    if (!dragStartRef.current) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStartRef.current = null;
+    setIsDragging(false);
+    setTimeout(() => {
+      didDragRef.current = false;
+    }, 0);
+  };
 
   const handlePrev = useCallback((e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -121,11 +286,21 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
         handleNext();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
         handleCopyImage();
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        applyZoom(zoomRef.current * 1.25);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        applyZoom(zoomRef.current / 1.25);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handlePrev, handleNext, handleCopyImage]);
+  }, [handlePrev, handleNext, handleCopyImage, applyZoom]);
 
   const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -137,48 +312,94 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
 
   if (!currentImage) return null;
 
+  const zoomPercent = Math.round(zoom * 100);
+
   return (
-    <div 
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-black/90 backdrop-blur-md p-4"
-      onClick={onClose}
+    <div
+      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-black/90 backdrop-blur-md p-4 overflow-hidden select-none"
+      onClick={() => {
+        if (didDragRef.current) return;
+        onClose();
+      }}
     >
-      <div className="absolute top-0 left-0 right-0 p-4 flex justify-between items-center bg-gradient-to-b from-black/60 to-transparent z-10">
-        <div className="text-zinc-200 text-sm font-medium truncate max-w-[60%]">
+      <div
+        className="absolute top-0 left-0 right-0 p-4 flex justify-between items-center gap-3 bg-gradient-to-b from-black/75 via-black/40 to-transparent z-30"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="text-zinc-200 text-sm font-medium truncate min-w-0 flex-1">
           {currentImage.name || 'Image'}
           <span className="ml-3 text-zinc-400 font-normal">({currentIndex + 1} / {images.length})</span>
         </div>
-        <div className="flex items-center gap-2 sm:gap-3">
+
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Zoom Controls */}
+          <div className="flex items-center bg-zinc-800/85 border border-white/10 rounded-lg p-0.5 shadow-sm">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              disabled={zoom <= 1.01}
+              className="p-1.5 text-zinc-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none hover:bg-zinc-700/80 rounded-md transition-colors cursor-pointer"
+              title={t('imageModal.zoomOut', 'Dézoomer (-)')}
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => (zoom > 1.05 ? resetZoom(e) : handleToggleActualSize(e))}
+              className="px-2 py-1 text-xs font-mono font-semibold text-zinc-200 hover:text-white hover:bg-zinc-700/80 rounded-md transition-colors min-w-[52px] text-center cursor-pointer"
+              title={
+                zoom > 1.05
+                  ? t('imageModal.resetZoom', 'Réinitialiser le zoom (100%)')
+                  : t('imageModal.actualSizeHint', 'Double-clic : taille réelle / ajustée')
+              }
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              disabled={zoom >= MAX_ZOOM}
+              className="p-1.5 text-zinc-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none hover:bg-zinc-700/80 rounded-md transition-colors cursor-pointer"
+              title={t('imageModal.zoomIn', 'Zoomer (+)')}
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+          </div>
+
           <button
+            type="button"
             onClick={handleCopyImage}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-              copied 
-                ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/50' 
+              copied
+                ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/50'
                 : 'text-zinc-300 hover:text-white bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/10'
             }`}
-            title={copied ? t('imageModal.copied', 'Image copiée !') : t('imageModal.copyImage', 'Copier l\'image (Ctrl+C)')}
+            title={copied ? t('imageModal.copied', 'Image copiée !') : t('imageModal.copyImage', "Copier l'image (Ctrl+C)")}
           >
             {copied ? (
               <>
                 <Check className="w-4 h-4 text-emerald-400" />
-                <span>{t('imageModal.copied', 'Image copiée !')}</span>
+                <span className="hidden sm:inline">{t('imageModal.copied', 'Image copiée !')}</span>
               </>
             ) : (
               <>
                 <Copy className="w-4 h-4" />
-                <span>{t('imageModal.copyImage', 'Copier l\'image')}</span>
+                <span className="hidden sm:inline">{t('imageModal.copyImage', "Copier l'image")}</span>
               </>
             )}
           </button>
 
           <button
+            type="button"
             onClick={handleDownload}
             className="p-2 text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/80 border border-white/10 rounded-lg transition-colors cursor-pointer"
             title={t('imageModal.download', 'Télécharger')}
           >
             <Download className="w-4 h-4" />
           </button>
-          
-          <button 
+
+          <button
+            type="button"
             className="p-2 text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-700/80 border border-white/10 rounded-lg transition-colors cursor-pointer ml-1"
             onClick={onClose}
             title={t('imageModal.close', 'Fermer')}
@@ -188,9 +409,13 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
         </div>
       </div>
 
-      <div className="relative w-full h-full flex items-center justify-center">
+      <div
+        ref={stageRef}
+        className="relative w-full h-full flex items-center justify-center overflow-hidden"
+      >
         {currentIndex > 0 && (
           <button
+            type="button"
             onClick={handlePrev}
             className="absolute left-4 p-3 text-white bg-white/10 hover:bg-white/20 rounded-full transition-all z-20 backdrop-blur-sm cursor-pointer"
           >
@@ -198,20 +423,45 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
           </button>
         )}
 
-        <img 
-          src={currentImage.url} 
-          alt="Preview" 
-          className="max-w-full max-h-full object-contain shadow-2xl select-none cursor-pointer"
+        <img
+          ref={imgRef}
+          src={currentImage.url}
+          alt={currentImage.name || 'Preview'}
+          draggable={false}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth && img.naturalHeight) {
+              setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+            }
+          }}
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transition: isDragging ? 'none' : 'transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+            touchAction: 'none',
+          }}
+          className={`max-w-full max-h-full object-contain shadow-2xl select-none origin-center ${
+            zoom > 1.01
+              ? isDragging
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : 'cursor-zoom-in'
+          }`}
           onClick={(e) => e.stopPropagation()}
+          onDoubleClick={handleToggleActualSize}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           onContextMenu={(e) => {
             e.stopPropagation();
             handleCopyImage(e);
           }}
-          title={t('imageModal.copyImage', 'Clic droit ou bouton pour copier l\'image')}
+          title={t('imageModal.actualSizeHint', 'Double-clic : taille réelle / ajustée')}
         />
 
         {currentIndex < images.length - 1 && (
           <button
+            type="button"
             onClick={handleNext}
             className="absolute right-4 p-3 text-white bg-white/10 hover:bg-white/20 rounded-full transition-all z-20 backdrop-blur-sm cursor-pointer"
           >
@@ -220,18 +470,22 @@ export default function ImageModal({ images, initialIndex, onClose }: ImageModal
         )}
       </div>
 
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 overflow-x-auto max-w-[90%] p-2 no-scrollbar">
-        {images.length > 1 && images.map((img, idx) => (
-          <div
-            key={img.messageId + idx}
-            onClick={(e) => { e.stopPropagation(); setCurrentIndex(idx); }}
-            className={`w-12 h-12 rounded cursor-pointer border-2 transition-all shrink-0 ${idx === currentIndex ? 'border-indigo-500 scale-110 shadow-lg shadow-indigo-500/20' : 'border-transparent opacity-50 hover:opacity-100 hover:border-zinc-500'}`}
-          >
-            <img src={img.url} className="w-full h-full object-cover rounded" />
-          </div>
-        ))}
-      </div>
+      {images.length > 1 && (
+        <div
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 overflow-x-auto max-w-[90%] p-2 no-scrollbar z-30"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {images.map((img, idx) => (
+            <div
+              key={img.messageId + idx}
+              onClick={(e) => { e.stopPropagation(); setCurrentIndex(idx); }}
+              className={`w-12 h-12 rounded cursor-pointer border-2 transition-all shrink-0 ${idx === currentIndex ? 'border-indigo-500 scale-110 shadow-lg shadow-indigo-500/20' : 'border-transparent opacity-50 hover:opacity-100 hover:border-zinc-500'}`}
+            >
+              <img src={img.url} className="w-full h-full object-cover rounded" />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
-

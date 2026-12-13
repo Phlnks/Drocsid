@@ -60,6 +60,46 @@ interface NotificationSettings {
   notifyMentions: boolean;
 }
 
+export type NotificationLevel = 'all' | 'mentions' | 'muted';
+
+export function resolveServerNotifLevel(
+  serverId: string | null | undefined,
+  serverNotifPrefs: Record<string, NotificationLevel>,
+  mutedServers: string[]
+): NotificationLevel {
+  if (!serverId) return 'all';
+  const pref = serverNotifPrefs[serverId];
+  if (pref === 'all' || pref === 'mentions' || pref === 'muted') return pref;
+  if (mutedServers.includes(serverId)) return 'muted';
+  return 'all';
+}
+
+export function resolveChannelNotifLevel(
+  channelId: string | null | undefined,
+  serverId: string | null | undefined,
+  channelNotifPrefs: Record<string, NotificationLevel>,
+  serverNotifPrefs: Record<string, NotificationLevel>,
+  mutedServers: string[]
+): NotificationLevel {
+  if (channelId) {
+    const chPref = channelNotifPrefs[channelId];
+    if (chPref === 'all' || chPref === 'mentions' || chPref === 'muted') {
+      return chPref;
+    }
+  }
+  return resolveServerNotifLevel(serverId, serverNotifPrefs, mutedServers);
+}
+
+function loadInitialServerNotifPrefs(): Record<string, NotificationLevel> {
+  const stored = safeParse<Record<string, NotificationLevel>>('drocsid-server-notif-prefs', {});
+  const legacyMuted = safeParse<string[]>('drocsid-muted-servers', []);
+  const next: Record<string, NotificationLevel> = { ...stored };
+  for (const sid of legacyMuted) {
+    if (!next[sid]) next[sid] = 'muted';
+  }
+  return next;
+}
+
 interface Keybinds {
   mute: string;
   deafen: string;
@@ -173,6 +213,8 @@ interface AppState {
   notificationSettings: NotificationSettings;
   mutedServers: string[];
   mutedDms: string[];
+  serverNotifPrefs: Record<string, NotificationLevel>;
+  channelNotifPrefs: Record<string, NotificationLevel>;
   keybinds: Keybinds;
   isScreenSharing: boolean;
   screenShareQuality: ScreenShareQuality | null;
@@ -251,6 +293,8 @@ interface AppState {
   setIsVoiceVolumeMuted: (muted: boolean) => void;
   setServerSettingsModal: (config: Partial<AppState['serverSettingsModal']>) => void;
   toggleMuteServer: (serverId: string) => void;
+  setServerNotifPref: (serverId: string, level: NotificationLevel) => void;
+  setChannelNotifPref: (channelId: string, level: NotificationLevel) => void;
   toggleMuteDm: (dmId: string) => void;
   setKeybinds: (keybinds: Partial<Keybinds>) => void;
   setIsScreenSharing: (isSharing: boolean) => void;
@@ -325,6 +369,8 @@ export const useAppStore = create<AppState>((set) => ({
   notificationSettings: safeParse('drocsid-notification-settings', { desktop: true, sounds: true, everyone: true, notifyChatMessages: true, notifyDms: true, notifyMentions: true }),
   mutedServers: safeParse('drocsid-muted-servers', []),
   mutedDms: safeParse('drocsid-muted-dms', []),
+  serverNotifPrefs: loadInitialServerNotifPrefs(),
+  channelNotifPrefs: safeParse('drocsid-channel-notif-prefs', {}),
   isScreenSharing: false,
   screenShareQuality: null,
   localScreenShareStream: null,
@@ -466,12 +512,34 @@ export const useAppStore = create<AppState>((set) => ({
     serverSettingsModal: { ...state.serverSettingsModal, ...config }
   })),
   toggleMuteServer: (serverId) => set((state) => {
-    const isMuted = state.mutedServers.includes(serverId);
-    const newMuted = isMuted 
-      ? state.mutedServers.filter(id => id !== serverId)
-      : [...state.mutedServers, serverId];
+    const currentLevel = resolveServerNotifLevel(serverId, state.serverNotifPrefs, state.mutedServers);
+    const nextLevel: NotificationLevel = currentLevel === 'muted' ? 'all' : 'muted';
+    const nextPrefs = { ...state.serverNotifPrefs, [serverId]: nextLevel };
+    const newMuted = nextLevel === 'muted'
+      ? Array.from(new Set([...state.mutedServers, serverId]))
+      : state.mutedServers.filter(id => id !== serverId);
     localStorage.setItem('drocsid-muted-servers', JSON.stringify(newMuted));
-    return { mutedServers: newMuted };
+    localStorage.setItem('drocsid-server-notif-prefs', JSON.stringify(nextPrefs));
+    return { mutedServers: newMuted, serverNotifPrefs: nextPrefs };
+  }),
+  setServerNotifPref: (serverId, level) => set((state) => {
+    const nextPrefs = { ...state.serverNotifPrefs };
+    if (level === 'all') {
+      delete nextPrefs[serverId];
+    } else {
+      nextPrefs[serverId] = level;
+    }
+    const newMuted = level === 'muted'
+      ? Array.from(new Set([...state.mutedServers, serverId]))
+      : state.mutedServers.filter(id => id !== serverId);
+    localStorage.setItem('drocsid-muted-servers', JSON.stringify(newMuted));
+    localStorage.setItem('drocsid-server-notif-prefs', JSON.stringify(nextPrefs));
+    return { serverNotifPrefs: nextPrefs, mutedServers: newMuted };
+  }),
+  setChannelNotifPref: (channelId, level) => set((state) => {
+    const nextPrefs = { ...state.channelNotifPrefs, [channelId]: level };
+    localStorage.setItem('drocsid-channel-notif-prefs', JSON.stringify(nextPrefs));
+    return { channelNotifPrefs: nextPrefs };
   }),
   toggleMuteDm: (dmId) => set((state) => {
     const isMuted = state.mutedDms.includes(dmId);

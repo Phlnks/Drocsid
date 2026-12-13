@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
-import { useAppStore } from '../store/appStore';
+import { useAppStore, resolveChannelNotifLevel } from '../store/appStore';
 import { playMessageSound } from '../lib/sounds';
 
 export default function NotificationManager() {
@@ -61,6 +61,8 @@ export default function NotificationManager() {
             notificationSettings,
             mutedServers,
             mutedDms,
+            serverNotifPrefs,
+            channelNotifPrefs,
           } = useAppStore.getState();
 
           let nData = n.data;
@@ -70,14 +72,31 @@ export default function NotificationManager() {
             } catch {}
           }
 
-          // Don't notify if server is muted
           const serverId = nData?.server_id || n.server_id;
           const channelId = nData?.channel_id || n.channel_id;
-          if (serverId && mutedServers.includes(serverId)) return;
+          const isDmType = n.type === 'dm' || (n.type === 'reply' && nData?.is_dm);
+
+          // Apply 3-level server/channel notification preferences
+          if (!isDmType && (serverId || channelId)) {
+            const effectiveLevel = resolveChannelNotifLevel(
+              channelId,
+              serverId,
+              channelNotifPrefs,
+              serverNotifPrefs,
+              mutedServers
+            );
+            if (effectiveLevel === 'muted') return;
+            if (
+              effectiveLevel === 'mentions' &&
+              n.type !== 'mention' &&
+              n.type !== 'reply'
+            ) {
+              return;
+            }
+          }
 
           // Apply notification preferences
           if (n.type === 'mention' && !notificationSettings.notifyMentions) return;
-          const isDmType = n.type === 'dm' || (n.type === 'reply' && nData?.is_dm);
           if (isDmType && !notificationSettings.notifyDms) return;
 
           // For DMs, check if it's muted or currently being viewed
@@ -163,8 +182,15 @@ export default function NotificationManager() {
             return;
           }
 
-          // Ignore muted servers and currently focused channel
-          if (message.server_id && state.mutedServers.includes(message.server_id)) return;
+          // Ignore servers/channels not set to 'all' notifications and currently focused channel
+          const effectiveLevel = resolveChannelNotifLevel(
+            message.channel_id,
+            message.server_id,
+            state.channelNotifPrefs,
+            state.serverNotifPrefs,
+            state.mutedServers
+          );
+          if (effectiveLevel !== 'all') return;
           if (state.selectedChannelId === message.channel_id && document.hasFocus()) return;
 
           // Resolve author name from in-memory globalProfiles first to avoid redundant DB queries

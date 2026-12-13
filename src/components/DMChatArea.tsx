@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
-import { User, UserPlus, Users, ArrowDown, ArrowLeft, Check, Pin, Bell } from 'lucide-react';
+import { User, UserPlus, Users, ArrowDown, ArrowLeft, Check, CheckCheck, Pin, Bell } from 'lucide-react';
 import { format, isToday, isYesterday } from 'date-fns';
 import { fr, enUS, es } from 'date-fns/locale';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
@@ -1305,6 +1305,15 @@ export default function DMChatArea() {
   }, []);
 
   const unknownUserLabel = t('chatArea.unknownUser');
+  const handleStartReply = useCallback((msg: any) => {
+    if (!msg) return;
+    const u = usersMapRef.current[msg.author_id];
+    setReplyingTo({
+      ...msg,
+      author_name: u?.username || msg.author_name || unknownUserLabel,
+      author_avatar: u?.avatar_url || msg.author_avatar,
+    });
+  }, [unknownUserLabel]);
   const getReactionTooltip = useCallback((userIds: string[]) => {
     return userIds.map((uid) => usersMapRef.current[uid]?.username || unknownUserLabel).join(', ');
   }, [unknownUserLabel]);
@@ -1482,9 +1491,9 @@ export default function DMChatArea() {
                 <button
                   type="button"
                   onClick={() => updateLastRead()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white font-semibold transition-colors shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white/20 hover:bg-white/30 border border-white/20 text-white font-semibold transition-colors shrink-0 whitespace-nowrap shadow-sm"
                 >
-                  <Check className="w-3.5 h-3.5" />
+                  <CheckCheck className="w-3.5 h-3.5" />
                   <span>{t('chatArea.markChannelAsRead', 'Marquer comme lu')}</span>
                 </button>
               </div>
@@ -1613,7 +1622,7 @@ export default function DMChatArea() {
                   onOpenFullEmojiPicker={handleOpenFullEmojiPicker}
                   onCloseEmojiPickers={handleCloseEmojiPickers}
                   onReaction={handleReaction}
-                  onReply={setReplyingTo}
+                  onReply={handleStartReply}
                   onPin={handlePin}
                   onEditStart={handleEditStart}
                   onEditChange={handleEditContentChange}
@@ -1650,27 +1659,30 @@ export default function DMChatArea() {
             </motion.button>
           )}
         </AnimatePresence>
-        {typingUsers.length > 0 && (
-          <div className="h-6 px-4 flex items-center gap-2 text-xs text-zinc-300 bg-zinc-800 shrink-0">
-            <span className="flex gap-1" aria-hidden="true">
-              <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-              <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-              <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-            </span>
-            <span className="font-medium">
-              <span className="text-white">{typingUsers.map(u => usersMap[u.id]?.username || u.username).join(', ')}</span>
-              <span className="text-zinc-400 font-normal ml-1">
-                {typingUsers.length === 1 ? t('chatArea.isTyping') : t('chatArea.areTyping')}
+        <div className="h-6 px-4 flex items-center gap-2 text-xs text-zinc-300 bg-zinc-800 shrink-0 overflow-hidden">
+          {typingUsers.length > 0 && (
+            <>
+              <span className="flex gap-1 shrink-0" aria-hidden="true">
+                <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
               </span>
-            </span>
-          </div>
-        )}
+              <span className="font-medium truncate">
+                <span className="text-white">{typingUsers.map(u => usersMap[u.id]?.username || u.username).join(', ')}</span>
+                <span className="text-zinc-400 font-normal ml-1">
+                  {typingUsers.length === 1 ? t('chatArea.isTyping') : t('chatArea.areTyping')}
+                </span>
+              </span>
+            </>
+          )}
+        </div>
         <MessageInput 
           channelId={selectedDmId} 
           serverId="DM" 
           isDM={true} 
           replyingTo={replyingTo}
           onCancelReply={() => setReplyingTo(null)}
+          onJumpToMessage={scrollToMessage}
           onEditLastMessage={handleEditLastMessage}
           onMessageSent={handleLocalMessageSent}
         />
@@ -1712,7 +1724,7 @@ export default function DMChatArea() {
           canReact={true}
           canReport={false}
           onClose={() => setMessageContextMenu(null)}
-          onReply={() => setReplyingTo(messageContextMenu.message)}
+          onReply={() => handleStartReply(messageContextMenu.message)}
           onEdit={() => handleEditStart(messageContextMenu.message)}
           onDelete={(skipConfirm) => handleDelete(messageContextMenu.message.id, skipConfirm)}
           onTogglePin={() => handlePin(messageContextMenu.message.id, messageContextMenu.message.is_pinned)}

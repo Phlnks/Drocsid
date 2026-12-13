@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
-import { useAppStore } from "../store/appStore";
+import {
+  useAppStore,
+  resolveChannelNotifLevel,
+  type NotificationLevel,
+} from "../store/appStore";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Hash,
@@ -15,6 +19,10 @@ import {
   UserPlus,
   CheckCheck,
   Pencil,
+  Bell,
+  BellOff,
+  AtSign,
+  Check,
 } from "lucide-react";
 import clsx from "clsx";
 import socket from "../lib/socket";
@@ -49,6 +57,10 @@ export default function ChannelList() {
     serverSettingsModal,
     setServerSettingsModal,
     setServerChannels,
+    mutedServers,
+    serverNotifPrefs,
+    channelNotifPrefs,
+    setChannelNotifPref,
   } = useAppStore();
   const [channels, setChannels] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -96,9 +108,15 @@ export default function ChannelList() {
         });
       }
     };
+    const handleOpenCreateChannel = () => {
+      setSelectedCategoryIdForNewChannel(null);
+      setIsModalOpen(true);
+    };
     window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
+    window.addEventListener("drocsid:open-create-channel", handleOpenCreateChannel);
     return () => {
       window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
+      window.removeEventListener("drocsid:open-create-channel", handleOpenCreateChannel);
     };
   }, [selectedServerId]);
 
@@ -901,6 +919,18 @@ export default function ChannelList() {
       );
     }
 
+    const notifLevel = resolveChannelNotifLevel(
+      channel.id,
+      selectedServerId,
+      channelNotifPrefs,
+      serverNotifPrefs,
+      mutedServers
+    );
+    const isMutedChannel = notifLevel === "muted";
+    const isMentionsOnlyChannel = notifLevel === "mentions";
+    const showUnreadStyle = isUnread && notifLevel === "all";
+    const mentionCount = !isMutedChannel ? channelMentions[channel.id] || 0 : 0;
+
     return (
       <div
         key={channel.id}
@@ -923,8 +953,12 @@ export default function ChannelList() {
         className={clsx(
           "flex items-center gap-2 md:gap-2 px-3 py-3 md:px-2 md:py-1.5 text-lg md:text-base rounded-md cursor-pointer mb-[2px] group transition-all",
           selectedChannelId === channel.id
-            ? "bg-zinc-700/50 text-zinc-100"
-            : isUnread
+            ? isMutedChannel
+              ? "bg-zinc-700/40 text-zinc-400"
+              : "bg-zinc-700/50 text-zinc-100"
+            : isMutedChannel
+            ? "text-zinc-500/80 opacity-60 hover:opacity-90 hover:bg-zinc-800/70"
+            : showUnreadStyle
             ? "text-zinc-100 font-bold"
             : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-300",
           isDragOver && "border-t-2 border-indigo-500",
@@ -933,19 +967,37 @@ export default function ChannelList() {
       >
         <Hash
           className={clsx(
-            "w-5 h-5 md:w-4 md:h-4",
-            isUnread ? "text-zinc-200" : "text-zinc-400"
+            "w-5 h-5 md:w-4 md:h-4 shrink-0",
+            isMutedChannel
+              ? "text-zinc-600"
+              : showUnreadStyle
+              ? "text-zinc-200"
+              : "text-zinc-400"
           )}
         />
         <span className="truncate flex-1">{channel.name}</span>
-        {channelMentions[channel.id] > 0 && (
+        {isMutedChannel && (
+          <span
+            className="text-zinc-500 shrink-0 flex items-center"
+            title={t("notifications.levelMuted", "Muet")}
+          >
+            <BellOff className="w-3.5 h-3.5" />
+          </span>
+        )}
+        {isMentionsOnlyChannel && !mentionCount && (
+          <span
+            className="text-zinc-500 shrink-0 flex items-center"
+            title={t("notifications.levelMentions", "@Mentions uniquement")}
+          >
+            <AtSign className="w-3.5 h-3.5" />
+          </span>
+        )}
+        {mentionCount > 0 && (
           <div className="bg-red-500 text-white text-[11px] font-bold min-w-[18px] h-[18px] flex items-center justify-center px-1 rounded-full ml-auto mr-1 shadow-[0_0_10px_rgba(239,68,68,0.5)] border border-white/10">
-            {channelMentions[channel.id] > 99
-              ? "99+"
-              : channelMentions[channel.id]}
+            {mentionCount > 99 ? "99+" : mentionCount}
           </div>
         )}
-        {isUnread && !channelMentions[channel.id] && (
+        {showUnreadStyle && !mentionCount && (
           <div className="w-2 h-2 md:w-1.5 md:h-1.5 rounded-full bg-white ml-auto mr-1 shadow-[0_0_5px_rgba(255,255,255,0.5)]"></div>
         )}
         {hasManageChannels && (
@@ -1168,8 +1220,33 @@ export default function ChannelList() {
         confirmText={t("channelList.leaveServer")}
         danger
       />
-      {channelContextMenu &&
-        createPortal(
+      {channelContextMenu && (() => {
+        const currentChannelNotifLevel = resolveChannelNotifLevel(
+          channelContextMenu.channel.id,
+          selectedServerId,
+          channelNotifPrefs,
+          serverNotifPrefs,
+          mutedServers
+        );
+        const notifOptions: { level: NotificationLevel; label: string; icon: any }[] = [
+          {
+            level: "all",
+            label: t("notifications.levelAll", "Tous les messages"),
+            icon: Bell,
+          },
+          {
+            level: "mentions",
+            label: t("notifications.levelMentions", "@Mentions uniquement"),
+            icon: AtSign,
+          },
+          {
+            level: "muted",
+            label: t("notifications.levelMuted", "Muet"),
+            icon: BellOff,
+          },
+        ];
+
+        return createPortal(
           <div
             className="fixed inset-0 z-[9998]"
             onClick={() => setChannelContextMenu(null)}
@@ -1179,10 +1256,13 @@ export default function ChannelList() {
             }}
           >
             <div
-              className="fixed z-[9999] bg-zinc-950 border border-zinc-800 rounded-md shadow-2xl py-1 w-52 animate-in fade-in zoom-in duration-75"
+              className="fixed z-[9999] bg-zinc-950 border border-zinc-800 rounded-md shadow-2xl py-1 w-60 animate-in fade-in zoom-in duration-75"
               style={{
-                left: Math.max(8, Math.min(channelContextMenu.x, window.innerWidth - 216)),
-                top: Math.max(8, Math.min(channelContextMenu.y, window.innerHeight - (hasManageChannels ? 100 : 56))),
+                left: Math.max(8, Math.min(channelContextMenu.x, window.innerWidth - 248)),
+                top: Math.max(
+                  8,
+                  Math.min(channelContextMenu.y, window.innerHeight - (hasManageChannels ? 255 : 210))
+                ),
               }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -1204,6 +1284,33 @@ export default function ChannelList() {
                   {t("channelList.markAsRead", "Marquer comme lu")}
                 </span>
               </button>
+              <div className="h-px bg-zinc-800 my-1" />
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                {t("notifications.levelTitle", "Notifications")}
+              </div>
+              {notifOptions.map((opt) => {
+                const Icon = opt.icon;
+                const isSelected = currentChannelNotifLevel === opt.level;
+                return (
+                  <button
+                    key={opt.level}
+                    onClick={() => {
+                      setChannelNotifPref(channelContextMenu.channel.id, opt.level);
+                      setChannelContextMenu(null);
+                    }}
+                    className={clsx(
+                      "w-full px-3 py-1.5 text-left text-sm transition-colors flex items-center gap-2.5",
+                      isSelected
+                        ? "text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500 hover:text-white"
+                        : "text-zinc-200 hover:bg-indigo-500 hover:text-white"
+                    )}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate flex-1">{opt.label}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
               {hasManageChannels && (
                 <>
                   <div className="h-px bg-zinc-800 my-1" />
@@ -1225,7 +1332,8 @@ export default function ChannelList() {
             </div>
           </div>,
           document.body
-        )}
+        );
+      })()}
     </>
   );
 }

@@ -2,8 +2,13 @@ import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { motion, Reorder } from "motion/react";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
-import { useAppStore } from "../store/appStore";
-import { Plus, Compass, Users, Volume2, BellOff, CheckCheck } from "lucide-react";
+import {
+  useAppStore,
+  resolveServerNotifLevel,
+  resolveChannelNotifLevel,
+  type NotificationLevel,
+} from "../store/appStore";
+import { Plus, Compass, Users, Volume2, Bell, BellOff, AtSign, Check, CheckCheck } from "lucide-react";
 import DrocsidLogo from "./ui/DrocsidLogo";
 import clsx from "clsx";
 import AddServerModal from "./ui/AddServerModal";
@@ -20,7 +25,9 @@ export default function ServerList() {
     setSelectedServerId,
     addNotification,
     mutedServers,
-    toggleMuteServer,
+    serverNotifPrefs,
+    channelNotifPrefs,
+    setServerNotifPref,
     connectedVoiceServerId,
     selectedChannelId,
     serverOrder,
@@ -102,6 +109,13 @@ export default function ServerList() {
     useAppStore.getState().setJoinedServerIds(ids);
   }, [servers]);
 
+  const serverNotifPrefsRef = useRef(serverNotifPrefs);
+  serverNotifPrefsRef.current = serverNotifPrefs;
+  const channelNotifPrefsRef = useRef(channelNotifPrefs);
+  channelNotifPrefsRef.current = channelNotifPrefs;
+  const mutedServersRef = useRef(mutedServers);
+  mutedServersRef.current = mutedServers;
+
   const recomputeUnreadsFromCache = useCallback(
     (
       channelsList: any[] = channelsCacheRef.current,
@@ -114,6 +128,14 @@ export default function ServerList() {
       const unreads = new Set<string>();
       channelsList.forEach((ch) => {
         if (ch.type === "TEXT" && ch.last_message_at) {
+          const level = resolveChannelNotifLevel(
+            ch.id,
+            ch.server_id,
+            channelNotifPrefsRef.current,
+            serverNotifPrefsRef.current,
+            mutedServersRef.current
+          );
+          if (level !== "all") return;
           const readAt = readMap?.[ch.id] || 0;
           const msgAt = new Date(ch.last_message_at).getTime();
           if (msgAt > readAt && activeChannelId !== ch.id) {
@@ -152,7 +174,16 @@ export default function ServerList() {
           (n.type === "mention" || n.type === "reply" || !n.type) &&
           data?.server_id
         ) {
-          mentionsMap[data.server_id] = (mentionsMap[data.server_id] || 0) + 1;
+          const level = resolveChannelNotifLevel(
+            data?.channel_id,
+            data.server_id,
+            channelNotifPrefsRef.current,
+            serverNotifPrefsRef.current,
+            mutedServersRef.current
+          );
+          if (level !== "muted") {
+            mentionsMap[data.server_id] = (mentionsMap[data.server_id] || 0) + 1;
+          }
         }
       });
     }
@@ -278,7 +309,7 @@ export default function ServerList() {
     };
   }, [user, serverIdsKey, fetchNotificationsOnly, recomputeUnreadsFromCache]);
 
-  // Recompute unread indicators purely in memory when last_read or active channel changes (0 DB queries)
+  // Recompute unread indicators purely in memory when last_read, active channel, or notif prefs change (0 DB queries)
   useEffect(() => {
     if (channelsCacheRef.current.length > 0) {
       recomputeUnreadsFromCache(
@@ -287,7 +318,16 @@ export default function ServerList() {
         selectedChannelId
       );
     }
-  }, [currentUserProfile?.last_read, selectedChannelId, recomputeUnreadsFromCache]);
+    fetchNotificationsOnly();
+  }, [
+    currentUserProfile?.last_read,
+    selectedChannelId,
+    serverNotifPrefs,
+    channelNotifPrefs,
+    mutedServers,
+    recomputeUnreadsFromCache,
+    fetchNotificationsOnly,
+  ]);
 
   // Stable Realtime subscription per user.id — never disconnects on channel switch or read updates
   useEffect(() => {
@@ -730,14 +770,34 @@ export default function ServerList() {
                   </div>
                 </div>
                 
-                {mutedServers.includes(server.id) && (
-                  <div
-                    className="absolute -top-1 -right-1 bg-zinc-900 rounded-full p-1 md:p-1 border border-zinc-800 z-10"
-                    title={t("app.serverList.muted")}
-                  >
-                    <BellOff className="w-4 h-4 md:w-3 md:h-3 text-red-500" />
-                  </div>
-                )}
+                {(() => {
+                  const serverNotifLevel = resolveServerNotifLevel(
+                    server.id,
+                    serverNotifPrefs,
+                    mutedServers
+                  );
+                  if (serverNotifLevel === "muted") {
+                    return (
+                      <div
+                        className="absolute -top-1 -right-1 bg-zinc-900 rounded-full p-1 md:p-1 border border-zinc-800 z-10"
+                        title={t("notifications.levelMuted", "Muet")}
+                      >
+                        <BellOff className="w-4 h-4 md:w-3 md:h-3 text-red-500" />
+                      </div>
+                    );
+                  }
+                  if (serverNotifLevel === "mentions") {
+                    return (
+                      <div
+                        className="absolute -top-1 -right-1 bg-zinc-900 rounded-full p-1 md:p-1 border border-zinc-800 z-10"
+                        title={t("notifications.levelMentions", "@Mentions uniquement")}
+                      >
+                        <AtSign className="w-4 h-4 md:w-3 md:h-3 text-amber-400" />
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
 
                 {/* Mention Badge */}
                 {serverMentions[server.id] > 0 && (
@@ -783,54 +843,92 @@ export default function ServerList() {
         </motion.div>
       </div>
 
-      {contextMenu && (
-        <div
-          className="fixed inset-0 z-[100]"
-          onClick={() => setContextMenu(null)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setContextMenu(null);
-          }}
-        >
+      {contextMenu && (() => {
+        const currentLevel = resolveServerNotifLevel(
+          contextMenu.serverId,
+          serverNotifPrefs,
+          mutedServers
+        );
+        const notifOptions: { level: NotificationLevel; label: string; icon: any }[] = [
+          {
+            level: "all",
+            label: t("notifications.levelAll", "Tous les messages"),
+            icon: Bell,
+          },
+          {
+            level: "mentions",
+            label: t("notifications.levelMentions", "@Mentions uniquement"),
+            icon: AtSign,
+          },
+          {
+            level: "muted",
+            label: t("notifications.levelMuted", "Muet"),
+            icon: BellOff,
+          },
+        ];
+
+        return (
           <div
-            className="absolute bg-zinc-950 border border-zinc-800 rounded-md shadow-xl py-1 w-52"
-            style={{
-              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 216)),
-              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 104)),
+            className="fixed inset-0 z-[100]"
+            onClick={() => setContextMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setContextMenu(null);
             }}
           >
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                if (user?.id) {
-                  markServerAsRead(user.id, contextMenu.serverId);
-                }
-                setContextMenu(null);
+            <div
+              className="absolute bg-zinc-950 border border-zinc-800 rounded-md shadow-xl py-1 w-60"
+              style={{
+                left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 248)),
+                top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 210)),
               }}
-              className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
+              onClick={(e) => e.stopPropagation()}
             >
-              <CheckCheck className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t("app.serverList.markAsRead", "Marquer comme lu")}</span>
-            </button>
-            <div className="h-px bg-zinc-800 my-1" />
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleMuteServer(contextMenu.serverId);
-                setContextMenu(null);
-              }}
-              className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
-            >
-              <BellOff className="w-4 h-4 shrink-0" />
-              <span className="truncate">
-                {mutedServers.includes(contextMenu.serverId)
-                  ? t("app.serverList.unmute")
-                  : t("app.serverList.mute")}
-              </span>
-            </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (user?.id) {
+                    markServerAsRead(user.id, contextMenu.serverId);
+                  }
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-2 text-left text-sm text-zinc-200 hover:bg-indigo-500 hover:text-white transition-colors flex items-center gap-2.5"
+              >
+                <CheckCheck className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t("app.serverList.markAsRead", "Marquer comme lu")}</span>
+              </button>
+              <div className="h-px bg-zinc-800 my-1" />
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                {t("notifications.levelTitle", "Notifications")}
+              </div>
+              {notifOptions.map((opt) => {
+                const Icon = opt.icon;
+                const isSelected = currentLevel === opt.level;
+                return (
+                  <button
+                    key={opt.level}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setServerNotifPref(contextMenu.serverId, opt.level);
+                      setContextMenu(null);
+                    }}
+                    className={clsx(
+                      "w-full px-3 py-1.5 text-left text-sm transition-colors flex items-center gap-2.5",
+                      isSelected
+                        ? "text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500 hover:text-white"
+                        : "text-zinc-200 hover:bg-indigo-500 hover:text-white"
+                    )}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate flex-1">{opt.label}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <AddServerModal
         isOpen={isModalOpen}

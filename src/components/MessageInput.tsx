@@ -26,6 +26,8 @@ import {
   Bold,
   Code,
   EyeOff,
+  CornerDownRight,
+  Paperclip,
 } from "lucide-react";
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 import PromptModal from "./ui/PromptModal";
@@ -82,6 +84,7 @@ interface MessageInputProps {
   isDM?: boolean;
   replyingTo?: any;
   onCancelReply?: () => void;
+  onJumpToMessage?: (messageId: string) => void;
   onEditLastMessage?: () => void;
   onMessageSent?: (message: any) => void;
 }
@@ -92,6 +95,7 @@ export default function MessageInput({
   isDM = false,
   replyingTo,
   onCancelReply,
+  onJumpToMessage,
   onEditLastMessage,
   onMessageSent,
 }: MessageInputProps) {
@@ -1315,9 +1319,35 @@ export default function MessageInput({
     !pendingVoice &&
     (!autocomplete || activeSuggestionsCount === 0);
 
+  const replyAuthorName =
+    replyingTo?.author_name || t("chatArea.unknownUser", "Utilisateur");
+
+  const replyPreviewText = useMemo(() => {
+    if (!replyingTo) return "";
+    if (typeof replyingTo.content === "string" && replyingTo.content.trim()) {
+      return replyingTo.content.trim();
+    }
+    const atts = Array.isArray(replyingTo.attachments) ? replyingTo.attachments : [];
+    if (atts.length > 0) {
+      const first = atts[0];
+      const attType = (first?.type || "").toLowerCase();
+      if (attType === "poll") return `[${t("messageInput.pollAttachment", "Sondage")}]`;
+      if (attType === "voice" || attType.startsWith("audio/")) {
+        return `[${t("messageInput.voiceAttachment", "Message vocal")}]`;
+      }
+      if (attType === "image" || attType.startsWith("image/")) {
+        return `[${t("messageInput.imageAttachment", "Image")}]`;
+      }
+      return first?.name
+        ? `[${first.name}]`
+        : `[${t("chatArea.attachedFile", "Fichier joint")}]`;
+    }
+    return "";
+  }, [replyingTo, t]);
+
   return (
     <div
-      className="p-4 pb-safe shrink-0 flex flex-col gap-2 relative"
+      className="px-4 pt-1 pb-4 pb-safe shrink-0 flex flex-col gap-2 relative"
       onDrop={handleDrop}
       onDragOver={handleDragOver}
       onDragEnter={handleDragEnter}
@@ -1437,7 +1467,9 @@ export default function MessageInput({
                       {ch.name}
                     </span>
                     <span className="text-[10px] text-zinc-500 uppercase shrink-0">
-                      {ch.type === "VOICE" ? "Vocal" : "Texte"}
+                      {ch.type === "VOICE"
+                        ? t("messageInput.channelTypeVoice", "Vocal")
+                        : t("messageInput.channelTypeText", "Texte")}
                     </span>
                   </div>
                 );
@@ -1495,7 +1527,7 @@ export default function MessageInput({
             className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
           >
             <Bold className="w-3.5 h-3.5" />
-            <span>Gras</span>
+            <span>{t("messageInput.boldLabel", "Gras")}</span>
           </button>
           <div className="w-px h-4 bg-zinc-700" />
           <button
@@ -1506,7 +1538,7 @@ export default function MessageInput({
             className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
           >
             <Code className="w-3.5 h-3.5" />
-            <span>Code</span>
+            <span>{t("messageInput.codeLabel", "Code")}</span>
           </button>
           <div className="w-px h-4 bg-zinc-700" />
           <button
@@ -1517,26 +1549,51 @@ export default function MessageInput({
             className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-zinc-200 hover:bg-zinc-700 hover:text-white transition-colors"
           >
             <EyeOff className="w-3.5 h-3.5" />
-            <span>Spoiler</span>
+            <span>{t("messageInput.spoilerLabel", "Spoiler")}</span>
           </button>
         </div>
       )}
 
       {replyingTo && (
-        <div className="flex items-center justify-between bg-zinc-800/80 px-4 py-2 rounded-t-lg border-l-4 border-indigo-500 text-sm">
-          <div className="flex items-center gap-2 text-zinc-300 truncate">
-            <span className="font-semibold">
-              En réponse à @{replyingTo.author_name}
-            </span>
-            <span className="text-zinc-500 truncate max-w-md">
-              {replyingTo.content}
-            </span>
-          </div>
+        <div className="flex items-center justify-between gap-2 bg-zinc-900/75 border border-zinc-700/70 border-l-4 border-l-indigo-500 px-3 py-1.5 rounded-lg text-xs shadow-sm">
           <button
-            onClick={onCancelReply}
-            className="text-zinc-400 hover:text-zinc-200"
+            type="button"
+            onClick={() => {
+              if (replyingTo?.id && onJumpToMessage) {
+                onJumpToMessage(replyingTo.id);
+              }
+            }}
+            disabled={!onJumpToMessage || !replyingTo?.id}
+            title={t("messageInput.jumpToReplied", "Aller au message cité")}
+            className={`flex-1 min-w-0 flex items-center gap-2 text-left rounded px-1 py-0.5 transition-colors ${
+              onJumpToMessage && replyingTo?.id
+                ? "hover:bg-zinc-800/80 cursor-pointer"
+                : "cursor-default"
+            }`}
           >
-            <X className="w-4 h-4" />
+            <CornerDownRight className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span className="font-semibold text-zinc-200 shrink-0">
+              {t("messageInput.replyingToPrefix", {
+                username: replyAuthorName,
+                defaultValue: "En réponse à @{{username}}",
+              })}
+            </span>
+            {replyPreviewText && (
+              <span className="text-zinc-400 truncate flex items-center gap-1 min-w-0">
+                {!replyingTo.content?.trim() && (
+                  <Paperclip className="w-3 h-3 shrink-0 text-zinc-500" />
+                )}
+                <span className="truncate">{replyPreviewText}</span>
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onCancelReply}
+            className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors shrink-0"
+            title={t("messageInput.cancelReply", "Annuler la réponse")}
+          >
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
@@ -1704,7 +1761,7 @@ export default function MessageInput({
               {formatTime(recordingTime)}
             </span>
             <span className="text-zinc-400 text-xs italic">
-              Enregistrement en cours...
+              {t("messageInput.recordingInProgress", "Enregistrement en cours...")}
             </span>
             <div className="flex-1" />
             <button
@@ -1712,7 +1769,7 @@ export default function MessageInput({
               onClick={cancelRecording}
               className="text-zinc-400 hover:text-zinc-200 transition-colors text-xs font-semibold"
             >
-              Annuler
+              {t("common.cancel", "Annuler")}
             </button>
           </div>
         ) : pendingVoice ? (
@@ -1747,7 +1804,11 @@ export default function MessageInput({
               type="button"
               onClick={toggleVoicePreviewPlay}
               className="w-7 h-7 rounded-full bg-indigo-500 hover:bg-indigo-600 text-white flex items-center justify-center shrink-0 transition-colors"
-              title={isVoicePlaying ? "Pause" : "Écouter"}
+              title={
+                isVoicePlaying
+                  ? t("messageInput.pauseVoice", "Pause")
+                  : t("messageInput.listenVoice", "Écouter")
+              }
             >
               {isVoicePlaying ? (
                 <Pause className="w-3.5 h-3.5 fill-current" />
@@ -1760,7 +1821,7 @@ export default function MessageInput({
               <div
                 onClick={handleSeekVoicePreview}
                 className="relative h-1.5 bg-zinc-700 rounded-full overflow-hidden cursor-pointer"
-                title="Cliquer pour avancer/reculer"
+                title={t("messageInput.seekVoice", "Cliquer pour avancer/reculer")}
               >
                 <div
                   className="absolute top-0 left-0 h-full bg-indigo-400 transition-all duration-75"
@@ -1810,13 +1871,16 @@ export default function MessageInput({
             onPaste={handlePaste}
             placeholder={
               replyingTo
-                ? `Répondre à @${replyingTo.author_name}...`
+                ? t("messageInput.replyPlaceholder", {
+                    username: replyAuthorName,
+                    defaultValue: "Répondre à @{{username}}...",
+                  })
                 : pendingFiles.length > 0
                 ? t(
                     "messageInput.addCaptionPlaceholder",
                     "Ajouter un message (optionnel)..."
                   )
-                : "Message..."
+                : t("messageInput.placeholder", "Message...")
             }
             className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-zinc-100 placeholder-zinc-400 resize-none custom-scrollbar py-1 leading-snug"
             rows={1}
@@ -1834,7 +1898,7 @@ export default function MessageInput({
                 type="button"
                 onClick={startRecording}
                 className="text-zinc-400 hover:text-red-400 transition-colors flex items-center justify-center p-1"
-                title="Enregistrer un message vocal"
+                title={t("messageInput.recordVoice", "Enregistrer un message vocal")}
               >
                 <Mic className="w-5 h-5" />
               </button>
@@ -1845,7 +1909,7 @@ export default function MessageInput({
               type="button"
               onClick={stopRecording}
               className="text-red-500 hover:text-red-400 transition-colors flex items-center justify-center p-1 scale-110"
-              title="Arrêter pour pré-écouter"
+              title={t("messageInput.stopRecording", "Arrêter pour pré-écouter")}
             >
               <StopCircle className="w-6 h-6" />
             </button>
@@ -1857,7 +1921,7 @@ export default function MessageInput({
                 type="button"
                 onClick={handleGifClick}
                 className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
-                title="Ajouter un GIF"
+                title={t("messageInput.addGif", "Ajouter un GIF")}
               >
                 <ImageIcon className="w-5 h-5" />
               </button>
@@ -1874,7 +1938,7 @@ export default function MessageInput({
                   type="button"
                   onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                   className="text-zinc-400 hover:text-zinc-200 transition-colors flex items-center justify-center p-1"
-                  title="Ajouter un emoji"
+                  title={t("messageInput.addEmoji", "Ajouter un emoji")}
                 >
                   <SmilePlus className="w-5 h-5" />
                 </button>

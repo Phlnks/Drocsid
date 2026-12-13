@@ -5,7 +5,7 @@ import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore } from '../store/appStore';
 import { useInstanceStore } from '../store/instanceStore';
-import { Hash, Volume2, Volume1, VolumeX, ArrowDown, Users, ArrowLeft, Check, Pin, Bell } from 'lucide-react';
+import { Hash, Volume2, Volume1, VolumeX, ArrowDown, Users, ArrowLeft, Check, CheckCheck, Pin, Bell, Plus, MessageSquare } from 'lucide-react';
 import { format, isToday, isYesterday } from 'date-fns';
 import { fr, enUS, es } from 'date-fns/locale';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
@@ -34,6 +34,8 @@ export default function ChatArea() {
   const { 
     selectedChannelId, 
     selectedServerId, 
+    setSelectedChannelId,
+    serverChannels,
     isRightSidebarOpen, 
     setIsRightSidebarOpen, 
     setIsMobileNavOpen, 
@@ -587,6 +589,29 @@ export default function ChatArea() {
   const handleLocalMessageSent = useCallback((message: any) => {
     localMessageHandlerRef.current?.(message);
   }, []);
+
+  useEffect(() => {
+    if (!selectedServerId || !userId || selectedChannelId) return;
+    let cancelled = false;
+    Promise.all([
+      supabase.from('servers').select('*').eq('id', selectedServerId).maybeSingle(),
+      supabase.from('roles').select('*').eq('server_id', selectedServerId),
+      supabase
+        .from('server_members')
+        .select('*')
+        .eq('server_id', selectedServerId)
+        .eq('user_id', userId)
+        .maybeSingle(),
+    ]).then(([{ data: serverData }, { data: rolesData }, { data: memberData }]) => {
+      if (cancelled) return;
+      if (serverData) setServer(serverData);
+      if (rolesData) setServerRoles(rolesData);
+      if (memberData) setCurrentUserMember(memberData);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedServerId, selectedChannelId, userId]);
 
   useEffect(() => {
     if (!selectedChannelId || !selectedServerId || !userId) return;
@@ -1310,6 +1335,15 @@ export default function ChatArea() {
   }, []);
 
   const unknownUserLabel = t('chatArea.unknownUser');
+  const handleStartReply = useCallback((msg: any) => {
+    if (!msg) return;
+    const u = usersMapRef.current[msg.author_id];
+    setReplyingTo({
+      ...msg,
+      author_name: u?.username || msg.author_name || unknownUserLabel,
+      author_avatar: u?.avatar_url || msg.author_avatar,
+    });
+  }, [unknownUserLabel]);
   const getReactionTooltip = useCallback((userIds: string[]) => {
     return userIds.map((uid) => usersMapRef.current[uid]?.username || unknownUserLabel).join(', ');
   }, [unknownUserLabel]);
@@ -1444,9 +1478,116 @@ export default function ChatArea() {
   );
 
   if (!selectedChannelId) {
+    const availableChannels = (selectedServerId && serverChannels[selectedServerId]) || [];
+    const firstTextOrAnyChannel =
+      availableChannels.find((c: any) => c.type === 'TEXT') || availableChannels[0];
+    const canCreateChannel = Boolean(
+      isServerOwner ||
+        (currentUserMember &&
+          Array.isArray(currentUserMember.roles) &&
+          (currentUserMember.roles.includes('owner') ||
+            serverRoles.some(
+              (r) =>
+                currentUserMember.roles.includes(r.id) &&
+                (r.permissions?.includes('ADMINISTRATOR') ||
+                  r.permissions?.includes('MANAGE_CHANNELS'))
+            )))
+    );
+
     return (
-      <div className="flex-1 bg-zinc-800 flex items-center justify-center text-zinc-500">
-        Select a channel to start chatting
+      <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0">
+        <div className="h-12 border-b border-zinc-700/80 flex items-center px-4 shrink-0 md:hidden">
+          <button
+            onClick={() => setIsMobileNavOpen(true)}
+            className="p-1.5 -ml-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors flex items-center gap-2"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span className="text-sm font-medium text-zinc-200 truncate">
+              {server?.name || t('channelList.channels', 'Salons')}
+            </span>
+          </button>
+        </div>
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full text-center flex flex-col items-center">
+            <div className="relative mb-5">
+              {server?.icon_url ? (
+                <img
+                  src={server.icon_url}
+                  alt={server.name}
+                  className="w-20 h-20 rounded-2xl object-cover shadow-xl border border-zinc-700/80"
+                />
+              ) : (
+                <div className="w-20 h-20 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shadow-lg">
+                  <MessageSquare className="w-9 h-9 text-indigo-400" />
+                </div>
+              )}
+              <div className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center shadow-md">
+                <Hash className="w-4 h-4 text-indigo-400" />
+              </div>
+            </div>
+
+            {server?.name && (
+              <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2.5 py-0.5 rounded-full mb-2">
+                {server.name}
+              </span>
+            )}
+
+            <h2 className="text-xl font-bold text-zinc-100 mb-2">
+              {firstTextOrAnyChannel
+                ? t('chatArea.noChannelSelectedTitle', 'Prêt à discuter ?')
+                : t('chatArea.noChannelsYetTitle', 'Aucun salon disponible')}
+            </h2>
+            <p className="text-sm text-zinc-400 mb-6 leading-relaxed">
+              {firstTextOrAnyChannel
+                ? t(
+                    'chatArea.noChannelSelectedDesc',
+                    'Sélectionnez un salon dans la barre latérale ou rejoignez la conversation en un clic.'
+                  )
+                : canCreateChannel
+                ? t(
+                    'chatArea.noChannelsCreateDesc',
+                    'Ce serveur ne contient pas encore de salon visible. Créez-en un pour lancer les discussions.'
+                  )
+                : t(
+                    'chatArea.noChannelsYetDesc',
+                    "Aucun salon n'est encore accessible sur ce serveur pour le moment."
+                  )}
+            </p>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {firstTextOrAnyChannel && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedChannelId(firstTextOrAnyChannel.id)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-medium transition-colors shadow-md"
+                >
+                  <Hash className="w-4 h-4" />
+                  <span>
+                    {t('chatArea.openChannel', {
+                      channel: firstTextOrAnyChannel.name,
+                      defaultValue: 'Ouvrir #{{channel}}',
+                    })}
+                  </span>
+                </button>
+              )}
+              {canCreateChannel && (
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('drocsid:open-create-channel'))}
+                  className={clsx(
+                    'inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
+                    firstTextOrAnyChannel
+                      ? 'bg-zinc-700/70 hover:bg-zinc-700 text-zinc-100'
+                      : 'bg-indigo-500 hover:bg-indigo-600 text-white shadow-md'
+                  )}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t('channelList.newChannel', 'Créer un salon')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1598,9 +1739,9 @@ export default function ChatArea() {
                   <button
                     type="button"
                     onClick={() => updateLastReadRef.current?.()}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white font-semibold transition-colors shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white/20 hover:bg-white/30 border border-white/20 text-white font-semibold transition-colors shrink-0 whitespace-nowrap shadow-sm"
                   >
-                    <Check className="w-3.5 h-3.5" />
+                    <CheckCheck className="w-3.5 h-3.5" />
                     <span>{t('chatArea.markChannelAsRead', 'Marquer comme lu')}</span>
                   </button>
                 </div>
@@ -1710,7 +1851,7 @@ export default function ChatArea() {
                       onOpenFullEmojiPicker={handleOpenFullEmojiPicker}
                       onCloseEmojiPickers={handleCloseEmojiPickers}
                       onReaction={handleReaction}
-                      onReply={setReplyingTo}
+                      onReply={handleStartReply}
                       onPin={handlePin}
                       onEditStart={handleEditStart}
                       onEditChange={handleEditContentChange}
@@ -1748,27 +1889,30 @@ export default function ChatArea() {
             </motion.button>
           )}
         </AnimatePresence>
-        {typingUsers.length > 0 && (
-          <div className="h-6 px-4 flex items-center gap-2 text-xs text-zinc-300 bg-zinc-800 shrink-0">
-            <span className="flex gap-1" aria-hidden="true">
-              <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-              <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-              <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-            </span>
-            <span className="font-medium">
-              <span className="text-white">{typingUsers.map(u => usersMap[u.id]?.username || u.username).join(', ')}</span>
-              <span className="text-zinc-400 font-normal ml-1">
-                {typingUsers.length === 1 ? t('chatArea.isTyping') : t('chatArea.areTyping')}
+        <div className="h-6 px-4 flex items-center gap-2 text-xs text-zinc-300 bg-zinc-800 shrink-0 overflow-hidden">
+          {typingUsers.length > 0 && (
+            <>
+              <span className="flex gap-1 shrink-0" aria-hidden="true">
+                <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
               </span>
-            </span>
-          </div>
-        )}
+              <span className="font-medium truncate">
+                <span className="text-white">{typingUsers.map(u => usersMap[u.id]?.username || u.username).join(', ')}</span>
+                <span className="text-zinc-400 font-normal ml-1">
+                  {typingUsers.length === 1 ? t('chatArea.isTyping') : t('chatArea.areTyping')}
+                </span>
+              </span>
+            </>
+          )}
+        </div>
         {canSendMessages ? (
           <MessageInput 
             channelId={selectedChannelId} 
             serverId={selectedServerId!} 
             replyingTo={replyingTo}
             onCancelReply={() => setReplyingTo(null)}
+            onJumpToMessage={scrollToMessage}
             onEditLastMessage={handleEditLastMessage}
             onMessageSent={handleLocalMessageSent}
           />
@@ -1820,7 +1964,7 @@ export default function ChatArea() {
           canReact={canSendMessages}
           canReport={messageContextMenu.message.author_id !== user?.id}
           onClose={() => setMessageContextMenu(null)}
-          onReply={() => setReplyingTo(messageContextMenu.message)}
+          onReply={() => handleStartReply(messageContextMenu.message)}
           onEdit={() => handleEditStart(messageContextMenu.message)}
           onDelete={(skipConfirm) => handleDelete(messageContextMenu.message.id, skipConfirm)}
           onTogglePin={() => handlePin(messageContextMenu.message.id, messageContextMenu.message.is_pinned)}
