@@ -472,13 +472,6 @@ ipcMain.on('tray-update', (_event, state) => {
 
 let uiohookAvailable = true;
 
-try {
-  uIOhook.start();
-} catch (err) {
-  uiohookAvailable = false;
-  console.error('uIOhook start error:', err);
-}
-
 // Global Shortcuts dynamic configuration
 ipcMain.on('update-shortcuts', (event, shortcuts) => {
   globalShortcut.unregisterAll();

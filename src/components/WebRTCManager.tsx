@@ -886,6 +886,7 @@ export default function WebRTCManager() {
     currentUser,
     activeShareSource,
     screenShareHasAudio,
+    roomRef.current,
   ]);
 
 
