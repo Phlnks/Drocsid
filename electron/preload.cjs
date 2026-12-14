@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('global-input-event', handler);
     return () => ipcRenderer.removeListener('global-input-event', handler);
   },
+  isUiohookAvailable: () => ipcRenderer.invoke('is-uiohook-available'),
+  onUiohookStatus: (callback) => {
+    const handler = (_event, available) => callback(available);
+    ipcRenderer.on('uiohook-status', handler);
+    return () => ipcRenderer.removeListener('uiohook-status', handler);
+  },
   
   // App Audio Capture (Pre-implémentation)
   startAppAudioCapture: (pid) => ipcRenderer.invoke('start-app-audio', pid),

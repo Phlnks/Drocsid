@@ -22,6 +22,7 @@ import VoicePanel from './VoicePanel';
 import UpdateNotification from './UpdateNotification';
 import MutedMicAlert from './MutedMicAlert';
 import QuickSwitcherModal from './QuickSwitcherModal';
+import GlobalAnnouncementBanner from './GlobalAnnouncementBanner';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { markServerAsRead, markAllDmsAsRead } from '../lib/markAsRead';
 import { useTranslation } from 'react-i18next';
@@ -107,6 +108,7 @@ export default function Layout() {
 
   return (
     <div className="flex flex-col h-full w-full bg-zinc-900 text-zinc-100 overflow-hidden relative overscroll-none">
+      <GlobalAnnouncementBanner />
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
       <ServerDataPreloader />
       <WebRTCManager />

@@ -495,6 +495,17 @@ async function startServer() {
     pingTimeout: 120000,
   });
 
+  type AnnouncementSeverity = "info" | "warning" | "urgent";
+  interface GlobalAnnouncementPayload {
+    id: string;
+    message: string;
+    severity: AnnouncementSeverity;
+    expiresAt: string | null;
+    createdAt: string;
+  }
+
+  let activeGlobalAnnouncement: GlobalAnnouncementPayload | null = null;
+
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     const reqHost = (req.headers["x-forwarded-host"] as string) || req.headers.host;
@@ -1047,40 +1058,117 @@ async function startServer() {
     }
   });
 
+  app.get("/api/admin/announcement", async (req, res) => {
+    try {
+      const user = await requireSuperAdmin(req, res);
+      if (!user) return;
+      res.json({ announcement: activeGlobalAnnouncement });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/admin/announce", express.json(), async (req, res) => {
     try {
       const user = await requireSuperAdmin(req, res);
       if (!user) return;
 
-      const { message } = req.body;
-      if (!message) return res.status(400).json({ error: "Message is required" });
+      const {
+        message,
+        severity = "warning",
+        expiresAt = null,
+        showBanner = true,
+        postToServers = true,
+      } = req.body || {};
 
-      const { data: channels } = await supabaseAdmin
-        .from("channels")
-        .select("id, server_id")
-        .eq("type", "TEXT")
-        .order("created_at", { ascending: true });
+      const trimmedMessage = typeof message === "string" ? message.trim() : "";
+      if (!trimmedMessage) {
+        return res.status(400).json({ error: "Message is required" });
+      }
+      if (!showBanner && !postToServers) {
+        return res.status(400).json({ error: "Select at least one delivery target" });
+      }
 
-      if (!channels) return res.json({ ok: false });
+      const normalizedSeverity: AnnouncementSeverity =
+        severity === "info" || severity === "warning" || severity === "urgent"
+          ? severity
+          : "warning";
 
-      const firstChannelPerServer = new Map<string, string>();
-      for (const ch of channels) {
-        if (!firstChannelPerServer.has((ch as any).server_id)) {
-          firstChannelPerServer.set((ch as any).server_id, (ch as any).id);
+      let normalizedExpiresAt: string | null = null;
+      if (expiresAt) {
+        const parsedTime = Date.parse(String(expiresAt));
+        if (!Number.isFinite(parsedTime)) {
+          return res.status(400).json({ error: "Invalid expiresAt timestamp" });
+        }
+        normalizedExpiresAt = new Date(parsedTime).toISOString();
+      }
+
+      if (showBanner) {
+        activeGlobalAnnouncement = {
+          id: `ann_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          message: trimmedMessage,
+          severity: normalizedSeverity,
+          expiresAt: normalizedExpiresAt,
+          createdAt: new Date().toISOString(),
+        };
+        io.emit("global-announcement", activeGlobalAnnouncement);
+      }
+
+      let serversReached = 0;
+      if (postToServers) {
+        const { data: channels } = await supabaseAdmin
+          .from("channels")
+          .select("id, server_id")
+          .eq("type", "TEXT")
+          .order("created_at", { ascending: true });
+
+        if (channels && channels.length > 0) {
+          const firstChannelPerServer = new Map<string, string>();
+          for (const ch of channels) {
+            if (!firstChannelPerServer.has((ch as any).server_id)) {
+              firstChannelPerServer.set((ch as any).server_id, (ch as any).id);
+            }
+          }
+
+          const prefix =
+            normalizedSeverity === "urgent"
+              ? "[URGENT] "
+              : normalizedSeverity === "info"
+              ? "[INFO] "
+              : "[AVERTISSEMENT] ";
+          const systemMessage = `SYSTEM ANNOUNCEMENT: ${prefix}${trimmedMessage}`;
+          const messagesToInsert = Array.from(firstChannelPerServer.values()).map((chId) => ({
+            channel_id: chId,
+            author_id: user.id,
+            content: systemMessage,
+          }));
+
+          if (messagesToInsert.length > 0) {
+            const { error: insertError } = await supabaseAdmin.from("messages").insert(messagesToInsert);
+            if (insertError) throw insertError;
+            serversReached = messagesToInsert.length;
+          }
         }
       }
 
-      const systemMessage = `SYSTEM ANNOUNCEMENT: ${message}`;
-      const messagesToInsert = Array.from(firstChannelPerServer.values()).map((chId) => ({
-        channel_id: chId,
-        author_id: user.id,
-        content: systemMessage,
-      }));
+      res.json({
+        ok: true,
+        serversReached,
+        announcement: activeGlobalAnnouncement,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
-      const { error: insertError } = await supabaseAdmin.from("messages").insert(messagesToInsert);
-      if (insertError) throw insertError;
+  app.delete("/api/admin/announce", async (req, res) => {
+    try {
+      const user = await requireSuperAdmin(req, res);
+      if (!user) return;
 
-      res.json({ ok: true, serversReached: messagesToInsert.length });
+      activeGlobalAnnouncement = null;
+      io.emit("global-announcement", null);
+      res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1553,6 +1641,8 @@ async function startServer() {
       });
     });
 
+    socket.emit("global-announcement", activeGlobalAnnouncement);
+
     const ensureChannelAccess = async (channelId: unknown): Promise<boolean> => {
       if (!currentUserId || typeof channelId !== "string" || !channelId) return false;
       if (authorizedChannels.has(channelId)) return true;
@@ -1584,6 +1674,8 @@ async function startServer() {
           participants: Array.from(participantsMap.values()),
         });
       });
+
+      socket.emit("global-announcement", activeGlobalAnnouncement);
     });
 
     const cleanupVoiceRoom = async (channelId: string) => {

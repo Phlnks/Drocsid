@@ -175,6 +175,8 @@ export default function UserSettingsModal({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animationFrameRef = useRef<number | null>(null);
+  const micTestSessionRef = useRef(0);
+  const isMicTestWantedRef = useRef(false);
 
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
@@ -222,11 +224,18 @@ export default function UserSettingsModal({
   };
 
   useEffect(() => {
+    let cancelled = false;
     const loadDevices = async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
-        const devices = await navigator.mediaDevices.enumerateDevices();
+        let devices = await navigator.mediaDevices.enumerateDevices();
+        const needsLabels = devices.some((d) => (d.kind === "audioinput" || d.kind === "audiooutput") && !d.label);
+        if (needsLabels) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((t) => t.stop());
+          if (cancelled) return;
+          devices = await navigator.mediaDevices.enumerateDevices();
+        }
+        if (cancelled) return;
         setAudioInputs(devices.filter((d) => d.kind === "audioinput"));
         setAudioOutputs(devices.filter((d) => d.kind === "audiooutput"));
       } catch (err) {
@@ -237,9 +246,13 @@ export default function UserSettingsModal({
       loadDevices();
       navigator.mediaDevices?.addEventListener?.("devicechange", loadDevices);
       return () => {
+        cancelled = true;
         navigator.mediaDevices?.removeEventListener?.("devicechange", loadDevices);
       };
     }
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, activeTab]);
 
   useEffect(() => {
@@ -318,6 +331,8 @@ export default function UserSettingsModal({
   }, [voiceSettings.rnnoiseEnabled]);
 
   const startMicTest = async () => {
+    const sessionId = ++micTestSessionRef.current;
+    isMicTestWantedRef.current = true;
     try {
       const constraints: MediaStreamConstraints = {
         audio: {
@@ -330,6 +345,10 @@ export default function UserSettingsModal({
         },
       };
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (!isMicTestWantedRef.current || sessionId !== micTestSessionRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       if (micTestPipelineRef.current) {
@@ -337,6 +356,12 @@ export default function UserSettingsModal({
         micTestPipelineRef.current = null;
       }
       const pipeline = await createNoiseFilterPipeline(stream, voiceSettings.rnnoiseEnabled !== false);
+      if (!isMicTestWantedRef.current || sessionId !== micTestSessionRef.current) {
+        pipeline.destroy();
+        stream.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        return;
+      }
       micTestPipelineRef.current = pipeline;
 
       const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
@@ -355,7 +380,7 @@ export default function UserSettingsModal({
 
       const meter = createVoiceActivityMeter(analyser);
       const updateVolume = () => {
-        if (!analyserRef.current) return;
+        if (!analyserRef.current || !isMicTestWantedRef.current) return;
         const volume = Math.min(100, Math.max(0, meter.sample()));
         setMicVolume(volume);
         animationFrameRef.current = requestAnimationFrame(updateVolume);
@@ -366,11 +391,18 @@ export default function UserSettingsModal({
     } catch (err) {
       console.error("Error accessing microphone:", err);
       addNotification("Impossible d'accéder au microphone. Veuillez vérifier vos permissions.", "error");
+      stopMicTest();
     }
   };
 
   const stopMicTest = () => {
-    if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+    isMicTestWantedRef.current = false;
+    micTestSessionRef.current += 1;
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+    analyserRef.current = null;
     if (micTestPipelineRef.current) {
       micTestPipelineRef.current.destroy();
       micTestPipelineRef.current = null;
@@ -380,7 +412,7 @@ export default function UserSettingsModal({
       streamRef.current = null;
     }
     if (audioContextRef.current) {
-      audioContextRef.current.close();
+      audioContextRef.current.close().catch(() => {});
       audioContextRef.current = null;
     }
     setIsTestingMic(false);
@@ -1747,8 +1779,18 @@ export default function UserSettingsModal({
                       type="text"
                       readOnly
                       value={keybinds.mute}
+                      placeholder={t("settings.keybindsSettings.clickToBind", "Appuyer sur une touche...")}
                       className="sm:w-52 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white outline-none focus:border-indigo-500 cursor-pointer shrink-0"
                       onKeyDown={(e) => captureKeybind(e, "mute", false)}
+                      onMouseDown={(e) => {
+                        const buttonMap: Record<number, string> = { 1: "Mouse Middle", 3: "Mouse Back", 4: "Mouse Forward" };
+                        const btn = buttonMap[e.button];
+                        if (btn) {
+                          e.preventDefault();
+                          setKeybinds({ mute: btn });
+                        }
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
                     />
                   </div>
 
@@ -1761,8 +1803,18 @@ export default function UserSettingsModal({
                       type="text"
                       readOnly
                       value={keybinds.deafen}
+                      placeholder={t("settings.keybindsSettings.clickToBind", "Appuyer sur une touche...")}
                       className="sm:w-52 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white outline-none focus:border-indigo-500 cursor-pointer shrink-0"
                       onKeyDown={(e) => captureKeybind(e, "deafen", false)}
+                      onMouseDown={(e) => {
+                        const buttonMap: Record<number, string> = { 1: "Mouse Middle", 3: "Mouse Back", 4: "Mouse Forward" };
+                        const btn = buttonMap[e.button];
+                        if (btn) {
+                          e.preventDefault();
+                          setKeybinds({ deafen: btn });
+                        }
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
                     />
                   </div>
 

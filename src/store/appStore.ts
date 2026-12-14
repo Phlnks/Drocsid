@@ -198,6 +198,14 @@ export interface SavedCustomThemeSlot {
   updatedAt: number;
 }
 
+export interface GlobalAnnouncement {
+  id: string;
+  message: string;
+  severity: 'info' | 'warning' | 'urgent';
+  expiresAt: string | null;
+  createdAt: string;
+}
+
 interface AppState {
   isSoundsLoading: boolean;
   setSoundsLoading: (loading: boolean) => void;
@@ -361,6 +369,10 @@ interface AppState {
   addOptimisticMessage: (item: OptimisticMessageItem) => void;
   updateOptimisticMessage: (channelId: string, tempId: string, updater: (item: OptimisticMessageItem) => OptimisticMessageItem) => void;
   removeOptimisticMessage: (channelId: string, tempId: string, revokePreviews?: boolean) => void;
+  globalAnnouncement: GlobalAnnouncement | null;
+  dismissedAnnouncementId: string | null;
+  setGlobalAnnouncement: (announcement: GlobalAnnouncement | null) => void;
+  dismissGlobalAnnouncement: (id: string) => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -463,6 +475,14 @@ export const useAppStore = create<AppState>((set) => ({
   },
   serverOrder: safeParse('drocsid-server-order', []),
   optimisticMessages: {},
+  globalAnnouncement: null,
+  dismissedAnnouncementId: (() => {
+    try {
+      return localStorage.getItem('drocsid-dismissed-announcement-id');
+    } catch {
+      return null;
+    }
+  })(),
   
   setServerOrder: (order, userId) => set(() => {
     localStorage.setItem('drocsid-server-order', JSON.stringify(order));
@@ -990,6 +1010,13 @@ export const useAppStore = create<AppState>((set) => ({
       nextMap[channelId] = filtered;
     }
     return { optimisticMessages: nextMap };
+  }),
+  setGlobalAnnouncement: (announcement) => set({ globalAnnouncement: announcement }),
+  dismissGlobalAnnouncement: (id) => set(() => {
+    try {
+      localStorage.setItem('drocsid-dismissed-announcement-id', id);
+    } catch {}
+    return { dismissedAnnouncementId: id };
   }),
 }));
 

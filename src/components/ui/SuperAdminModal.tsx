@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Shield, Search, Check, Trash2, Server, Users as UsersIcon, LogIn, Ban, Link2, Ghost, BarChart2, Bell, Edit, MessageSquare, History, Flag, Database, Key } from 'lucide-react';
+import { X, Shield, Search, Check, Trash2, Server, Users as UsersIcon, LogIn, Ban, Link2, Ghost, BarChart2, Bell, Edit, MessageSquare, History, Flag, Database, Key, Clock, AlertTriangle, AlertOctagon, Info } from 'lucide-react';
 import { supabase } from '../../supabase';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../../store/authStore';
@@ -30,7 +30,7 @@ interface SuperAdminModalProps {
 export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProps) {
   const { t } = useTranslation();
   const { user: currentUser, currentUserProfile, startImpersonation } = useAuthStore();
-  const { addNotification, setSelectedServerId } = useAppStore();
+  const { addNotification, setSelectedServerId, globalAnnouncement, setGlobalAnnouncement } = useAppStore();
   const { getCurrentInstance } = useInstanceStore();
   
   const [activeTab, setActiveTab] = useState<'users' | 'servers' | 'dashboard' | 'messages' | 'audit' | 'reports' | 'storage'>('users');
@@ -44,6 +44,11 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
   const [messages, setMessages] = useState<any[]>([]);
   const [messageSearch, setMessageSearch] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  const [announcementSeverity, setAnnouncementSeverity] = useState<'info' | 'warning' | 'urgent'>('warning');
+  const [countdownPreset, setCountdownPreset] = useState<'none' | '15m' | '1h' | '6h' | '24h' | 'custom'>('none');
+  const [customExpiresAt, setCustomExpiresAt] = useState('');
+  const [showBanner, setShowBanner] = useState(true);
+  const [postToServers, setPostToServers] = useState(true);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
@@ -166,6 +171,14 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
         });
         if (resStorage.ok) setStorageStats(await resStorage.json());
 
+        const resAnn = await fetch(`${baseUrl}/api/admin/announcement`, {
+          headers: { 'Authorization': `Bearer ${session.access_token}` }
+        });
+        if (resAnn.ok) {
+          const annData = await resAnn.json();
+          setGlobalAnnouncement(annData?.announcement || null);
+        }
+
       } else if (activeTab === 'storage') {
         const resStorage = await fetch(`${baseUrl}/api/admin/storage`, {
           headers: { 'Authorization': `Bearer ${session.access_token}` }
@@ -192,12 +205,46 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
     }
   };
 
+  const computeAnnouncementExpiresAt = (): string | null => {
+    if (countdownPreset === 'none') return null;
+    if (countdownPreset === 'custom') {
+      if (!customExpiresAt) return null;
+      const parsed = Date.parse(customExpiresAt);
+      return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+    }
+    const minutesMap: Record<'15m' | '1h' | '6h' | '24h', number> = {
+      '15m': 15,
+      '1h': 60,
+      '6h': 360,
+      '24h': 1440,
+    };
+    const ms = minutesMap[countdownPreset] * 60 * 1000;
+    return new Date(Date.now() + ms).toISOString();
+  };
+
   const handleGlobalAnnounce = () => {
     if (!announcement.trim()) return;
+    if (!showBanner && !postToServers) {
+      addNotification("Sélectionnez au moins un canal de diffusion (bannière ou salons).", "error");
+      return;
+    }
+    if (countdownPreset === 'custom' && !computeAnnouncementExpiresAt()) {
+      addNotification("Veuillez choisir une date/heure valide pour le compte à rebours.", "error");
+      return;
+    }
+
+    const expiresAt = computeAnnouncementExpiresAt();
+    const deliverySummary = [
+      showBanner ? 'bannière globale en direct' : null,
+      postToServers ? 'salon principal de tous les serveurs' : null,
+    ]
+      .filter(Boolean)
+      .join(' + ');
+
     setConfirmDialog({
-      title: 'Send Global Announcement',
-      description: 'Are you sure you want to send this global announcement to ALL servers?',
-      confirmText: 'Send Announcement',
+      title: 'Envoyer une annonce globale',
+      description: `Diffuser cette annonce (${announcementSeverity.toUpperCase()}) via : ${deliverySummary} ?`,
+      confirmText: 'Diffuser',
       onConfirm: async () => {
         try {
           const { session, baseUrl } = await getFreshSessionAndBaseUrl();
@@ -209,19 +256,52 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
               'Authorization': `Bearer ${session.access_token}`,
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ message: announcement })
+            body: JSON.stringify({
+              message: announcement.trim(),
+              severity: announcementSeverity,
+              expiresAt,
+              showBanner,
+              postToServers,
+            })
           });
 
           if (!res.ok) throw new Error(await res.text());
           const data = await res.json();
+          if (showBanner && data.announcement) {
+            setGlobalAnnouncement(data.announcement);
+          }
 
-          addNotification(`Global announcement sent to ${data.serversReached} servers!`, "success");
+          addNotification(
+            postToServers
+              ? `Annonce diffusée (${data.serversReached} serveur(s) atteint(s)) !`
+              : "Bannière globale activée en direct !",
+            "success"
+          );
           setAnnouncement('');
         } catch (err: any) {
           addNotification("Failed to send announcement: " + err.message, "error");
         }
       }
     });
+  };
+
+  const handleClearGlobalBanner = async () => {
+    try {
+      const { session, baseUrl } = await getFreshSessionAndBaseUrl();
+      if (!session) return;
+
+      const res = await fetch(`${baseUrl}/api/admin/announce`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`
+        }
+      });
+      if (!res.ok) throw new Error(await res.text());
+      setGlobalAnnouncement(null);
+      addNotification("Bannière globale retirée.", "success");
+    } catch (err: any) {
+      addNotification("Erreur lors du retrait de la bannière : " + err.message, "error");
+    }
   };
 
   const handleImpersonate = (u: any) => {
@@ -789,27 +869,141 @@ export default function SuperAdminModal({ isOpen, onClose }: SuperAdminModalProp
 
                   {/* Global Announcement Section Compact */}
                   <div className="bg-zinc-900/50 border border-zinc-700/50 p-4 rounded-lg flex flex-col gap-3">
-                    <div className="flex items-center gap-2 text-indigo-400">
-                      <Bell className="w-4 h-4" />
-                      <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider">Global Announcement</h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-indigo-400">
+                        <Bell className="w-4 h-4" />
+                        <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider">Annonce Globale</h3>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {([
+                          { key: 'info', label: 'Info', Icon: Info, active: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
+                          { key: 'warning', label: 'Avertissement', Icon: AlertTriangle, active: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+                          { key: 'urgent', label: 'Urgent', Icon: AlertOctagon, active: 'bg-red-500/20 text-red-300 border-red-500/40' },
+                        ] as const).map(({ key, label, Icon, active }) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setAnnouncementSeverity(key)}
+                            className={clsx(
+                              "px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1 transition-colors",
+                              announcementSeverity === key
+                                ? active
+                                : "bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                            )}
+                          >
+                            <Icon className="w-3 h-3" />
+                            <span>{label}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <p className="text-xs text-zinc-400">
-                      Send a system message to the default text channel of every server on the platform.
-                    </p>
-                    <textarea 
+
+                    {globalAnnouncement && (
+                      <div className="bg-zinc-950 border border-zinc-700/70 rounded-md p-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            <span className={clsx(
+                              "px-1.5 py-0.5 rounded",
+                              globalAnnouncement.severity === 'urgent' ? 'bg-red-500/20 text-red-300' :
+                              globalAnnouncement.severity === 'warning' ? 'bg-amber-500/20 text-amber-300' :
+                              'bg-indigo-500/20 text-indigo-300'
+                            )}>
+                              Bannière active • {globalAnnouncement.severity}
+                            </span>
+                            {globalAnnouncement.expiresAt && (
+                              <span className="text-zinc-500">
+                                Échéance : {new Date(globalAnnouncement.expiresAt).toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zinc-200 mt-1 break-words">{globalAnnouncement.message}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleClearGlobalBanner}
+                          className="px-2.5 py-1 bg-red-500/15 hover:bg-red-500 text-red-300 hover:text-white rounded text-[11px] font-medium shrink-0 transition-colors flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Retirer la bannière</span>
+                        </button>
+                      </div>
+                    )}
+
+                    <textarea
                       value={announcement}
                       onChange={e => setAnnouncement(e.target.value)}
-                      placeholder="Type your global announcement here..."
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded-md p-2.5 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500 min-h-[80px] resize-y"
+                      placeholder="Ex: Maintenance planifiée — le serveur doit être redémarré dans 24h..."
+                      className="w-full bg-zinc-950 border border-zinc-700 rounded-md p-2.5 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500 min-h-[72px] resize-y"
                     />
-                    <div className="flex justify-end">
-                      <button 
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-zinc-400 flex items-center gap-1 mr-1">
+                          <Clock className="w-3 h-3" />
+                          Compte à rebours :
+                        </span>
+                        {([
+                          { key: 'none', label: 'Aucun' },
+                          { key: '15m', label: '15 min' },
+                          { key: '1h', label: '1h' },
+                          { key: '6h', label: '6h' },
+                          { key: '24h', label: '24h' },
+                          { key: 'custom', label: 'Date précise' },
+                        ] as const).map(({ key, label }) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setCountdownPreset(key)}
+                            className={clsx(
+                              "px-2 py-0.5 rounded text-[11px] font-medium border transition-colors",
+                              countdownPreset === key
+                                ? "bg-indigo-600/30 border-indigo-500/50 text-indigo-200"
+                                : "bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                            )}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                        {countdownPreset === 'custom' && (
+                          <input
+                            type="datetime-local"
+                            value={customExpiresAt}
+                            onChange={(e) => setCustomExpiresAt(e.target.value)}
+                            className="bg-zinc-950 border border-zinc-700 rounded px-2 py-0.5 text-[11px] text-zinc-100 focus:outline-none focus:border-indigo-500"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-zinc-800">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
+                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={showBanner}
+                            onChange={(e) => setShowBanner(e.target.checked)}
+                            className="w-3.5 h-3.5 rounded border-zinc-600 bg-zinc-950 accent-indigo-500"
+                          />
+                          <span>Bannière globale en direct</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={postToServers}
+                            onChange={(e) => setPostToServers(e.target.checked)}
+                            className="w-3.5 h-3.5 rounded border-zinc-600 bg-zinc-950 accent-indigo-500"
+                          />
+                          <span>Message dans tous les serveurs</span>
+                        </label>
+                      </div>
+
+                      <button
                         onClick={handleGlobalAnnounce}
-                        disabled={!announcement.trim()}
+                        disabled={!announcement.trim() || (!showBanner && !postToServers)}
                         className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-medium rounded transition-colors flex items-center gap-1.5"
                       >
                         <Bell className="w-3.5 h-3.5" />
-                        Send to All Servers
+                        <span>Diffuser l'annonce</span>
                       </button>
                     </div>
                   </div>

@@ -102,7 +102,8 @@ export default function RightSidebar({
         if (membersRes.data && membersRes.data.length > 0) {
           const memberIds = membersRes.data.map((m) => m.user_id);
           setLocalUsers(memberIds);
-          const missingIds = memberIds.filter(id => !globalProfiles[id]);
+          const currentProfiles = useAppStore.getState().globalProfiles;
+          const missingIds = memberIds.filter(id => !currentProfiles[id]);
           if (missingIds.length > 0) {
             const { data: profs } = await supabase.from('profiles').select('*').in('id', missingIds);
             if (profs) useAppStore.getState().setGlobalProfiles(profs);
@@ -123,7 +124,8 @@ export default function RightSidebar({
           );
           const pArr = Array.from(participants);
           setLocalUsers(pArr);
-          const missingIds = pArr.filter(id => !globalProfiles[id]);
+          const currentProfiles = useAppStore.getState().globalProfiles;
+          const missingIds = pArr.filter(id => !currentProfiles[id]);
           if (missingIds.length > 0) {
             const { data: profs } = await supabase.from('profiles').select('*').in('id', missingIds);
             if (profs) useAppStore.getState().setGlobalProfiles(profs);
@@ -360,11 +362,13 @@ export default function RightSidebar({
     setSelectedDmId(null);
   };
 
-  const jumpToMessage = (result: any) => {
+  const jumpToMessage = async (result: any) => {
     const data = result.data || {};
     const serverId =
       data.server_id || data.serverId || result.server_id || result.serverId;
     const channelId =
+      data.dm_id ||
+      data.dmId ||
       data.channel_id ||
       data.channelId ||
       result.channel_id ||
@@ -382,7 +386,35 @@ export default function RightSidebar({
       jumpToFriend();
     } else if (isDmNotification) {
       setSelectedServerId(null);
-      if (channelId || authorId) setSelectedDmId(channelId || authorId);
+      let targetDmId = channelId;
+      if (!targetDmId && authorId && currentUser?.id) {
+        const localMatch =
+          unreadDMs.find(
+            (dm) =>
+              Array.isArray(dm.participants) &&
+              dm.participants.length === 2 &&
+              dm.participants.includes(currentUser.id) &&
+              dm.participants.includes(authorId)
+          ) ||
+          unreadDMs.find(
+            (dm) =>
+              Array.isArray(dm.participants) &&
+              dm.participants.includes(authorId)
+          );
+        if (localMatch?.id) {
+          targetDmId = localMatch.id;
+        } else {
+          const { data: dmRows } = await supabase
+            .from("dms")
+            .select("id, participants")
+            .contains("participants", [currentUser.id, authorId]);
+          const matchedDm =
+            dmRows?.find((dm: any) => Array.isArray(dm.participants) && dm.participants.length === 2) ||
+            dmRows?.[0];
+          if (matchedDm?.id) targetDmId = matchedDm.id;
+        }
+      }
+      if (targetDmId) setSelectedDmId(targetDmId);
       if (messageId) setHighlightedMessageId(messageId);
     } else {
       if (serverId) setSelectedServerId(serverId);

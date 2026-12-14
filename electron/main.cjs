@@ -470,25 +470,37 @@ ipcMain.on('tray-update', (_event, state) => {
   }
 });
 
-let uiohookAvailable = true;
+let uiohookAvailable = false;
+let latestShortcuts = {};
+
+function applyGlobalShortcutFallback() {
+  globalShortcut.unregisterAll();
+  if (uiohookAvailable) return;
+
+  const tryRegister = (accel, channel) => {
+    if (!accel || typeof accel !== 'string') return;
+    if (accel.startsWith('Mouse ')) return;
+    try {
+      globalShortcut.register(accel, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(channel);
+        }
+      });
+    } catch (e) {
+      console.warn(`[ShortcutFallback] Failed to register "${accel}":`, e?.message || e);
+    }
+  };
+
+  tryRegister(latestShortcuts?.mute, 'toggle-mute-global');
+  tryRegister(latestShortcuts?.deafen, 'toggle-deafen-global');
+}
+
+ipcMain.handle('is-uiohook-available', () => uiohookAvailable);
 
 // Global Shortcuts dynamic configuration
 ipcMain.on('update-shortcuts', (event, shortcuts) => {
-  globalShortcut.unregisterAll();
-
-  if (uiohookAvailable) return;
-
-  if (shortcuts?.mute) {
-    globalShortcut.register(shortcuts.mute, () => {
-      if (mainWindow) mainWindow.webContents.send('toggle-mute-global');
-    });
-  }
-
-  if (shortcuts?.deafen) {
-    globalShortcut.register(shortcuts.deafen, () => {
-      if (mainWindow) mainWindow.webContents.send('toggle-deafen-global');
-    });
-  }
+  latestShortcuts = shortcuts || {};
+  applyGlobalShortcutFallback();
 });
 
 // Badges
@@ -1664,8 +1676,18 @@ if (!gotTheLock) {
          }
       });
       uIOhook.start();
+      uiohookAvailable = true;
+      globalShortcut.unregisterAll();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('uiohook-status', true);
+      }
     } catch (err) {
+      uiohookAvailable = false;
       console.error('[uIOhook] start error:', err);
+      applyGlobalShortcutFallback();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('uiohook-status', false);
+      }
     }
 
     app.on('activate', function () {

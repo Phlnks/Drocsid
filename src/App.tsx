@@ -450,64 +450,78 @@ export default function App() {
     };
 
     let cleanupGlobalInput: (() => void) | undefined;
+    let cleanupUiohookStatus: (() => void) | undefined;
+    let isUiohookActive = false;
 
-    // Dans le useEffect des raccourcis globaux
-	if ((window as any).electron?.onGlobalInputEvent) {
-	  cleanupGlobalInput = (window as any).electron.onGlobalInputEvent((payload: any) => {
-		const { keybinds } = useAppStore.getState();
+    const electronApi = (window as any).electron;
 
-		if (payload.type === 'keydown') {
-		  if (checkShortcut(payload, keybinds.mute)) {
-			handleToggleMute();
-		  } else if (checkShortcut(payload, keybinds.deafen)) {
-			handleToggleDeafen();
-		  } else if (checkShortcut(payload, keybinds.pushToTalk)) {
-			handlePTTDown();
-		  }
-		} else if (payload.type === 'keyup') {
-		  const { keybinds, isPTTActive } = useAppStore.getState();
-		  if (checkShortcut(payload, keybinds.pushToTalk) || (isPTTActive && (
-			(keybinds.pushToTalk?.includes('CommandOrControl') && (payload.key === 'Control' || payload.key === 'Meta' || payload.key === 'CommandOrControl')) ||
-			(keybinds.pushToTalk?.includes('Alt') && payload.key === 'Alt') ||
-			(keybinds.pushToTalk?.includes('Shift') && payload.key === 'Shift')
-		  ))) {
-			handlePTTUp();
-		  }
-		} else if (payload.type === 'mousedown') {
-		  const { keybinds: kb, isPTTActive, connectedVoiceChannelId } = useAppStore.getState();
-		  const fakeEvt = { key: payload.button ?? '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+    if (electronApi?.onGlobalInputEvent) {
+      electronApi.isUiohookAvailable?.().then((available: boolean) => {
+        isUiohookActive = !!available;
+      }).catch(() => {});
 
-		  if (checkShortcut(fakeEvt, kb.pushToTalk)) {
-			if (!isPTTActive && connectedVoiceChannelId) {
-			  playPTTActivateSound();
-			  useAppStore.getState().setIsPTTActive(true);
-			}
-		  }
-		} else if (payload.type === 'mouseup') {
-		  const { keybinds: kb, isPTTActive } = useAppStore.getState();
-		  const fakeEvt = { key: payload.button ?? '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+      cleanupUiohookStatus = electronApi.onUiohookStatus?.((available: boolean) => {
+        isUiohookActive = !!available;
+      });
 
-		  if (checkShortcut(fakeEvt, kb.pushToTalk) && isPTTActive) {
-			playPTTDeactivateSound();
-			useAppStore.getState().setIsPTTActive(false);
-		  }
-		}
-	  });
+      cleanupGlobalInput = electronApi.onGlobalInputEvent((payload: any) => {
+        const { keybinds } = useAppStore.getState();
 
-	  (window as any).electron.onToggleMute?.(handleToggleMute);
-	  (window as any).electron.onToggleDeafen?.(handleToggleDeafen);
-	  (window as any).electron.onDisconnectVoice?.(handleDisconnectVoice);
-	  (window as any).electron.updateShortcuts?.(useAppStore.getState().keybinds);
-	} else if ((window as any).electron) {
-	  // fallback legacy seulement si uiohook indisponible
-	  (window as any).electron.onToggleMute?.(handleToggleMute);
-	  (window as any).electron.onToggleDeafen?.(handleToggleDeafen);
-	  (window as any).electron.onDisconnectVoice?.(handleDisconnectVoice);
-	  (window as any).electron.updateShortcuts?.(useAppStore.getState().keybinds);
-	}
+        if (payload.type === 'keydown') {
+          if (checkShortcut(payload, keybinds.mute)) {
+            handleToggleMute();
+          } else if (checkShortcut(payload, keybinds.deafen)) {
+            handleToggleDeafen();
+          } else if (checkShortcut(payload, keybinds.pushToTalk)) {
+            handlePTTDown();
+          }
+        } else if (payload.type === 'keyup') {
+          const { keybinds, isPTTActive } = useAppStore.getState();
+          if (checkShortcut(payload, keybinds.pushToTalk) || (isPTTActive && (
+            (keybinds.pushToTalk?.includes('CommandOrControl') && (payload.key === 'Control' || payload.key === 'Meta' || payload.key === 'CommandOrControl')) ||
+            (keybinds.pushToTalk?.includes('Alt') && payload.key === 'Alt') ||
+            (keybinds.pushToTalk?.includes('Shift') && payload.key === 'Shift')
+          ))) {
+            handlePTTUp();
+          }
+        } else if (payload.type === 'mousedown') {
+          const { keybinds: kb, isPTTActive, connectedVoiceChannelId } = useAppStore.getState();
+          const fakeEvt = { key: payload.button ?? '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+
+          if (checkShortcut(fakeEvt, kb.mute)) {
+            handleToggleMute();
+          } else if (checkShortcut(fakeEvt, kb.deafen)) {
+            handleToggleDeafen();
+          } else if (checkShortcut(fakeEvt, kb.pushToTalk)) {
+            if (!isPTTActive && connectedVoiceChannelId) {
+              playPTTActivateSound();
+              useAppStore.getState().setIsPTTActive(true);
+            }
+          }
+        } else if (payload.type === 'mouseup') {
+          const { keybinds: kb, isPTTActive } = useAppStore.getState();
+          const fakeEvt = { key: payload.button ?? '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+
+          if (checkShortcut(fakeEvt, kb.pushToTalk) && isPTTActive) {
+            playPTTDeactivateSound();
+            useAppStore.getState().setIsPTTActive(false);
+          }
+        }
+      });
+
+      electronApi.onToggleMute?.(handleToggleMute);
+      electronApi.onToggleDeafen?.(handleToggleDeafen);
+      electronApi.onDisconnectVoice?.(handleDisconnectVoice);
+      electronApi.updateShortcuts?.(useAppStore.getState().keybinds);
+    } else if (electronApi) {
+      electronApi.onToggleMute?.(handleToggleMute);
+      electronApi.onToggleDeafen?.(handleToggleDeafen);
+      electronApi.onDisconnectVoice?.(handleDisconnectVoice);
+      electronApi.updateShortcuts?.(useAppStore.getState().keybinds);
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((window as any).electron?.onGlobalInputEvent) return;
+      if (isUiohookActive) return;
 
       const { keybinds } = useAppStore.getState();
       const inInput = isInputFocused();
@@ -528,7 +542,7 @@ export default function App() {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if ((window as any).electron?.onGlobalInputEvent) return;
+      if (isUiohookActive) return;
       const { keybinds, isPTTActive } = useAppStore.getState();
       if (checkShortcut(e, keybinds.pushToTalk) || (isPTTActive && (
         (keybinds.pushToTalk?.includes('CommandOrControl') && (e.key === 'Control' || e.key === 'Meta')) ||
@@ -540,7 +554,7 @@ export default function App() {
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if ((window as any).electron?.onGlobalInputEvent) return;
+      if (isUiohookActive) return;
 
       const buttonMap: Record<number, string> = {
         1: 'Mouse Middle',
@@ -551,13 +565,19 @@ export default function App() {
       if (!buttonName) return;
 
       const { keybinds } = useAppStore.getState();
-      if (checkShortcut({ key: buttonName }, keybinds.pushToTalk)) {
+      if (checkShortcut({ key: buttonName }, keybinds.mute)) {
+        e.preventDefault();
+        handleToggleMute();
+      } else if (checkShortcut({ key: buttonName }, keybinds.deafen)) {
+        e.preventDefault();
+        handleToggleDeafen();
+      } else if (checkShortcut({ key: buttonName }, keybinds.pushToTalk)) {
         handlePTTDown();
       }
     };
 
     const handleMouseUp = (e: MouseEvent) => {
-      if ((window as any).electron?.onGlobalInputEvent) return;
+      if (isUiohookActive) return;
 
       const buttonMap: Record<number, string> = {
         1: 'Mouse Middle',
@@ -573,25 +593,34 @@ export default function App() {
       }
     };
 
+    const handleWindowBlur = () => {
+      if (!isUiohookActive && useAppStore.getState().isPTTActive) {
+        handlePTTUp();
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
-	  cleanupGlobalInput?.();
+      cleanupGlobalInput?.();
+      cleanupUiohookStatus?.();
 
-	  if ((window as any).electron) {
-		(window as any).electron.removeToggleMute?.(handleToggleMute);
-		(window as any).electron.removeToggleDeafen?.(handleToggleDeafen);
-		(window as any).electron.removeDisconnectVoice?.(handleDisconnectVoice);
-	  }
+      if (electronApi) {
+        electronApi.removeToggleMute?.(handleToggleMute);
+        electronApi.removeToggleDeafen?.(handleToggleDeafen);
+        electronApi.removeDisconnectVoice?.(handleDisconnectVoice);
+      }
 
-	  window.removeEventListener('keydown', handleKeyDown);
-	  window.removeEventListener('keyup', handleKeyUp);
-	  window.removeEventListener('mousedown', handleMouseDown);
-	  window.removeEventListener('mouseup', handleMouseUp);
-	};
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
   }, []);
 
   const isLocalSpeaking = useAppStore((state) =>
@@ -617,6 +646,7 @@ export default function App() {
 
   useEffect(() => {
     if (!userId) {
+      useAppStore.getState().setGlobalAnnouncement(null);
       if (socket.connected) {
         socket.disconnect();
       }
@@ -649,8 +679,13 @@ export default function App() {
       }
     };
 
+    const handleGlobalAnnouncement = (announcement: any) => {
+      useAppStore.getState().setGlobalAnnouncement(announcement || null);
+    };
+
     socket.on('online-users', handleOnlineUsers);
     socket.on('voice-participants-update', handleVoiceParticipantsUpdate);
+    socket.on('global-announcement', handleGlobalAnnouncement);
 
     const pendingInvite = getPendingInvite();
     if (pendingInvite) {
@@ -663,6 +698,7 @@ export default function App() {
       socket.off('connect', handleConnect);
       socket.off('online-users', handleOnlineUsers);
       socket.off('voice-participants-update', handleVoiceParticipantsUpdate);
+      socket.off('global-announcement', handleGlobalAnnouncement);
     };
   }, [userId, setOnlineUserIds, addNotification, t, joinServerWithInvite]);
 

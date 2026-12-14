@@ -67,6 +67,9 @@ declare global {
       updateShortcuts: (shortcuts: any) => void;
       updateTray: (state: any) => void;
       setLaunchAtStartup: (enabled: boolean) => void;
+      onGlobalInputEvent?: (callback: (payload: any) => void) => () => void;
+      isUiohookAvailable?: () => Promise<boolean>;
+      onUiohookStatus?: (callback: (available: boolean) => void) => () => void;
 
       startAppAudioCapture: (pid: number) => Promise<AppAudioStatusResponse>;
       stopAppAudioCapture: () => Promise<AppAudioStatusResponse>;

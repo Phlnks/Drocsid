@@ -107,6 +107,7 @@ export default function WebRTCManager() {
 	} = useAppStore();
 
   const roomRef = useRef<Room | null>(null);
+  const [connectedRoom, setConnectedRoom] = useState<Room | null>(null);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Refs pour les tracks publiées — vidéo ET audio du screen share
@@ -470,7 +471,7 @@ export default function WebRTCManager() {
 		  isElectron,
 		);
 
-		if (!room || !lp) return;
+		if (!room || !lp || room.state !== 'connected') return;
 
 		// Si le mode est PTT mais qu'il n'y a pas de touche configurée,
 		// on se comporte comme en voice_activity (toujours ON côté LiveKit).
@@ -487,39 +488,18 @@ export default function WebRTCManager() {
 
 		const beforePub = lp.getTrackPublication(Track.Source.Microphone) as any;
 		const beforeTrack = beforePub?.track as LocalAudioTrack | undefined;
-		const beforeMedia = beforeTrack?.mediaStreamTrack;
 
-		console.warn('[WebRTC] 🎯 micShouldBeEnabled =', micShouldBeEnabled);
-		console.warn('[WebRTC] BEFORE setMicrophoneEnabled', {
-		  hasPublication: !!beforePub,
-		  pubMuted: beforePub?.isMuted,
-		  trackSid: beforePub?.trackSid,
-		  trackExists: !!beforeTrack,
-		  readyState: beforeMedia?.readyState,
-		  enabled: beforeMedia?.enabled,
-		  muted: beforeMedia?.muted,
-		});
-
-		try {
-		  // On laisse LiveKit gérer le (re)mute/unmute
-		  await lp.setMicrophoneEnabled(micShouldBeEnabled);
-		} catch (e) {
-		  console.error('[WebRTC] setMicrophoneEnabled failed:', e);
+		if (beforeTrack) {
+		  try {
+			if (micShouldBeEnabled) {
+			  await beforeTrack.unmute();
+			} else {
+			  await beforeTrack.mute();
+			}
+		  } catch (e) {
+			console.error('[WebRTC] localAudioTrack mute/unmute failed:', e);
+		  }
 		}
-
-		const afterPub = lp.getTrackPublication(Track.Source.Microphone) as any;
-		const afterTrack = afterPub?.track as LocalAudioTrack | undefined;
-		const afterMedia = afterTrack?.mediaStreamTrack;
-
-		console.warn('[WebRTC] AFTER setMicrophoneEnabled', {
-		  hasPublication: !!afterPub,
-		  pubMuted: afterPub?.isMuted,
-		  trackSid: afterPub?.trackSid,
-		  trackExists: !!afterTrack,
-		  readyState: afterMedia?.readyState,
-		  enabled: afterMedia?.enabled,
-		  muted: afterMedia?.muted,
-		});
 
 		if (connectedVoiceChannelId && currentUser) {
 		  socket.emit('voice-state-update', {
@@ -761,12 +741,13 @@ export default function WebRTCManager() {
 
   // Screen share publish vidéo / audio
   useEffect(() => {
-    if (!connectedVoiceChannelId || !currentUser || !roomRef.current) return;
+    if (!connectedVoiceChannelId || !currentUser || !connectedRoom || connectedRoom.state !== 'connected') return;
 
+    let cancelled = false;
     const updateScreenshare = async () => {
       try {
-        const participant = roomRef.current?.localParticipant;
-        if (!participant) return;
+        const participant = connectedRoom.localParticipant;
+        if (!participant || cancelled) return;
 
         if (localScreenShareStream) {
           const videoTrack = localScreenShareStream.getVideoTracks()[0];
@@ -880,13 +861,16 @@ export default function WebRTCManager() {
     };
 
     updateScreenshare();
+    return () => {
+      cancelled = true;
+    };
   }, [
     localScreenShareStream,
     connectedVoiceChannelId,
     currentUser,
     activeShareSource,
     screenShareHasAudio,
-    roomRef.current,
+    connectedRoom,
   ]);
 
 
@@ -1510,73 +1494,13 @@ export default function WebRTCManager() {
         });
 
         await room.connect(livekitUrl, token);
+        if (!isMounted) {
+          room.disconnect();
+          return;
+        }
+        setConnectedRoom(room);
         console.log('[WebRTC] Connected to LiveKit Room:', connectedVoiceChannelId);        
         console.warn('[LK 1] ✅ Room connectée | state:', room.state, '| participants distants:', room.remoteParticipants.size);
-
-        // ── Explicitly acquire and publish microphone stream on room connect/switch ──
-        try {
-          if (rawMicStreamRef.current) {
-            rawMicStreamRef.current.getTracks().forEach(t => t.stop());
-          }
-
-          const currentSettings = useAppStore.getState().voiceSettings;
-          const currentIsMuted = useAppStore.getState().isVoiceMuted;
-          const currentIsDeafened = useAppStore.getState().isDeafened;
-          
-          let newStream: MediaStream | null = null;
-          try {
-            newStream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                echoCancellation: currentSettings.echoCancellation ?? true,
-                noiseSuppression: currentSettings.noiseSuppression ?? true,
-                autoGainControl: currentSettings.autoGainControl ?? true,
-                ...(currentSettings.selectedMicrophoneId ? { deviceId: { exact: currentSettings.selectedMicrophoneId } } : {})
-              }
-            });
-          } catch (e) {
-            console.warn('[WebRTC] Connect mic acquisition with exact constraint failed, falling back to default:', e);
-            newStream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                echoCancellation: currentSettings.echoCancellation ?? true,
-                noiseSuppression: currentSettings.noiseSuppression ?? true,
-                autoGainControl: currentSettings.autoGainControl ?? true,
-              }
-            });
-          }
-
-          rawMicStreamRef.current = newStream;
-
-          const existingPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-          if (existingPub && existingPub.track) {
-            await room.localParticipant.unpublishTrack(existingPub.track as LocalAudioTrack);
-          }
-
-          if (noiseFilterPipelineRef.current) {
-            noiseFilterPipelineRef.current.destroy();
-            noiseFilterPipelineRef.current = null;
-          }
-          const pipeline = await createNoiseFilterPipeline(newStream, currentSettings.rnnoiseEnabled !== false);
-          noiseFilterPipelineRef.current = pipeline;
-
-          await setupLocalAnalyser(pipeline);
-          const audioTrack = pipeline.outputTrack;
-          if (audioTrack && isMounted) {
-            const localAudioTrack = new LocalAudioTrack(audioTrack);
-            if (currentIsMuted || currentIsDeafened) {
-              await localAudioTrack.mute();
-            }
-
-            await room.localParticipant.publishTrack(localAudioTrack, {
-              source: Track.Source.Microphone,
-              red: true,
-              dtx: true,
-            });
-
-            console.log('[WebRTC] Microphone track successfully published on initial connection/switch.');
-          }
-        } catch (err) {
-          console.error("[WebRTC] Connect mic publish error:", err);
-        }
 
         if (isMounted) {
           latestQuality = mapConnectionQuality(room.localParticipant?.connectionQuality);
@@ -1636,17 +1560,18 @@ export default function WebRTCManager() {
         (room as any)._onSocketConnect = emitJoinVoiceChannel; // on stocke pour nettoyer
 
         try {
-          // Capturer le micro brut, réutiliser si existe (changement de salon) seulement si le périphérique correspond
-          let rawMicStream = rawMicStreamRef.current;
-          const currentTrack = rawMicStream?.getAudioTracks()[0];
-          const currentTrackDeviceId = currentTrack?.getSettings?.()?.deviceId;
-          const desiredDeviceId = voiceSettings.selectedMicrophoneId;
-          const isDeviceMismatch = !!desiredDeviceId && !!currentTrackDeviceId && currentTrackDeviceId !== desiredDeviceId;
+          // Toujours acquérir un flux micro brut frais lors de la connexion/changement de salon
+          if (noiseFilterPipelineRef.current) {
+            noiseFilterPipelineRef.current.destroy();
+            noiseFilterPipelineRef.current = null;
+          }
+          if (rawMicStreamRef.current) {
+            rawMicStreamRef.current.getTracks().forEach(t => t.stop());
+            rawMicStreamRef.current = null;
+          }
 
-          if (!rawMicStream || rawMicStream.getTracks().some(t => t.readyState === 'ended') || isDeviceMismatch) {
-            if (rawMicStream) {
-              rawMicStream.getTracks().forEach(t => t.stop());
-            }
+          let rawMicStream: MediaStream | null = null;
+          {
 
             try {
               rawMicStream = await navigator.mediaDevices.getUserMedia({
@@ -1688,30 +1613,39 @@ export default function WebRTCManager() {
               autoGainControl: voiceSettings.autoGainControl,
             };
 
+            if (!isMounted || room.state !== 'connected') {
+              rawMicStream?.getTracks().forEach(t => t.stop());
+              return;
+            }
             if (noiseFilterPipelineRef.current) {
               noiseFilterPipelineRef.current.destroy();
               noiseFilterPipelineRef.current = null;
             }
             const pipeline = await createNoiseFilterPipeline(rawMicStream, voiceSettings.rnnoiseEnabled !== false);
+            if (!isMounted || room.state !== 'connected') {
+              pipeline.destroy();
+              rawMicStream.getTracks().forEach(t => t.stop());
+              if (rawMicStreamRef.current === rawMicStream) rawMicStreamRef.current = null;
+              return;
+            }
             noiseFilterPipelineRef.current = pipeline;
 
             await setupLocalAnalyser(pipeline);
-          } else {
-            console.log("Reusing existing microphone stream for seamless channel switch.");
-            if (noiseFilterPipelineRef.current) {
-              await setupLocalAnalyser(noiseFilterPipelineRef.current);
-            } else if (rawMicStreamRef.current) {
-              const pipeline = await createNoiseFilterPipeline(rawMicStreamRef.current, voiceSettings.rnnoiseEnabled !== false);
-              noiseFilterPipelineRef.current = pipeline;
-              await setupLocalAnalyser(pipeline);
+            if (!isMounted || room.state !== 'connected') {
+              return;
             }
+          }
+
+          const existingPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+          if (existingPub && existingPub.track) {
+            await room.localParticipant.unpublishTrack(existingPub.track as LocalAudioTrack);
           }
 
           const audioTrack = noiseFilterPipelineRef.current
             ? noiseFilterPipelineRef.current.outputTrack
             : rawMicStreamRef.current?.getAudioTracks()[0];
           console.warn('[LK DEBUG] audioTrack apres NoiseGate:', audioTrack, '| mic tracks:', rawMicStreamRef.current?.getTracks().length);
-          if (audioTrack) {
+          if (audioTrack && isMounted && room.state === 'connected') {
             const localAudioTrack = new LocalAudioTrack(audioTrack);
             const latestState = useAppStore.getState();
             const hasPttKey = !!latestState.keybinds?.pushToTalk;
@@ -1727,6 +1661,17 @@ export default function WebRTCManager() {
               red: true,
               dtx: true,
             });
+            const postState = useAppStore.getState();
+            const postPttMuted =
+              postState.voiceSettings.inputMode === 'push_to_talk' &&
+              !!postState.keybinds?.pushToTalk &&
+              !postState.isPTTActive;
+            const shouldBeMutedPost = postState.isVoiceMuted || postState.isDeafened || postPttMuted;
+            if (shouldBeMutedPost && !localAudioTrack.isMuted) {
+              await localAudioTrack.mute();
+            } else if (!shouldBeMutedPost && localAudioTrack.isMuted) {
+              await localAudioTrack.unmute();
+            }
             const _iceRaw = (room.engine?.pcManager?.publisher as any)?.pc?.getConfiguration();
             console.warn('[LK 1b] ICE config:', JSON.stringify({
               ..._iceRaw,
@@ -1775,6 +1720,7 @@ export default function WebRTCManager() {
       publishedScreenTrackRef.current = null;
       publishedScreenAudioTrackRef.current = null;
       (useAppStore.getState() as any).publishedScreenTrack = null;
+      setConnectedRoom(null);
 
       const currentState = useAppStore.getState();
       const isCompletelyDisconnecting = !currentState.connectedVoiceChannelId;

@@ -200,6 +200,10 @@ export default function MessageInput({
   const recordingIntervalRef = useRef<any>(null);
   const recordingTimeRef = useRef(0);
   const recordingCancelledRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingSessionRef = useRef(0);
+  const isMountedRef = useRef(true);
   const addMenuRef = useRef<HTMLDivElement>(null);
   const voicePreviewAudioRef = useRef<HTMLAudioElement>(null);
   const activeOptionRef = useRef<HTMLDivElement>(null);
@@ -353,19 +357,43 @@ export default function MessageInput({
     setVoiceDuration(pendingVoice?.duration || 0);
   }, [channelId, pendingVoice?.id, pendingVoice?.duration]);
 
+  const cleanupRecordingHardware = () => {
+    recordingSessionRef.current += 1;
+    if (recordingIntervalRef.current) {
+      clearInterval(recordingIntervalRef.current);
+      recordingIntervalRef.current = null;
+    }
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (rec && rec.state !== "inactive") {
+      try {
+        rec.stop();
+      } catch {}
+    }
+    if (recordingStreamRef.current) {
+      recordingStreamRef.current.getTracks().forEach((t) => t.stop());
+      recordingStreamRef.current = null;
+    }
+  };
+
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
-        try {
-          mediaRecorder.stream.getTracks().forEach((t) => t.stop());
-          mediaRecorder.stop();
-        } catch {}
-      }
-      if (recordingIntervalRef.current) {
-        clearInterval(recordingIntervalRef.current);
-      }
+      isMountedRef.current = false;
+      recordingCancelledRef.current = true;
+      cleanupRecordingHardware();
     };
-  }, [mediaRecorder]);
+  }, []);
+
+  // Cancel any active voice recording when switching channels
+  useEffect(() => {
+    if (isRecording || mediaRecorderRef.current || recordingStreamRef.current) {
+      recordingCancelledRef.current = true;
+      cleanupRecordingHardware();
+      setIsRecording(false);
+      setMediaRecorder(null);
+    }
+  }, [channelId]);
 
   useEffect(() => {
     const el = voicePreviewAudioRef.current;
@@ -377,8 +405,26 @@ export default function MessageInput({
   }, [voiceSettings?.selectedSpeakerId, pendingVoice?.id]);
 
   const startRecording = async () => {
+    if (isRecording || mediaRecorderRef.current) return;
+    const sessionId = ++recordingSessionRef.current;
+    recordingCancelledRef.current = false;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const selectedMicId = voiceSettings?.selectedMicrophoneId;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+
+      if (!isMountedRef.current || recordingCancelledRef.current || sessionId !== recordingSessionRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      recordingStreamRef.current = stream;
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
@@ -390,7 +436,6 @@ export default function MessageInput({
       const chunks: Blob[] = [];
       const targetChannelId = channelId;
 
-      recordingCancelledRef.current = false;
       recordingTimeRef.current = 0;
 
       recorder.ondataavailable = (e) => {
@@ -398,7 +443,13 @@ export default function MessageInput({
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
-        if (recordingCancelledRef.current) {
+        if (recordingStreamRef.current === stream) {
+          recordingStreamRef.current = null;
+        }
+        if (mediaRecorderRef.current === recorder) {
+          mediaRecorderRef.current = null;
+        }
+        if (recordingCancelledRef.current || !isMountedRef.current) {
           recordingCancelledRef.current = false;
           return;
         }
@@ -424,6 +475,7 @@ export default function MessageInput({
         );
       };
 
+      mediaRecorderRef.current = recorder;
       recorder.start();
       setMediaRecorder(recorder);
       setIsRecording(true);
@@ -439,23 +491,26 @@ export default function MessageInput({
   };
 
   const stopRecording = () => {
-    if (mediaRecorder && isRecording) {
+    const rec = mediaRecorderRef.current || mediaRecorder;
+    if (rec && isRecording) {
       recordingCancelledRef.current = false;
-      mediaRecorder.stop();
+      if (rec.state !== "inactive") {
+        rec.stop();
+      }
       setIsRecording(false);
       setMediaRecorder(null);
-      clearInterval(recordingIntervalRef.current);
+      if (recordingIntervalRef.current) {
+        clearInterval(recordingIntervalRef.current);
+        recordingIntervalRef.current = null;
+      }
     }
   };
 
   const cancelRecording = () => {
     recordingCancelledRef.current = true;
     setIsRecording(false);
-    if (mediaRecorder && mediaRecorder.state !== "inactive") {
-      mediaRecorder.stop();
-    }
     setMediaRecorder(null);
-    clearInterval(recordingIntervalRef.current);
+    cleanupRecordingHardware();
   };
 
   const toggleVoicePreviewPlay = () => {
