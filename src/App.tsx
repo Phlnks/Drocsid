@@ -306,7 +306,7 @@ export default function App() {
         await supabase
           .from('invites')
           .update({ uses: (invite.uses || 0) + 1 })
-          .eq('id', invite.id);
+          .eq('code', invite.code);
 
         // Server audit log
         await supabase.from('server_logs').insert({

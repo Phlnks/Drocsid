@@ -366,29 +366,43 @@ export default function WebRTCManager() {
       } else { setConnectedVoiceChannelId(null); }
     };
     const handleForceMute = (data: { mute: boolean }) => {
-      if (data.mute && !isVoiceMuted) { playMuteSound(); setIsVoiceMuted(true); }
-      else if (!data.mute && isVoiceMuted) { playUnmuteSound(); setIsVoiceMuted(false); }
+      const state = useAppStore.getState();
+      const nextMuted = Boolean(data.mute);
+      if (nextMuted && !state.isVoiceMuted) {
+        playMuteSound();
+        setIsVoiceMuted(true);
+      } else if (!nextMuted && state.isVoiceMuted) {
+        playUnmuteSound();
+        setIsVoiceMuted(false);
+      }
+      if (state.connectedVoiceChannelId && currentUser) {
+        socket.emit('voice-state-update', {
+          channelId: state.connectedVoiceChannelId,
+          userId: currentUser.id,
+          updates: { isMuted: nextMuted, isDeafened: state.isDeafened },
+        });
+      }
     };
     socket.on('force-move', handleForceMove);
     socket.on('force-mute', handleForceMute);
     return () => { socket.off('force-move', handleForceMove); socket.off('force-mute', handleForceMute); };
-  }, [setConnectedVoiceChannelId, isVoiceMuted, setIsVoiceMuted]);
+  }, [setConnectedVoiceChannelId, setIsVoiceMuted, currentUser]);
 
 
 	// ─── LiveKit <-> UI Sync ───────────────────────────────────────────────────
 	// LiveKit = source de vérité pour la présence ET l'état micro réel.
 	useEffect(() => {
-	  if (!connectedVoiceChannelId || !roomRef.current || !currentUser) return;
+	  if (!connectedVoiceChannelId || !connectedRoom || !currentUser) return;
 
-	  const room = roomRef.current;
+	  const room = connectedRoom;
 
 	  const syncPresenceOnly = () => {
-		if (!roomRef.current || !connectedVoiceChannelId) return;
+		if (room.state !== 'connected' || !connectedVoiceChannelId) return;
 
 		const identities = Array.from(
 		  new Set([
 			currentUser.id,
-			...Array.from(roomRef.current.remoteParticipants.values())
+			...Array.from(room.remoteParticipants.values())
 			  .map(p => p.identity)
 			  .filter((id): id is string => !!id && !id.endsWith('-appaudio'))
 		  ])
@@ -398,19 +412,7 @@ export default function WebRTCManager() {
 	  };
 
 	  const syncMuteStateFromLiveKit = () => {
-		if (!roomRef.current || !connectedVoiceChannelId) return;
-
-		Array.from(roomRef.current.remoteParticipants.values()).forEach((p) => {
-		  if (!p.identity || p.identity.endsWith('-appaudio')) return;
-
-		  socket.emit('voice-state-update', {
-			channelId: connectedVoiceChannelId,
-			userId: p.identity,
-			updates: {
-			  isMuted: !p.isMicrophoneEnabled,
-			},
-		  });
-		});
+		if (room.state !== 'connected' || !connectedVoiceChannelId) return;
 
 		socket.emit('voice-state-update', {
 		  channelId: connectedVoiceChannelId,
@@ -443,7 +445,7 @@ export default function WebRTCManager() {
 		room.off(RoomEvent.Reconnected, syncFull);
 		clearInterval(interval);
 	  };
-	}, [connectedVoiceChannelId, syncVoiceParticipantsWithLiveKit, currentUser]);
+	}, [connectedRoom, connectedVoiceChannelId, syncVoiceParticipantsWithLiveKit, currentUser]);
 
 
   // ─── Mute local mic ────────────────────────────────────────────────────────   
@@ -459,7 +461,15 @@ export default function WebRTCManager() {
 	  );
 
 	  const run = async () => {
-		const room = roomRef.current;
+		if (connectedVoiceChannelId && currentUser) {
+		  socket.emit('voice-state-update', {
+			channelId: connectedVoiceChannelId,
+			userId: currentUser.id,
+			updates: { isMuted: isVoiceMuted, isDeafened },
+		  });
+		}
+
+		const room = connectedRoom || roomRef.current;
 		const lp = room?.localParticipant;
 
 		console.warn(
@@ -500,18 +510,11 @@ export default function WebRTCManager() {
 			console.error('[WebRTC] localAudioTrack mute/unmute failed:', e);
 		  }
 		}
-
-		if (connectedVoiceChannelId && currentUser) {
-		  socket.emit('voice-state-update', {
-			channelId: connectedVoiceChannelId,
-			userId: currentUser.id,
-			updates: { isMuted: isVoiceMuted, isDeafened },
-		  });
-		}
 	  };
 
 	  run();
 	}, [
+	  connectedRoom,
 	  isVoiceMuted,
 	  isDeafened,
 	  isPTTActive,
@@ -1014,7 +1017,6 @@ export default function WebRTCManager() {
         stopMicTrackOnMute: false 
       }
     });
-    roomRef.current = room;
 
     const mapConnectionQuality = (q?: ConnectionQuality): VoiceNetworkQuality => {
       switch (q) {
@@ -1211,8 +1213,10 @@ export default function WebRTCManager() {
         });
 
         let accessToken = await getFreshAccessToken();
+        if (!isMounted) return;
         if (!accessToken) {
           accessToken = await getFreshAccessToken(true);
+          if (!isMounted) return;
         }
         if (!accessToken) {
           console.error("Failed to fetch LiveKit token: missing Supabase access token");
@@ -1229,9 +1233,11 @@ export default function WebRTCManager() {
           },
           body: requestTokenPayload,
         });
+        if (!isMounted) return;
 
         if (res.status === 401) {
           const refreshedToken = await getFreshAccessToken(true);
+          if (!isMounted) return;
           if (refreshedToken) {
             res = await fetch(finalTokenEndpoint, {
               method: 'POST',
@@ -1241,6 +1247,7 @@ export default function WebRTCManager() {
               },
               body: requestTokenPayload,
             });
+            if (!isMounted) return;
           }
         }
 
@@ -1261,7 +1268,9 @@ export default function WebRTCManager() {
         }
 
         const data = await res.json();
+        if (!isMounted) return;
         const token = data.participantToken || data.token;
+        roomRef.current = room;
 
         // ── Réception des tracks distantes ──
         room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication: RemoteTrackPublication, participant: Participant) => {
@@ -1536,6 +1545,10 @@ export default function WebRTCManager() {
         });
 
         const { data: profile } = await supabase.from('profiles').select('*').eq('id', currentUser.id).maybeSingle();
+        if (!isMounted || room.state !== 'connected') {
+          room.disconnect();
+          return;
+        }
         socket.emit('join-channel', connectedVoiceChannelId);
         
         const emitJoinVoiceChannel = () => {
@@ -1775,14 +1788,6 @@ export default function WebRTCManager() {
 		setRemoteScreenShareAudioTracks({});
 		setViewingScreenShares(new Set());
 		setActiveStreamFocus(null);
-		socket.emit('voice-state-update', {
-		  channelId: connectedVoiceChannelId,
-		  userId: currentUser.id,
-		  updates: {
-			viewingStreams: [],
-			isStreaming: false,
-		  },
-		});
       socket.emit('leave-voice-channel', { channelId: connectedVoiceChannelId, userId: currentUser.id });
     };
   }, [connectedVoiceChannelId, currentUser]);

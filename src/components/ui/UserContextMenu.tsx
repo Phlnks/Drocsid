@@ -18,12 +18,13 @@ interface UserContextMenuProps {
   username: string;
   serverId?: string | null;
   dmId?: string | null;
+  voiceChannelId?: string | null;
   position: { x: number; y: number };
   onClose: () => void;
   onViewProfile?: () => void;
 }
 
-export default function UserContextMenu({ userId, username, serverId, dmId, position, onClose, onViewProfile }: UserContextMenuProps) {
+export default function UserContextMenu({ userId, username, serverId, dmId, voiceChannelId, position, onClose, onViewProfile }: UserContextMenuProps) {
   const { t } = useTranslation();
   const [relationship, setRelationship] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -207,8 +208,10 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
   const handleMuteUser = () => {
     if (!userId) return;
     onClose();
-    const targetVoiceState = Object.values(voiceParticipants).flat().find(p => p.id === userId);
-    const currentlyMuted = targetVoiceState?.isMuted || false;
+    const scopedState = voiceChannelId
+      ? (voiceParticipants[voiceChannelId] || []).find(p => p.id === userId)
+      : Object.values(voiceParticipants).flat().find(p => p.id === userId);
+    const currentlyMuted = scopedState?.isMuted || false;
     socket.emit('force-mute', { userId, mute: !currentlyMuted, serverId });
   };
 
@@ -330,7 +333,9 @@ export default function UserContextMenu({ userId, username, serverId, dmId, posi
   // Adjust position to keep menu within viewport
   const menuWidth = 200;
   const isSelf = userId === user?.id;
-  const targetVoiceState = Object.values(voiceParticipants).flat().find(p => p.id === userId);
+  const targetVoiceState = voiceChannelId
+    ? (voiceParticipants[voiceChannelId] || []).find(p => p.id === userId)
+    : Object.values(voiceParticipants).flat().find(p => p.id === userId);
   const { addNotification } = useAppStore();
   const showAdminActions = serverId && !isSelf && (canBan || canMove || canMute || canChangeUsername);
   let menuHeight = 160;

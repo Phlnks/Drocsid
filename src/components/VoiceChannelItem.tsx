@@ -333,6 +333,7 @@ export default function VoiceChannelItem({
           userId={contextMenu.userId}
           username={contextMenu.username}
           serverId={selectedServerId}
+          voiceChannelId={channel.id}
           position={{ x: contextMenu.x, y: contextMenu.y }}
           onClose={() => setContextMenu(null)}
           onViewProfile={() => {

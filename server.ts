@@ -1692,7 +1692,7 @@ async function startServer() {
       if (!(await ensureChannelAccess(channelId))) return;
 
       // 1. Règle d'unicité stricte : Nettoyer l'utilisateur authentifié de TOUS les autres salons vocaux
-      voiceRooms.forEach(async (participantsMap, otherChannelId) => {
+      for (const [otherChannelId, participantsMap] of voiceRooms.entries()) {
         if (otherChannelId !== channelId && participantsMap.has(currentUserId)) {
           participantsMap.delete(currentUserId);
           io.emit("voice-participants-update", {
@@ -1703,7 +1703,7 @@ async function startServer() {
             await cleanupVoiceRoom(otherChannelId);
           }
         }
-      });
+      }
 
       const existingVoice = socketVoiceMap.get(socket.id);
       if (existingVoice && existingVoice.channelId !== channelId) {
@@ -1754,11 +1754,9 @@ async function startServer() {
       if (targetUserId && targetUserId !== currentUserId) return;
       if (!(await ensureChannelAccess(channelId))) return;
 
-      let room = voiceRooms.get(channelId);
-      if (!room) {
-        room = new Map();
-        voiceRooms.set(channelId, room);
-      }
+      const room = voiceRooms.get(channelId);
+      if (!room || !room.has(currentUserId)) return;
+
       const existingUser = room.get(currentUserId) || { id: currentUserId };
       room.set(currentUserId, { ...existingUser, ...updates, id: currentUserId });
       io.emit("voice-participants-update", {

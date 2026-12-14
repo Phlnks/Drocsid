@@ -625,7 +625,7 @@ export default function ServerList() {
       if (joinError) throw joinError;
 
       // Increment invite uses
-      await supabase.from("invites").update({ uses: (invite.uses || 0) + 1 }).eq("id", invite.id);
+      await supabase.from("invites").update({ uses: (invite.uses || 0) + 1 }).eq("code", invite.code);
 
       await supabase.from("server_logs").insert({
         server_id: serverId,

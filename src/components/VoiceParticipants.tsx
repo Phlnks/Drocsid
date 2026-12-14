@@ -181,6 +181,7 @@ export default function VoiceParticipants({ channelId }: VoiceParticipantsProps)
           userId={contextMenu.userId}
           username={contextMenu.username}
           serverId={useAppStore.getState().selectedServerId}
+          voiceChannelId={activeChannelId}
           position={{ x: contextMenu.x, y: contextMenu.y }}
           onClose={() => setContextMenu(null)}
           onViewProfile={() => {

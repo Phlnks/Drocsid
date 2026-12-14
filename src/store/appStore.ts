@@ -858,6 +858,7 @@ export const useAppStore = create<AppState>((set) => ({
         name: profile?.username || profile?.display_name || 'Utilisateur',
         avatarUrl: profile?.avatar_url,
         isMuted: false, // Default till update
+        isDeafened: false,
         isStreaming: false,
         joinedAt: new Date().toISOString()
       });
