@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
@@ -71,6 +71,7 @@ export default function ChannelList() {
     serverNotifPrefs,
     channelNotifPrefs,
     setChannelNotifPref,
+    unreadNotifications,
   } = useAppStore();
   const cachedServerEntry = selectedServerId ? serverDataCache[selectedServerId] : undefined;
   const [channels, setChannels] = useState<any[]>(() => cachedServerEntry?.channels || []);
@@ -100,35 +101,29 @@ export default function ChannelList() {
     y: number;
     channel: any;
   } | null>(null);
-  const [channelMentions, setChannelMentions] = useState<
-    Record<string, number>
-  >({});
+  const channelMentions = useMemo(() => {
+    if (!selectedServerId) return {} as Record<string, number>;
+    const counts: Record<string, number> = {};
+    for (const n of unreadNotifications || []) {
+      if (n.type !== "mention" && n.type !== "reply") continue;
+      const data = n.data || {};
+      if (data?.server_id === selectedServerId && data?.channel_id) {
+        counts[data.channel_id] = (counts[data.channel_id] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [unreadNotifications, selectedServerId]);
 
   useEscapeKey(!!channelContextMenu, () => setChannelContextMenu(null), 70);
   useEscapeKey(isServerMenuOpen, () => setIsServerMenuOpen(false), 40);
 
   useEffect(() => {
-    const handleNotificationsRead = (e: Event) => {
-      const detail = (e as CustomEvent).detail || {};
-      if (detail.serverId && detail.serverId === selectedServerId && !detail.channelId) {
-        setChannelMentions({});
-      } else if (detail.channelId) {
-        setChannelMentions((prev) => {
-          if (!prev[detail.channelId]) return prev;
-          const next = { ...prev };
-          delete next[detail.channelId];
-          return next;
-        });
-      }
-    };
     const handleOpenCreateChannel = () => {
       setSelectedCategoryIdForNewChannel(null);
       setIsModalOpen(true);
     };
-    window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
     window.addEventListener("drocsid:open-create-channel", handleOpenCreateChannel);
     return () => {
-      window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
       window.removeEventListener("drocsid:open-create-channel", handleOpenCreateChannel);
     };
   }, [selectedServerId]);
@@ -179,36 +174,8 @@ export default function ChannelList() {
       }
     };
 
-    const fetchMentionsCount = async () => {
-      const { data: notifsData } = await supabase
-        .from("notifications")
-        .select("type, data")
-        .eq("user_id", userId)
-        .eq("read", false)
-        .in("type", ["mention", "reply"]);
-
-      if (isCancelled || !notifsData) return;
-
-      const counts: Record<string, number> = {};
-      notifsData.forEach((n) => {
-        let data = n.data;
-        if (typeof data === "string") {
-          try {
-            data = JSON.parse(data);
-          } catch {}
-        }
-        if (data?.server_id === selectedServerId && data?.channel_id) {
-          counts[data.channel_id] = (counts[data.channel_id] || 0) + 1;
-        }
-      });
-      setChannelMentions(counts);
-    };
-
-    const fetchInitialServerAndMentions = async () => {
-      const [entry] = await Promise.all([
-        ensureServerData(selectedServerId, { currentUserId: userId }),
-        fetchMentionsCount(),
-      ]);
+    const fetchInitialServer = async () => {
+      const entry = await ensureServerData(selectedServerId, { currentUserId: userId });
 
       if (isCancelled || !entry) return;
 
@@ -220,7 +187,7 @@ export default function ChannelList() {
       );
     };
 
-    fetchInitialServerAndMentions();
+    fetchInitialServer();
 
     const channelName = `server_${selectedServerId}_${userId}`;
     supabase.getChannels().forEach((c) => {
@@ -371,18 +338,6 @@ export default function ChannelList() {
             },
             userId
           );
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        () => {
-          void fetchMentionsCount();
         }
       )
       .subscribe();

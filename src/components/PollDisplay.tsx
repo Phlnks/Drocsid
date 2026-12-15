@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../store/authStore';
-import { PieChart, CheckCircle2, Pencil, Settings, Trash2 } from 'lucide-react';
+import { useAppStore } from '../store/appStore';
+import { PieChart, CheckCircle2, Pencil } from 'lucide-react';
 import PollModal from './PollModal';
 import socket from '../lib/socket';
 import { useTranslation } from 'react-i18next';
@@ -21,7 +22,9 @@ interface PollDisplayProps {
 
 export default function PollDisplay({ messageId, pollData: initialPollData, isDM = false, isAuthor = false }: PollDisplayProps) {
   const { t } = useTranslation();
-  const { user } = useAuthStore();
+  const { user, currentUserProfile } = useAuthStore();
+  const globalProfiles = useAppStore((state) => state.globalProfiles);
+  const ensureProfilesLoaded = useAppStore((state) => state.ensureProfilesLoaded);
   
   // Safety check for initialPollData
   const safeInitialData = initialPollData || { question: '', options: [], votes: {} };
@@ -30,7 +33,6 @@ export default function PollDisplay({ messageId, pollData: initialPollData, isDM
   const [votes, setVotes] = useState<Record<string, number | number[]>>(safeInitialData.votes || {});
   const [showDetails, setShowDetails] = useState<Record<number, boolean>>({});
   const [isEditing, setIsEditing] = useState(false);
-  const [profiles, setProfiles] = useState<Record<string, any>>({});
 
   const toggleDetails = (index: number) => {
     if (pollData?.anonymous) return;
@@ -44,35 +46,34 @@ export default function PollDisplay({ messageId, pollData: initialPollData, isDM
     }
   }, [initialPollData]);
 
-  // Pre-load current user profile
-  useEffect(() => {
-    if (user && !profiles[user.id]) {
-      setProfiles(prev => ({
-        ...prev,
-        [user.id]: {
-          id: user.id,
-          username: user.user_metadata?.username || user.user_metadata?.full_name || 'Utilisateur',
-          avatar_url: user.user_metadata?.avatar_url
-        }
-      }));
-    }
-  }, [user]);
-
   useEffect(() => {
     if (pollData && !pollData.anonymous && votes) {
-      const userIds = Object.keys(votes).filter(uid => !profiles[uid]);
-      if (userIds.length > 0) {
-        const fetchProfiles = async () => {
-          const { data } = await supabase.from('profiles').select('id, username, avatar_url').in('id', userIds);
-          if (data) {
-            const pMap = data.reduce((acc, p) => ({ ...acc, [p.id]: p }), {});
-            setProfiles(prev => ({ ...prev, ...pMap }));
-          }
-        };
-        fetchProfiles();
+      const missingUserIds = Object.keys(votes).filter(
+        (uid) => uid && uid !== user?.id && !globalProfiles[uid]
+      );
+      if (missingUserIds.length > 0) {
+        void ensureProfilesLoaded(missingUserIds);
       }
     }
-  }, [votes, pollData?.anonymous]);
+  }, [votes, pollData?.anonymous, user?.id, globalProfiles, ensureProfilesLoaded]);
+
+  const profiles = useMemo(() => {
+    if (!user?.id) return globalProfiles;
+    return {
+      ...globalProfiles,
+      [user.id]: {
+        id: user.id,
+        username:
+          currentUserProfile?.username ||
+          user.user_metadata?.username ||
+          user.user_metadata?.full_name ||
+          'Utilisateur',
+        avatar_url:
+          currentUserProfile?.avatar_url || user.user_metadata?.avatar_url,
+        ...(globalProfiles[user.id] || {}),
+      },
+    };
+  }, [globalProfiles, user, currentUserProfile]);
 
   const totalParticipants = votes ? Object.keys(votes).length : 0;
 

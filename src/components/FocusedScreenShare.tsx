@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useAppStore } from '../store/appStore';
 import { useAuthStore } from '../store/authStore';
-import { supabase } from '../supabase';
 import VideoPlayer from './VideoPlayer';
 import { Minimize2, X, Columns2, Rows2, MessageSquare, PanelRightClose, PanelBottomClose } from 'lucide-react';
 import { useEscapeKey } from '../lib/useEscapeKey';
@@ -27,9 +26,9 @@ export default function FocusedScreenShare() {
     setIsStreamChatOpen,
     streamSplitLayout,
     setStreamSplitLayout,
+    globalProfiles,
+    ensureProfilesLoaded,
   } = useAppStore();
-
-  const [streamerName, setStreamerName] = useState(() => t('common.user', 'Utilisateur'));
 
   const isOwnStream = activeStreamFocus === currentUser?.id;
 
@@ -43,23 +42,18 @@ export default function FocusedScreenShare() {
     !!remoteScreenShareAudioTracks[activeStreamFocus];
 
   useEffect(() => {
-    if (activeStreamFocus && activeStreamFocus !== currentUser?.id) {
-      supabase
-        .from('profiles')
-        .select('username, display_name')
-        .eq('id', activeStreamFocus)
-        .single()
-        .then(({ data }) => {
-          if (data) {
-            setStreamerName(data.username || data.display_name || t('common.user', 'Utilisateur'));
-          }
-        });
-    } else if (activeStreamFocus === currentUser?.id) {
-      setStreamerName(t('voice.yourScreenShare', "Votre partage d'écran"));
-    } else {
-      setStreamerName(t('common.user', 'Utilisateur'));
+    if (activeStreamFocus && activeStreamFocus !== currentUser?.id && !globalProfiles[activeStreamFocus]) {
+      void ensureProfilesLoaded([activeStreamFocus]);
     }
-  }, [activeStreamFocus, currentUser, t]);
+  }, [activeStreamFocus, currentUser?.id, globalProfiles, ensureProfilesLoaded]);
+
+  const streamerName = isOwnStream
+    ? t('voice.yourScreenShare', "Votre partage d'écran")
+    : activeStreamFocus
+    ? globalProfiles[activeStreamFocus]?.username ||
+      globalProfiles[activeStreamFocus]?.display_name ||
+      t('common.user', 'Utilisateur')
+    : t('common.user', 'Utilisateur');
 
   const handleClose = () => {
     setActiveStreamFocus(null);

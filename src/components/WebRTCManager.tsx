@@ -359,8 +359,29 @@ export default function WebRTCManager() {
         try {
           if (data.serverId) { setConnectedVoiceChannelId(data.channelId, data.serverId); }
           else {
-            const { data: channel } = await supabase.from('channels').select('server_id').eq('id', data.channelId).maybeSingle();
-            setConnectedVoiceChannelId(data.channelId, channel?.server_id);
+            const state = useAppStore.getState();
+            let resolvedServerId: string | null | undefined = null;
+            for (const entry of Object.values(state.serverDataCache) as any[]) {
+              const found = entry?.channels?.find((c: any) => c.id === data.channelId);
+              if (found?.server_id) {
+                resolvedServerId = found.server_id;
+                break;
+              }
+            }
+            if (!resolvedServerId) {
+              for (const [sid, chs] of Object.entries(state.serverChannels) as [string, any[]][]) {
+                if ((chs || []).some((c: any) => c.id === data.channelId)) {
+                  resolvedServerId = sid;
+                  break;
+                }
+              }
+            }
+            if (resolvedServerId) {
+              setConnectedVoiceChannelId(data.channelId, resolvedServerId);
+            } else {
+              const { data: channel } = await supabase.from('channels').select('server_id').eq('id', data.channelId).maybeSingle();
+              setConnectedVoiceChannelId(data.channelId, channel?.server_id);
+            }
           }
         } catch (e) { setConnectedVoiceChannelId(data.channelId); }
       } else { setConnectedVoiceChannelId(null); }
@@ -529,8 +550,29 @@ export default function WebRTCManager() {
   useEffect(() => {
     if (!connectedVoiceChannelId) return;
     const checkChannelAfk = async () => {
-      const { data: channel } = await supabase.from('channels').select('name').eq('id', connectedVoiceChannelId).maybeSingle();
-      if (channel?.name.endsWith(' [AFK]')) {
+      const state = useAppStore.getState();
+      let channelName: string | undefined;
+      for (const entry of Object.values(state.serverDataCache) as any[]) {
+        const found = entry?.channels?.find((c: any) => c.id === connectedVoiceChannelId);
+        if (found?.name) {
+          channelName = found.name;
+          break;
+        }
+      }
+      if (!channelName) {
+        for (const chs of Object.values(state.serverChannels) as any[][]) {
+          const found = (chs || []).find((c: any) => c.id === connectedVoiceChannelId);
+          if (found?.name) {
+            channelName = found.name;
+            break;
+          }
+        }
+      }
+      if (!channelName) {
+        const { data: channel } = await supabase.from('channels').select('name').eq('id', connectedVoiceChannelId).maybeSingle();
+        channelName = channel?.name;
+      }
+      if (channelName?.endsWith(' [AFK]')) {
         if (!isVoiceMuted) setIsVoiceMuted(true);
         if (!isDeafened) setIsDeafened(true);
       }
@@ -1544,7 +1586,15 @@ export default function WebRTCManager() {
           handleCallJoined();
         });
 
-        const { data: profile } = await supabase.from('profiles').select('*').eq('id', currentUser.id).maybeSingle();
+        const authProfile = useAuthStore.getState().currentUserProfile;
+        let profile =
+          (authProfile?.id === currentUser.id ? authProfile : null) ||
+          useAppStore.getState().globalProfiles[currentUser.id] ||
+          null;
+        if (!profile) {
+          await useAppStore.getState().ensureProfilesLoaded([currentUser.id]);
+          profile = useAppStore.getState().globalProfiles[currentUser.id] || null;
+        }
         if (!isMounted || room.state !== 'connected') {
           room.disconnect();
           return;

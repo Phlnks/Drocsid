@@ -36,6 +36,11 @@ const config = getInitialConfig();
 const supabaseUrl = config.url;
 const supabaseAnonKey = config.key;
 
+export const getSupabaseConfig = () => ({
+  url: supabaseUrl,
+  anonKey: supabaseAnonKey,
+});
+
 // Generate a unique storage key based on the project reference to avoid session conflicts between instances
 const getProjectRef = (url: string) => {
   if (!url) return 'default';

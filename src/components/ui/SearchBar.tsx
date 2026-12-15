@@ -17,7 +17,7 @@ import UserAvatar from './UserAvatar';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { useAuthStore } from '../../store/authStore';
-import { useAppStore } from '../../store/appStore';
+import { computeVisibleServerChannels, useAppStore } from '../../store/appStore';
 import { MessageSnippet } from '../../lib/messageSnippet';
 
 interface SearchBarProps {
@@ -239,55 +239,24 @@ export default function SearchBar({
 
   const getViewableChannelsMap = useCallback(async (): Promise<Record<string, string> | null> => {
     if (!serverId || !user?.id || isDM) return null;
-    const [
-      { data: srv },
-      { data: chs },
-      { data: roles },
-      { data: member },
-    ] = await Promise.all([
-      supabase.from('servers').select('owner_id').eq('id', serverId).maybeSingle(),
-      supabase.from('channels').select('id, name, type').eq('server_id', serverId),
-      supabase.from('roles').select('id, permissions').eq('server_id', serverId),
-      supabase
-        .from('server_members')
-        .select('roles')
-        .eq('server_id', serverId)
-        .eq('user_id', user.id)
-        .maybeSingle(),
-    ]);
+    const entry = await useAppStore
+      .getState()
+      .ensureServerData(serverId, { currentUserId: user.id });
 
-    const isOwner = srv?.owner_id === user.id;
+    if (!entry) return null;
+
+    const visibleChannels = computeVisibleServerChannels(
+      entry.channels,
+      entry.server,
+      entry.roles,
+      entry.members,
+      user.id
+    );
+
     const map: Record<string, string> = {};
-
-    for (const c of chs || []) {
+    for (const c of visibleChannels) {
       if (c.type && c.type !== 'TEXT') continue;
-      if (isOwner) {
-        map[c.id] = c.name;
-        continue;
-      }
-      const isRestricted = (roles || []).some((r: any) =>
-        r.permissions?.includes(`RESTRICT_CHANNEL_${c.id}`)
-      );
-      let isAdmin = false;
-      let isDenied = false;
-      let isAllowed = false;
-
-      if (member && Array.isArray(member.roles)) {
-        if (member.roles.includes('owner')) {
-          map[c.id] = c.name;
-          continue;
-        }
-        const userRoles = (roles || []).filter((r: any) => member.roles.includes(r.id));
-        for (const role of userRoles) {
-          if (role.permissions?.includes('ADMINISTRATOR')) isAdmin = true;
-          if (role.permissions?.includes(`DENY_CHANNEL_${c.id}`)) isDenied = true;
-          if (role.permissions?.includes(`ALLOW_CHANNEL_${c.id}`)) isAllowed = true;
-        }
-      }
-
-      if (isAdmin || isAllowed || (!isRestricted && !isDenied)) {
-        map[c.id] = c.name;
-      }
+      map[c.id] = c.name;
     }
 
     setChannelNamesMap(map);

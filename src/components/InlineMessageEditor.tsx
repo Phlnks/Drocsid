@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AtSign, Bold, Check, Code, EyeOff, Hash, List, Volume2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { supabase } from "../supabase";
 import { useAppStore } from "../store/appStore";
 import { useEscapeKey } from "../lib/useEscapeKey";
 import { Tooltip } from "./ui/Tooltip";
@@ -88,26 +87,36 @@ export default function InlineMessageEditor({
     };
   }, []);
 
+  const cachedServerEmojis = useAppStore((state) =>
+    serverId && !isDM ? state.serverDataCache[serverId]?.server?.custom_emojis : undefined
+  );
+
   useEffect(() => {
     if (!serverId || isDM) {
       setServerEmojis([]);
       return;
     }
+    if (Array.isArray(cachedServerEmojis)) {
+      setServerEmojis(cachedServerEmojis);
+      return;
+    }
     let active = true;
-    supabase
-      .from("servers")
-      .select("custom_emojis")
-      .eq("id", serverId)
-      .maybeSingle()
-      .then(({ data }) => {
+    useAppStore
+      .getState()
+      .ensureServerData(serverId)
+      .then((entry) => {
         if (active) {
-          setServerEmojis(Array.isArray(data?.custom_emojis) ? data.custom_emojis : []);
+          setServerEmojis(
+            Array.isArray(entry?.server?.custom_emojis)
+              ? entry.server.custom_emojis
+              : []
+          );
         }
       });
     return () => {
       active = false;
     };
-  }, [serverId, isDM]);
+  }, [serverId, isDM, cachedServerEmojis]);
 
   const usersList = useMemo(() => Object.values(usersMap || {}).filter(Boolean), [usersMap]);
 

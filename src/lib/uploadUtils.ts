@@ -156,3 +156,157 @@ export function formatStorageUploadError(
     defaultValue: "Échec de l'envoi du fichier : {{detail}}",
   });
 }
+
+export interface UploadStorageWithProgressParams {
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  accessToken?: string | null;
+  bucket: string;
+  path: string;
+  file: File;
+  contentType?: string;
+  upsert?: boolean;
+  cacheControl?: string;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number, totalBytes: number) => void;
+}
+
+export function uploadToSupabaseStorageWithProgress({
+  supabaseUrl,
+  supabaseAnonKey,
+  accessToken,
+  bucket,
+  path,
+  file,
+  contentType,
+  upsert = false,
+  cacheControl = "3600",
+  signal,
+  onProgress,
+}: UploadStorageWithProgressParams): Promise<{ path: string }> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const abortErr = new Error("UPLOAD_CANCELLED");
+      abortErr.name = "AbortError";
+      reject(abortErr);
+      return;
+    }
+
+    const baseUrl = supabaseUrl.replace(/\/+$/, "");
+    const cleanPath = path
+      .replace(/^\/+/, "")
+      .replace(/\/+/g, "/")
+      .split("/")
+      .filter(Boolean)
+      .map(encodeURIComponent)
+      .join("/");
+    const endpoint = `${baseUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${cleanPath}`;
+
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const cleanupSignal = () => {
+      if (signal) {
+        signal.removeEventListener("abort", handleAbort);
+      }
+    };
+
+    const failWith = (err: any) => {
+      if (settled) return;
+      settled = true;
+      cleanupSignal();
+      reject(err);
+    };
+
+    const handleAbort = () => {
+      try {
+        xhr.abort();
+      } catch {}
+      const abortErr = new Error("UPLOAD_CANCELLED");
+      abortErr.name = "AbortError";
+      failWith(abortErr);
+    };
+
+    if (signal) {
+      signal.addEventListener("abort", handleAbort, { once: true });
+    }
+
+    xhr.open("POST", endpoint, true);
+    if (supabaseAnonKey) {
+      xhr.setRequestHeader("apikey", supabaseAnonKey);
+    }
+    const bearer = accessToken || supabaseAnonKey;
+    if (bearer) {
+      xhr.setRequestHeader("Authorization", `Bearer ${bearer}`);
+    }
+    xhr.setRequestHeader("x-upsert", upsert ? "true" : "false");
+
+    xhr.upload.onprogress = (event) => {
+      if (!onProgress) return;
+      const total = file.size || event.total || 0;
+      if (event.lengthComputable && event.total > 0) {
+        // Scale FormData total down cleanly to actual file size so byte readout matches file.size
+        const ratio = Math.min(1, Math.max(0, event.loaded / event.total));
+        const loaded = Math.min(total, Math.round(ratio * total));
+        onProgress(loaded, total);
+      } else if (event.loaded > 0) {
+        onProgress(Math.min(total, event.loaded), total);
+      }
+    };
+
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanupSignal();
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(file.size, file.size);
+        resolve({ path });
+        return;
+      }
+
+      let parsedBody: any = null;
+      try {
+        parsedBody = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {}
+
+      const err: any = new Error(
+        parsedBody?.message ||
+          parsedBody?.error ||
+          xhr.statusText ||
+          `HTTP ${xhr.status}`
+      );
+      err.status = xhr.status;
+      err.statusCode = parsedBody?.statusCode ?? xhr.status;
+      reject(err);
+    };
+
+    xhr.onerror = () => {
+      const err: any = new Error("Failed to fetch");
+      err.status = xhr.status || 0;
+      failWith(err);
+    };
+
+    xhr.ontimeout = () => {
+      const err: any = new Error("Upload timed out");
+      err.status = 504;
+      failWith(err);
+    };
+
+    xhr.onabort = () => {
+      const abortErr = new Error("UPLOAD_CANCELLED");
+      abortErr.name = "AbortError";
+      failWith(abortErr);
+    };
+
+    const formData = new FormData();
+    formData.append("cacheControl", cacheControl);
+    const fileToSend =
+      contentType && file.type !== contentType
+        ? new File([file], file.name || "file", { type: contentType })
+        : file;
+    formData.append("", fileToSend);
+
+    xhr.send(formData);
+  });
+}

@@ -98,39 +98,94 @@ export default function VoicePanel() {
     setCallDuration(0);
     setIsCall(false);
     setChannelServerId(null);
-    const fetchChannelInfo = async () => {
-      const { data: channel } = await supabase.from('channels').select('name, server_id').eq('id', connectedVoiceChannelId).maybeSingle();
+    let isCancelled = false;
+
+    const fetchChannelInfo = async (forceDb = false) => {
+      const store = useAppStore.getState();
+      let cachedChannel: any = null;
+      if (!forceDb) {
+        for (const entry of Object.values(store.serverDataCache) as any[]) {
+          const found = entry?.channels?.find((c: any) => c.id === connectedVoiceChannelId);
+          if (found) {
+            cachedChannel = found;
+            break;
+          }
+        }
+        if (!cachedChannel) {
+          for (const chs of Object.values(store.serverChannels) as any[][]) {
+            const found = (chs || []).find((c: any) => c.id === connectedVoiceChannelId);
+            if (found) {
+              cachedChannel = found;
+              break;
+            }
+          }
+        }
+      }
+
+      if (cachedChannel) {
+        if (!isCancelled) {
+          setChannelName(cachedChannel.name);
+          setChannelServerId(cachedChannel.server_id || null);
+          setIsCall(false);
+        }
+        return;
+      }
+
+      const { data: channel } = await supabase
+        .from('channels')
+        .select('name, server_id')
+        .eq('id', connectedVoiceChannelId)
+        .maybeSingle();
+
+      if (isCancelled) return;
+
       if (channel) {
         setChannelName(channel.name);
         setChannelServerId(channel.server_id || null);
         setIsCall(false);
       } else {
         setChannelServerId(null);
-        const { data: dm } = await supabase.from('dms').select('*').eq('id', connectedVoiceChannelId).maybeSingle();
+        const { data: dm } = await supabase
+          .from('dms')
+          .select('*')
+          .eq('id', connectedVoiceChannelId)
+          .maybeSingle();
+        if (isCancelled) return;
         if (dm) {
           setIsCall(true);
-          const otherIds = dm.participants.filter((id: string) => id !== currentUser.id);
-          let names = [];
-          for (const id of otherIds) {
-            if (!id) continue;
-            const { data: profile } = await supabase.from('profiles').select('username, display_name').eq('id', id).maybeSingle();
-            if (profile) names.push(profile.username || profile.display_name);
+          const otherIds = (dm.participants || []).filter(
+            (id: string) => id && id !== currentUser.id
+          );
+          const missingIds = otherIds.filter(
+            (id: string) => !useAppStore.getState().globalProfiles[id]
+          );
+          if (missingIds.length > 0) {
+            await useAppStore.getState().ensureProfilesLoaded(missingIds);
           }
+          if (isCancelled) return;
+          const profilesMap = useAppStore.getState().globalProfiles;
+          const names = otherIds
+            .map((id: string) => profilesMap[id]?.username || profilesMap[id]?.display_name)
+            .filter(Boolean);
           setChannelName(names.join(', ') || t('voice.privateCall'));
         }
       }
     };
-    fetchChannelInfo();
+
+    void fetchChannelInfo(false);
     // ✅ FIX: nom déterministe — Math.random() créait des channels zombies à chaque re-render
     const chanName = `voice_panel_channel_${connectedVoiceChannelId}_${currentUser.id}`;
     supabase.getChannels().forEach(c => {
       if (c.topic === `realtime:${chanName}`) supabase.removeChannel(c);
     });
     const channelSub = supabase.channel(chanName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'channels', filter: `id=eq.${connectedVoiceChannelId}` }, () => fetchChannelInfo())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'dms', filter: `id=eq.${connectedVoiceChannelId}` }, () => fetchChannelInfo())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'channels', filter: `id=eq.${connectedVoiceChannelId}` }, () => { void fetchChannelInfo(true); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'dms', filter: `id=eq.${connectedVoiceChannelId}` }, () => { void fetchChannelInfo(true); })
       .subscribe();
-    return () => { supabase.removeChannel(channelSub); };
+    return () => {
+      isCancelled = true;
+      supabase.removeChannel(channelSub);
+    };
   }, [connectedVoiceChannelId, currentUser]);
 
   // ─── Viewers ───────────────────────────────────────────────────────────────

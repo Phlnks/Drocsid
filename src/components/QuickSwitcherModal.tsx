@@ -118,24 +118,37 @@ export default function QuickSwitcherModal({
           (memberRows || []).map((m: any) => [m.server_id, m])
         );
 
-        let servers: any[] = [];
-        let channels: any[] = [];
-        let roles: any[] = [];
+        const store = useAppStore.getState();
+        const servers: any[] = [];
+        const channels: any[] = [];
+        const roles: any[] = [];
+        const missingServerIds: string[] = [];
 
-        if (serverIds.length > 0) {
+        for (const sid of serverIds) {
+          const cached = store.serverDataCache[sid];
+          if (cached?.server) {
+            servers.push(cached.server);
+            channels.push(...(cached.channels || []));
+            roles.push(...(cached.roles || []));
+          } else {
+            missingServerIds.push(sid);
+          }
+        }
+
+        if (missingServerIds.length > 0) {
           const [
             { data: serversData },
             { data: channelsData },
             { data: rolesData },
           ] = await Promise.all([
-            supabase.from('servers').select('*').in('id', serverIds),
-            supabase.from('channels').select('*').in('server_id', serverIds),
-            supabase.from('roles').select('*').in('server_id', serverIds),
+            supabase.from('servers').select('*').in('id', missingServerIds),
+            supabase.from('channels').select('*').in('server_id', missingServerIds),
+            supabase.from('roles').select('*').in('server_id', missingServerIds),
           ]);
           if (cancelled) return;
-          servers = serversData || [];
-          channels = channelsData || [];
-          roles = rolesData || [];
+          if (serversData) servers.push(...serversData);
+          if (channelsData) channels.push(...channelsData);
+          if (rolesData) roles.push(...rolesData);
         }
 
         const serverMap = new Map(servers.map((s) => [s.id, s]));
@@ -158,19 +171,24 @@ export default function QuickSwitcherModal({
           )
         );
         const profilesMap = new Map(
-          (allProfiles || []).map((p: any) => [p.id, p])
+          Object.values(store.globalProfiles || {}).map((p: any) => [p.id, p])
         );
+        (allProfiles || []).forEach((p: any) => {
+          if (p?.id) profilesMap.set(p.id, { ...(profilesMap.get(p.id) || {}), ...p });
+        });
+        if (allProfiles && allProfiles.length > 0) {
+          store.setGlobalProfiles(allProfiles);
+        }
         const missingDmProfiles = dmParticipantIds.filter(
           (id) => !profilesMap.has(id)
         );
         if (missingDmProfiles.length > 0) {
-          const { data: extraProfiles } = await supabase
-            .from('profiles')
-            .select('id, username, display_name, avatar_url, status')
-            .in('id', missingDmProfiles);
-          if (!cancelled && extraProfiles) {
-            extraProfiles.forEach((p: any) => profilesMap.set(p.id, p));
-          }
+          await store.ensureProfilesLoaded(missingDmProfiles);
+          if (cancelled) return;
+          const refreshed = useAppStore.getState().globalProfiles;
+          missingDmProfiles.forEach((id) => {
+            if (refreshed[id]) profilesMap.set(id, refreshed[id]);
+          });
         }
 
         setDmsList(dmRows || []);

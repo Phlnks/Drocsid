@@ -65,7 +65,7 @@ export default function UserProfileModal({ isOpen, onClose, user }: UserProfileM
     setPopoverCoords({ top: 0, left: 0, ready: false });
   }, [isOpen, user?.id]);
 
-  // Fetch up-to-date profile details & server roles/badges
+  // Fetch up-to-date profile details & server roles/badges from centralized caches
   useEffect(() => {
     if (!isOpen || !user?.id) {
       setFetchedProfile(null);
@@ -78,41 +78,32 @@ export default function UserProfileModal({ isOpen, onClose, user }: UserProfileM
 
     const loadDetails = async () => {
       try {
-        const { data: profileData } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', user.id)
-          .maybeSingle();
+        const store = useAppStore.getState();
+        let profileData = store.globalProfiles[user.id] || null;
+        if (!profileData) {
+          await store.ensureProfilesLoaded([user.id]);
+          profileData = useAppStore.getState().globalProfiles[user.id] || null;
+        }
 
         if (!cancelled && profileData) {
           setFetchedProfile(profileData);
         }
 
         if (selectedServerId) {
-          const [{ data: memberData }, { data: rolesData }, { data: serverData }] = await Promise.all([
-            supabase
-              .from('server_members')
-              .select('roles')
-              .eq('server_id', selectedServerId)
-              .eq('user_id', user.id)
-              .maybeSingle(),
-            supabase
-              .from('roles')
-              .select('id, name, color, order')
-              .eq('server_id', selectedServerId)
-              .order('order', { ascending: true }),
-            supabase
-              .from('servers')
-              .select('owner_id')
-              .eq('id', selectedServerId)
-              .maybeSingle(),
-          ]);
+          const entry = await useAppStore
+            .getState()
+            .ensureServerData(selectedServerId, { currentUserId: currentUser?.id });
 
-          if (!cancelled) {
-            setIsServerOwner(serverData?.owner_id === user.id);
-            const memberRoleIds: string[] = Array.isArray(memberData?.roles) ? memberData.roles : [];
-            if (rolesData && memberRoleIds.length > 0) {
-              const matched = rolesData.filter((r: any) => memberRoleIds.includes(r.id));
+          if (!cancelled && entry) {
+            setIsServerOwner(entry.server?.owner_id === user.id);
+            const memberData = entry.members.find((m: any) => m.user_id === user.id);
+            const memberRoleIds: string[] = Array.isArray(memberData?.roles)
+              ? memberData.roles
+              : [];
+            if (entry.roles.length > 0 && memberRoleIds.length > 0) {
+              const matched = entry.roles.filter((r: any) =>
+                memberRoleIds.includes(r.id)
+              );
               setServerRoles(matched);
             } else {
               setServerRoles([]);
@@ -132,7 +123,7 @@ export default function UserProfileModal({ isOpen, onClose, user }: UserProfileM
     return () => {
       cancelled = true;
     };
-  }, [isOpen, user?.id, selectedServerId]);
+  }, [isOpen, user?.id, selectedServerId, currentUser?.id]);
 
   // Fetch friendship status
   useEffect(() => {

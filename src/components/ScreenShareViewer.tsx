@@ -538,7 +538,7 @@ export default function ScreenShareViewer() {
   ].filter(([uid]) => uid !== activeStreamFocus);
 
   const audibleStreamIds = connectedVoiceChannelId
-    ? Array.from(viewingScreenShares).filter(
+    ? Array.from(viewingScreenShares as Set<string>).filter(
         (uid) => uid !== currentUser?.id && !!remoteScreenShareAudioTracks[uid]
       )
     : [];

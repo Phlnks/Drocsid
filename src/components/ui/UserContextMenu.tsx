@@ -54,43 +54,48 @@ export default function UserContextMenu({ userId, username, serverId, dmId, voic
 
   useEffect(() => {
     if (!user) return;
+    let isCancelled = false;
 
     const fetchData = async () => {
       setIsLoading(true);
       try {
         const relPromise = supabase.from('relationships').select('*').contains('participants', [user.id]);
-        
-        let memPromise, curMemPromise, rolesPromise, servPromise;
-        if (serverId) {
-          memPromise = supabase.from('server_members').select('*').eq('server_id', serverId).eq('user_id', userId).maybeSingle();
-          curMemPromise = supabase.from('server_members').select('*').eq('server_id', serverId).eq('user_id', user.id).maybeSingle();
-          rolesPromise = supabase.from('roles').select('*').eq('server_id', serverId);
-          servPromise = supabase.from('servers').select('*').eq('id', serverId).maybeSingle();
-        }
+        const serverPromise = serverId
+          ? useAppStore.getState().ensureServerData(serverId, { currentUserId: user.id })
+          : Promise.resolve(null);
 
-        const { data: relData } = await relPromise;
+        const [{ data: relData }, serverEntry] = await Promise.all([
+          relPromise,
+          serverPromise,
+        ]);
+
+        if (isCancelled) return;
+
         const rel = relData?.find((r: any) => r.participants.includes(userId));
         setRelationship(rel || null);
 
-        if (serverId) {
-          const { data: memData } = await memPromise;
-          const { data: currentMemData } = await curMemPromise;
-          const { data: rolesData } = await rolesPromise;
-          const { data: servData } = await servPromise;
-
-          if (memData) setServerMember(memData);
-          if (currentMemData) setCurrentUserMember(currentMemData);
-          if (rolesData) setServerRoles(rolesData);
-          if (servData) setServerInfo(servData);
+        if (serverId && serverEntry) {
+          const memData = serverEntry.members.find((m: any) => m.user_id === userId) || null;
+          const currentMemData = serverEntry.members.find((m: any) => m.user_id === user.id) || null;
+          setServerMember(memData);
+          setCurrentUserMember(currentMemData);
+          setServerRoles(serverEntry.roles || []);
+          setServerInfo(serverEntry.server || null);
         }
       } catch (err) {
         console.error("Error fetching context menu data:", err);
       } finally {
-        setIsLoading(false);
+        if (!isCancelled) {
+          setIsLoading(false);
+        }
       }
     };
 
     fetchData();
+
+    return () => {
+      isCancelled = true;
+    };
   }, [userId, serverId, user?.id]);
 
   useEscapeKey(!(showUsernamePrompt || showBanConfirm), onClose, 70);
@@ -208,9 +213,10 @@ export default function UserContextMenu({ userId, username, serverId, dmId, voic
   const handleMuteUser = () => {
     if (!userId) return;
     onClose();
+    const allVoiceUsers = Object.values(voiceParticipants).flat() as any[];
     const scopedState = voiceChannelId
       ? (voiceParticipants[voiceChannelId] || []).find(p => p.id === userId)
-      : Object.values(voiceParticipants).flat().find(p => p.id === userId);
+      : allVoiceUsers.find(p => p.id === userId);
     const currentlyMuted = scopedState?.isMuted || false;
     socket.emit('force-mute', { userId, mute: !currentlyMuted, serverId });
   };
@@ -333,9 +339,10 @@ export default function UserContextMenu({ userId, username, serverId, dmId, voic
   // Adjust position to keep menu within viewport
   const menuWidth = 200;
   const isSelf = userId === user?.id;
+  const allVoiceUsersList = Object.values(voiceParticipants).flat() as any[];
   const targetVoiceState = voiceChannelId
     ? (voiceParticipants[voiceChannelId] || []).find(p => p.id === userId)
-    : Object.values(voiceParticipants).flat().find(p => p.id === userId);
+    : allVoiceUsersList.find(p => p.id === userId);
   const { addNotification } = useAppStore();
   const showAdminActions = serverId && !isSelf && (canBan || canMove || canMute || canChangeUsername);
   let menuHeight = 160;

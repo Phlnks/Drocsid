@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Eye,
   EyeOff,
+  X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import UserAvatar from './ui/UserAvatar';
@@ -81,10 +82,19 @@ export interface DMMessageRowProps {
   onPreviewFile?: (file: PreviewableFileInfo) => void;
   onRetryOptimistic: (tempId: string) => void;
   onRemoveOptimistic: (tempId: string) => void;
+  onCancelOptimistic?: (tempId: string) => void;
   onTouchStartMessage: (msgId: string) => void;
   onTouchEndOrMoveMessage: () => void;
   onClickMessage: (msgId: string) => void;
   getReactionTooltip: (userIds: string[]) => string;
+}
+
+function formatUploadBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 Ko';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
 }
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -187,6 +197,7 @@ const DMMessageRow = React.memo(function DMMessageRow({
   onPreviewFile,
   onRetryOptimistic,
   onRemoveOptimistic,
+  onCancelOptimistic,
   onTouchStartMessage,
   onTouchEndOrMoveMessage,
   onClickMessage,
@@ -196,6 +207,19 @@ const DMMessageRow = React.memo(function DMMessageRow({
   const isCompact = displayMode === 'compact';
   const optimisticStatus = msg._optimisticStatus as 'sending' | 'failed' | undefined;
   const optimisticError = msg._optimisticError as string | undefined;
+  const uploadProgress =
+    typeof msg._uploadProgress === 'number' ? msg._uploadProgress : null;
+  const uploadLoadedBytes =
+    typeof msg._uploadLoadedBytes === 'number' ? msg._uploadLoadedBytes : 0;
+  const uploadTotalBytes =
+    typeof msg._uploadTotalBytes === 'number' ? msg._uploadTotalBytes : 0;
+  const uploadCurrentFile = msg._uploadCurrentFile as string | undefined;
+  const uploadFileIndex =
+    typeof msg._uploadFileIndex === 'number' ? msg._uploadFileIndex : 1;
+  const uploadFileCount =
+    typeof msg._uploadFileCount === 'number' ? msg._uploadFileCount : 1;
+  const hasUploadProgress =
+    optimisticStatus === 'sending' && uploadProgress !== null;
   const [revealedSpoilers, setRevealedSpoilers] = React.useState<{
     msgId: string;
     indices: Record<number, boolean>;
@@ -243,7 +267,7 @@ const DMMessageRow = React.memo(function DMMessageRow({
             'relative group flex flex-col px-2 pr-2 md:pr-24 -mx-2 rounded transition-colors duration-300',
             isCompact ? 'py-0' : 'py-0.5',
             showHeader && !showDaySeparator && !isFirst && (isCompact ? 'mt-1' : 'mt-3'),
-            optimisticStatus === 'sending' && 'opacity-70',
+            optimisticStatus === 'sending' && (hasUploadProgress ? 'opacity-95' : 'opacity-70'),
             optimisticStatus === 'failed' && 'bg-red-500/10 border border-red-500/30',
             isHighlighted
               ? 'bg-indigo-500/25 ring-2 ring-indigo-400/70 shadow-[0_0_20px_rgba(99,102,241,0.18)]'
@@ -655,11 +679,59 @@ const DMMessageRow = React.memo(function DMMessageRow({
                     </div>
                   )}
 
-                  {!showHeader && optimisticStatus === 'sending' && (
-                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-300">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      <span>{t('chatArea.sending', 'Envoi...')}</span>
+                  {hasUploadProgress ? (
+                    <div className="mt-2 max-w-sm rounded-md bg-zinc-900/90 border border-zinc-700/80 px-3 py-2 shadow-sm">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 min-w-0 text-zinc-200">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400 shrink-0" />
+                          <span className="truncate font-medium">
+                            {uploadFileCount > 1 ? `(${uploadFileIndex}/${uploadFileCount}) ` : ''}
+                            {uploadCurrentFile || t('chatArea.uploadingFile', 'Envoi du fichier...')}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-semibold text-indigo-300 tabular-nums">
+                            {uploadProgress}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (onCancelOptimistic) {
+                                onCancelOptimistic(msg.id);
+                              } else {
+                                onRemoveOptimistic(msg.id);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800 hover:bg-red-500/20 text-zinc-300 hover:text-red-300 border border-zinc-700 hover:border-red-500/40 text-[11px] font-medium transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                            {t('chatArea.cancelUpload', 'Annuler')}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-indigo-500 transition-[width] duration-150 ease-out"
+                          style={{ width: `${Math.max(2, Math.min(100, uploadProgress))}%` }}
+                        />
+                      </div>
+                      {uploadTotalBytes > 0 && (
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400 tabular-nums">
+                          <span>
+                            {formatUploadBytes(uploadLoadedBytes)} / {formatUploadBytes(uploadTotalBytes)}
+                          </span>
+                        </div>
+                      )}
                     </div>
+                  ) : (
+                    !showHeader &&
+                    optimisticStatus === 'sending' && (
+                      <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-300">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>{t('chatArea.sending', 'Envoi...')}</span>
+                      </div>
+                    )
                   )}
 
                   {optimisticStatus === 'failed' && (

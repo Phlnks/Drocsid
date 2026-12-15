@@ -798,7 +798,18 @@ export default function App() {
       }
     };
 
-    Promise.all([fetchProfile(), fetchRelevantProfiles()]);
+    Promise.all([
+      fetchProfile(),
+      fetchRelevantProfiles(),
+      useAppStore.getState().refreshUnreadNotifications(user.id, true),
+    ]);
+
+    const handleNotificationsRead = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      useAppStore.getState().markLocalNotificationsRead(detail);
+      void useAppStore.getState().refreshUnreadNotifications(user.id, true);
+    };
+    window.addEventListener('drocsid:notifications-read', handleNotificationsRead);
 
     const channelName = `global_profiles_listener_${user.id}`;
     supabase.getChannels().forEach((c) => {
@@ -862,10 +873,23 @@ export default function App() {
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${user.id}`,
+        },
+        () => {
+          void useAppStore.getState().refreshUnreadNotifications(user.id, true);
+        }
+      )
       .subscribe();
 
     return () => {
       cancelled = true;
+      window.removeEventListener('drocsid:notifications-read', handleNotificationsRead);
       supabase.removeChannel(channel);
     };
   }, [userId, setCurrentUserProfile]);

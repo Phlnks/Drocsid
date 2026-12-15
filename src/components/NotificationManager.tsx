@@ -198,15 +198,8 @@ export default function NotificationManager() {
             ? state.globalProfiles[message.author_id]
             : null;
           if (!cachedProfile && message.author_id) {
-            const { data: profile } = await supabase
-              .from('profiles')
-              .select('id, username, display_name, avatar_url')
-              .eq('id', message.author_id)
-              .maybeSingle();
-            if (profile) {
-              cachedProfile = profile;
-              useAppStore.getState().setGlobalProfile(profile);
-            }
+            await useAppStore.getState().ensureProfilesLoaded([message.author_id]);
+            cachedProfile = useAppStore.getState().globalProfiles[message.author_id] || null;
           }
 
           const authorName =

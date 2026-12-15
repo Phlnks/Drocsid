@@ -33,15 +33,12 @@ export default function ServerList() {
     serverOrder,
     setServerOrder,
     voiceParticipants,
+    unreadNotifications,
   } = useAppStore();
   const [servers, setServers] = useState<any[]>([]);
   const [sortedServers, setSortedServers] = useState<any[]>([]);
   const [unreadServers, setUnreadServers] = useState<Set<string>>(new Set());
-  const [serverMentions, setServerMentions] = useState<Record<string, number>>(
-    {}
-  );
   const [audioChannels, setAudioChannels] = useState<{id: string, server_id: string}[]>([]);
-  const [unreadDMsCount, setUnreadDMsCount] = useState(0);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -148,48 +145,34 @@ export default function ServerList() {
     []
   );
 
-  const fetchNotificationsOnly = useCallback(async () => {
-    if (!user?.id) return;
-    const { data: notifs } = await supabase
-      .from("notifications")
-      .select("type, data")
-      .eq("user_id", user.id)
-      .eq("read", false);
-
+  const { serverMentions, unreadDMsCount } = useMemo(() => {
     const mentionsMap: Record<string, number> = {};
     let dmsCount = 0;
-    if (notifs) {
-      notifs.forEach((n) => {
-        let data = n.data;
-        if (typeof data === "string") {
-          try {
-            data = JSON.parse(data);
-          } catch {}
-        }
 
-        const isDm = n.type === "dm" || data?.is_dm === true;
-        if (isDm) {
-          dmsCount++;
-        } else if (
-          (n.type === "mention" || n.type === "reply" || !n.type) &&
-          data?.server_id
-        ) {
-          const level = resolveChannelNotifLevel(
-            data?.channel_id,
-            data.server_id,
-            channelNotifPrefsRef.current,
-            serverNotifPrefsRef.current,
-            mutedServersRef.current
-          );
-          if (level !== "muted") {
-            mentionsMap[data.server_id] = (mentionsMap[data.server_id] || 0) + 1;
-          }
+    for (const n of unreadNotifications || []) {
+      const data = n.data || {};
+      const isDm = n.type === "dm" || data?.is_dm === true;
+      if (isDm) {
+        dmsCount++;
+      } else if (
+        (n.type === "mention" || n.type === "reply" || !n.type) &&
+        data?.server_id
+      ) {
+        const level = resolveChannelNotifLevel(
+          data?.channel_id,
+          data.server_id,
+          channelNotifPrefs,
+          serverNotifPrefs,
+          mutedServers
+        );
+        if (level !== "muted") {
+          mentionsMap[data.server_id] = (mentionsMap[data.server_id] || 0) + 1;
         }
-      });
+      }
     }
-    setServerMentions(mentionsMap);
-    setUnreadDMsCount(dmsCount);
-  }, [user?.id]);
+
+    return { serverMentions: mentionsMap, unreadDMsCount: dmsCount };
+  }, [unreadNotifications, channelNotifPrefs, serverNotifPrefs, mutedServers]);
 
   const fetchServers = useCallback(async () => {
     if (!user) return;
@@ -273,41 +256,37 @@ export default function ServerList() {
     };
   }, [user, fetchServers]);
 
-  // Fetch channels & notifications only when the user's joined server list actually changes
+  // Fetch channels only when the user's joined server list actually changes
   useEffect(() => {
     if (!user) return;
     if (!serverIdsKey) {
       channelsCacheRef.current = [];
       setAudioChannels([]);
       setUnreadServers(new Set());
-      fetchNotificationsOnly();
       return;
     }
 
     let cancelled = false;
     const serverIds = serverIdsKey.split(",").filter(Boolean);
 
-    const loadChannelsAndNotifs = async () => {
-      const [{ data: allChannels }] = await Promise.all([
-        supabase
-          .from("channels")
-          .select("id, server_id, type, last_message_at")
-          .in("server_id", serverIds)
-          .in("type", ["TEXT", "VOICE"]),
-        fetchNotificationsOnly(),
-      ]);
+    const loadChannels = async () => {
+      const { data: allChannels } = await supabase
+        .from("channels")
+        .select("id, server_id, type, last_message_at")
+        .in("server_id", serverIds)
+        .in("type", ["TEXT", "VOICE"]);
 
       if (cancelled) return;
       channelsCacheRef.current = allChannels || [];
       recomputeUnreadsFromCache(channelsCacheRef.current);
     };
 
-    loadChannelsAndNotifs();
+    loadChannels();
 
     return () => {
       cancelled = true;
     };
-  }, [user, serverIdsKey, fetchNotificationsOnly, recomputeUnreadsFromCache]);
+  }, [user, serverIdsKey, recomputeUnreadsFromCache]);
 
   // Recompute unread indicators purely in memory when last_read, active channel, or notif prefs change (0 DB queries)
   useEffect(() => {
@@ -318,7 +297,6 @@ export default function ServerList() {
         selectedChannelId
       );
     }
-    fetchNotificationsOnly();
   }, [
     currentUserProfile?.last_read,
     selectedChannelId,
@@ -326,7 +304,6 @@ export default function ServerList() {
     channelNotifPrefs,
     mutedServers,
     recomputeUnreadsFromCache,
-    fetchNotificationsOnly,
   ]);
 
   // Stable Realtime subscription per user.id — never disconnects on channel switch or read updates
@@ -378,48 +355,12 @@ export default function ServerList() {
           recomputeUnreadsFromCache(channelsCacheRef.current);
         }
       )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${user.id}`,
-        },
-        () => {
-          fetchNotificationsOnly();
-        }
-      )
       .subscribe();
 
-    const handleNotificationsRead = (e: Event) => {
-      const detail = (e as CustomEvent).detail || {};
-      if (detail.serverId) {
-        setUnreadServers((prev) => {
-          if (!prev.has(detail.serverId)) return prev;
-          const next = new Set(prev);
-          next.delete(detail.serverId);
-          return next;
-        });
-        setServerMentions((prev) => {
-          if (!prev[detail.serverId]) return prev;
-          const next = { ...prev };
-          delete next[detail.serverId];
-          return next;
-        });
-      }
-      if (detail.allDms) {
-        setUnreadDMsCount(0);
-      }
-      fetchNotificationsOnly();
-    };
-    window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
-
     return () => {
-      window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
       supabase.removeChannel(sub);
     };
-  }, [user?.id, fetchNotificationsOnly, recomputeUnreadsFromCache]);
+  }, [user?.id, recomputeUnreadsFromCache]);
 
   const handleCreateServer = async (name: string, iconUrl?: string) => {
     if (!user) return false;

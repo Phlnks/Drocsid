@@ -1,12 +1,53 @@
 import type { TFunction } from 'i18next';
-import { supabase } from '../supabase';
+import { getFreshAccessToken, getSupabaseConfig, supabase } from '../supabase';
 import socket from './socket';
 import {
   useAppStore,
   type OptimisticMessageItem,
   type OptimisticRetryContext,
 } from '../store/appStore';
-import { formatStorageUploadError } from './uploadUtils';
+import {
+  formatStorageUploadError,
+  uploadToSupabaseStorageWithProgress,
+} from './uploadUtils';
+
+interface ActiveUploadControl {
+  controller: AbortController;
+  cancelled: boolean;
+  uploadedPaths: string[];
+}
+
+const activeUploadControls = new Map<string, ActiveUploadControl>();
+
+export function cancelOptimisticUpload(
+  channelId: string,
+  tempId: string,
+  t?: TFunction
+): void {
+  const entry = activeUploadControls.get(tempId);
+  if (entry) {
+    entry.cancelled = true;
+    entry.controller.abort();
+    if (entry.uploadedPaths.length > 0) {
+      const pathsToClean = [...entry.uploadedPaths];
+      entry.uploadedPaths.length = 0;
+      void supabase.storage
+        .from('chat-attachments')
+        .remove(pathsToClean)
+        .catch(() => {});
+    }
+    activeUploadControls.delete(tempId);
+  }
+
+  const store = useAppStore.getState();
+  store.removeOptimisticMessage(channelId, tempId, true);
+  store.addNotification(
+    t
+      ? t('chatArea.uploadCancelled', 'Envoi annulé')
+      : 'Envoi annulé',
+    'info'
+  );
+}
 
 export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
 
@@ -164,6 +205,59 @@ async function executeSendAttempt({
     replyingTo,
   } = retryContext;
 
+  const activeControl: ActiveUploadControl = {
+    controller: new AbortController(),
+    cancelled: false,
+    uploadedPaths: [],
+  };
+  activeUploadControls.set(tempId, activeControl);
+
+  const isAborted = () =>
+    activeControl.cancelled || activeControl.controller.signal.aborted;
+
+  const totalUploadBytes = files.reduce((sum, f) => sum + (f?.size || 0), 0);
+  let lastProgressUiUpdateAt = 0;
+  let lastReportedPct = -1;
+
+  const pushUploadProgress = (
+    loadedBytes: number,
+    fileName: string,
+    fileIndex: number,
+    force = false
+  ) => {
+    if (isAborted()) return;
+    const total = Math.max(1, totalUploadBytes);
+    const clampedLoaded = Math.min(total, Math.max(0, loadedBytes));
+    const pct = Math.min(100, Math.max(0, Math.round((clampedLoaded / total) * 100)));
+    const now = Date.now();
+    if (
+      !force &&
+      pct !== 100 &&
+      pct === lastReportedPct &&
+      now - lastProgressUiUpdateAt < 80
+    ) {
+      return;
+    }
+    if (!force && pct !== 100 && now - lastProgressUiUpdateAt < 80 && Math.abs(pct - lastReportedPct) < 2) {
+      return;
+    }
+    lastProgressUiUpdateAt = now;
+    lastReportedPct = pct;
+
+    useAppStore.getState().updateOptimisticMessage(channelId, tempId, (item) => ({
+      ...item,
+      message: {
+        ...item.message,
+        _uploadProgress: pct,
+        _uploadLoadedBytes: clampedLoaded,
+        _uploadTotalBytes: totalUploadBytes,
+        _uploadCurrentFile: fileName,
+        _uploadFileIndex: fileIndex + 1,
+        _uploadFileCount: files.length,
+      },
+    }));
+  };
+
   try {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       throw new Error('OFFLINE_SEND_FAILED');
@@ -173,25 +267,67 @@ async function executeSendAttempt({
     const uploadedCache = { ...retryContext.uploadedAttachmentsByIndex };
 
     if (files.length > 0) {
+      const { url: supabaseUrl, anonKey: supabaseAnonKey } = getSupabaseConfig();
+      const accessToken = await getFreshAccessToken();
+
+      let completedBytesOffset = 0;
       for (let i = 0; i < files.length; i++) {
-        if (uploadedCache[i]) {
-          attachmentsArray.push(uploadedCache[i]);
-          continue;
+        if (isAborted()) {
+          const abortErr = new Error('UPLOAD_CANCELLED');
+          abortErr.name = 'AbortError';
+          throw abortErr;
         }
 
         const currentFile = files[i];
+
+        if (uploadedCache[i]) {
+          completedBytesOffset += currentFile?.size || 0;
+          attachmentsArray.push(uploadedCache[i]);
+          pushUploadProgress(completedBytesOffset, currentFile?.name || 'file', i, true);
+          continue;
+        }
+
+        pushUploadProgress(completedBytesOffset, currentFile?.name || 'file', i, true);
+
         const hasExt = currentFile.name.includes('.');
         const fileExt = hasExt ? currentFile.name.split('.').pop() : 'bin';
         const fileName = `${Math.random().toString(36).slice(2)}.${fileExt}`;
         const filePath = `${channelId}/${fileName}`;
 
         let uploadedUrl = '';
+        let uploadError: any = null;
 
-        const { error: uploadError } = await supabase.storage
-          .from('chat-attachments')
-          .upload(filePath, currentFile, {
+        try {
+          await uploadToSupabaseStorageWithProgress({
+            supabaseUrl,
+            supabaseAnonKey,
+            accessToken,
+            bucket: 'chat-attachments',
+            path: filePath,
+            file: currentFile,
             contentType: currentFile.type || undefined,
+            signal: activeControl.controller.signal,
+            onProgress: (loaded) => {
+              pushUploadProgress(
+                completedBytesOffset + loaded,
+                currentFile.name || 'file',
+                i
+              );
+            },
           });
+          activeControl.uploadedPaths.push(filePath);
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || err?.message === 'UPLOAD_CANCELLED' || isAborted()) {
+            throw err;
+          }
+          uploadError = err;
+        }
+
+        if (isAborted()) {
+          const abortErr = new Error('UPLOAD_CANCELLED');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
 
         if (uploadError) {
           if (currentFile.type.startsWith('image/')) {
@@ -218,6 +354,9 @@ async function executeSendAttempt({
           } = supabase.storage.from('chat-attachments').getPublicUrl(filePath);
           uploadedUrl = publicUrl;
         }
+
+        completedBytesOffset += currentFile?.size || 0;
+        pushUploadProgress(completedBytesOffset, currentFile?.name || 'file', i, true);
 
         const attachmentType = forcedType || detectAttachmentKind(currentFile);
         const isSpoiler = Boolean(retryContext.fileSpoilers?.[i]);
@@ -250,6 +389,12 @@ async function executeSendAttempt({
         name: 'gif',
         size: 0,
       });
+    }
+
+    if (isAborted()) {
+      const abortErr = new Error('UPLOAD_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
     }
 
     if (pollData) {
@@ -286,6 +431,8 @@ async function executeSendAttempt({
     if (insertError || !newMessage) {
       throw insertError || new Error('Failed to send message');
     }
+
+    activeUploadControls.delete(tempId);
 
     const authorName = resolveAuthorName(user, currentUserProfile, users);
     const enrichedMessage = { ...newMessage, author_name: authorName };
@@ -339,6 +486,17 @@ async function executeSendAttempt({
           );
 
           if (!mentionedUser) {
+            const globalMatches = Object.values(
+              useAppStore.getState().globalProfiles || {}
+            ).find(
+              (u: any) =>
+                (u.username || '').toLowerCase() === username.toLowerCase() ||
+                (u.display_name || '').toLowerCase() === username.toLowerCase()
+            );
+            if (globalMatches) mentionedUser = globalMatches;
+          }
+
+          if (!mentionedUser) {
             const filterVal = username.includes(' ') ? `"${username}"` : username;
             const { data } = await supabase
               .from('profiles')
@@ -358,7 +516,12 @@ async function executeSendAttempt({
           let channelName = 'salon';
 
           try {
-            if (serverId) {
+            const cachedServerEntry = serverId
+              ? useAppStore.getState().serverDataCache[serverId]
+              : undefined;
+            if (cachedServerEntry?.server?.name) {
+              serverName = cachedServerEntry.server.name;
+            } else if (serverId) {
               const { data: sInfo } = await supabase
                 .from('servers')
                 .select('name')
@@ -366,7 +529,12 @@ async function executeSendAttempt({
                 .maybeSingle();
               if (sInfo?.name) serverName = sInfo.name;
             }
-            if (channelId) {
+            const cachedChannel = cachedServerEntry?.channels?.find(
+              (c: any) => c.id === channelId
+            );
+            if (cachedChannel?.name) {
+              channelName = cachedChannel.name;
+            } else if (channelId) {
               const { data: cInfo } = await supabase
                 .from('channels')
                 .select('name')
@@ -415,7 +583,12 @@ async function executeSendAttempt({
 
         if (!isDM) {
           try {
-            if (serverId) {
+            const cachedServerEntry = serverId
+              ? useAppStore.getState().serverDataCache[serverId]
+              : undefined;
+            if (cachedServerEntry?.server?.name) {
+              serverName = cachedServerEntry.server.name;
+            } else if (serverId) {
               const { data: sInfo } = await supabase
                 .from('servers')
                 .select('name')
@@ -423,7 +596,12 @@ async function executeSendAttempt({
                 .maybeSingle();
               if (sInfo?.name) serverName = sInfo.name;
             }
-            if (channelId) {
+            const cachedChannel = cachedServerEntry?.channels?.find(
+              (c: any) => c.id === channelId
+            );
+            if (cachedChannel?.name) {
+              channelName = cachedChannel.name;
+            } else if (channelId) {
               const { data: cInfo } = await supabase
                 .from('channels')
                 .select('name')
@@ -508,6 +686,17 @@ async function executeSendAttempt({
 
     return true;
   } catch (error: any) {
+    const wasCancelled =
+      isAborted() ||
+      error?.name === 'AbortError' ||
+      error?.message === 'UPLOAD_CANCELLED';
+    activeUploadControls.delete(tempId);
+
+    if (wasCancelled) {
+      useAppStore.getState().removeOptimisticMessage(channelId, tempId, true);
+      return false;
+    }
+
     console.error('Error sending message:', error);
     const friendlyError = formatFriendlySendError(error, t);
     useAppStore.getState().updateOptimisticMessage(channelId, tempId, (item) => ({
@@ -611,6 +800,8 @@ export async function sendMessageOptimistic({
     fileSpoilers,
   };
 
+  const totalBytes = files.reduce((sum, f) => sum + (f?.size || 0), 0);
+
   const item: OptimisticMessageItem = {
     tempId,
     channelId,
@@ -629,6 +820,16 @@ export async function sendMessageOptimistic({
       reply_to: replyingTo?.id || null,
       created_at: new Date().toISOString(),
       _optimisticStatus: 'sending',
+      ...(files.length > 0
+        ? {
+            _uploadProgress: 0,
+            _uploadLoadedBytes: 0,
+            _uploadTotalBytes: totalBytes,
+            _uploadCurrentFile: files[0]?.name || 'file',
+            _uploadFileIndex: 1,
+            _uploadFileCount: files.length,
+          }
+        : {}),
     },
     retryContext,
   };

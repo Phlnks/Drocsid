@@ -1,15 +1,10 @@
 import { MessageSquare, Server, Bell, Settings } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { useTranslation } from 'react-i18next';
-import { useAuthStore } from '../store/authStore';
-import { supabase } from '../supabase';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 
 export default function MobileBottomNav() {
   const { t } = useTranslation();
-  const { user } = useAuthStore();
-  const [hasUnreadMentions, setHasUnreadMentions] = useState(false);
-  const [unreadDMsCount, setUnreadDMsCount] = useState(0);
   
   const { 
     setSelectedServerId, 
@@ -19,71 +14,31 @@ export default function MobileBottomNav() {
     setMobileTab,
     mutedDms,
     mutedServers,
+    unreadNotifications,
   } = useAppStore();
 
-  useEffect(() => {
-    const userId = user?.id;
-    if (!userId) return;
-    let isCancelled = false;
-    
-    const checkNotifications = async () => {
-      const { data: notifs } = await supabase
-        .from('notifications')
-        .select('type, data')
-        .eq('user_id', userId)
-        .eq('read', false);
-        
-      if (isCancelled || !notifs) return;
+  const { unreadDMsCount, hasUnreadMentions } = useMemo(() => {
+    let dmsCount = 0;
+    let hasMentions = false;
 
-      const { mutedDms: curMutedDms, mutedServers: curMutedServers } = useAppStore.getState();
-
-      let dmsCount = 0;
-      let hasMentions = false;
-
-      for (const n of notifs) {
-        let data = n.data;
-        if (typeof data === 'string') {
-          try { data = JSON.parse(data); } catch {}
+    for (const n of unreadNotifications || []) {
+      const data = n.data || {};
+      const isDm = n.type === 'dm' || data?.is_dm === true;
+      if (isDm) {
+        const dmId = data?.channel_id || data?.dm_id;
+        if (!dmId || !mutedDms.includes(dmId)) {
+          dmsCount++;
         }
-        const isDm = n.type === 'dm' || data?.is_dm === true;
-        if (isDm) {
-          const dmId = data?.channel_id || data?.dm_id;
-          if (!dmId || !curMutedDms.includes(dmId)) {
-            dmsCount++;
-          }
-        } else {
-          const srvId = data?.server_id;
-          if (!srvId || !curMutedServers.includes(srvId)) {
-            hasMentions = true;
-          }
+      } else {
+        const srvId = data?.server_id;
+        if (!srvId || !mutedServers.includes(srvId)) {
+          hasMentions = true;
         }
       }
+    }
 
-      setUnreadDMsCount(dmsCount);
-      setHasUnreadMentions(hasMentions);
-    };
-    
-    checkNotifications();
-    
-    const channelName = `mobile_nav_notifs_${userId}`;
-    supabase.getChannels().forEach((c) => {
-      if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
-    });
-    const sub = supabase.channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
-        checkNotifications();
-      })
-      .subscribe();
-
-    const handleLocalRead = () => checkNotifications();
-    window.addEventListener('drocsid:notifications-read', handleLocalRead);
-      
-    return () => {
-      isCancelled = true;
-      window.removeEventListener('drocsid:notifications-read', handleLocalRead);
-      supabase.removeChannel(sub);
-    };
-  }, [user?.id, mutedDms, mutedServers]);
+    return { unreadDMsCount: dmsCount, hasUnreadMentions: hasMentions };
+  }, [unreadNotifications, mutedDms, mutedServers]);
 
   if (!isMobileNavOpen) return null;
 

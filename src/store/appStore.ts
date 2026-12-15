@@ -186,6 +186,12 @@ export interface OptimisticMessageItem {
     created_at: string;
     _optimisticStatus: 'sending' | 'failed';
     _optimisticError?: string;
+    _uploadProgress?: number;
+    _uploadLoadedBytes?: number;
+    _uploadTotalBytes?: number;
+    _uploadCurrentFile?: string;
+    _uploadFileIndex?: number;
+    _uploadFileCount?: number;
   };
   retryContext: OptimisticRetryContext;
 }
@@ -219,6 +225,8 @@ const SERVER_CACHE_TTL_MS = 15000;
 const inFlightServerFetches = new Map<string, Promise<ServerDataEntry | null>>();
 let inFlightProfileBatch: Promise<void> | null = null;
 const pendingProfileIds = new Set<string>();
+let inFlightNotificationsFetch: Promise<any[]> | null = null;
+let lastNotificationsFetchAt = 0;
 
 export function computeVisibleServerChannels(
   channels: any[],
@@ -436,6 +444,15 @@ interface AppState {
   addOptimisticMessage: (item: OptimisticMessageItem) => void;
   updateOptimisticMessage: (channelId: string, tempId: string, updater: (item: OptimisticMessageItem) => OptimisticMessageItem) => void;
   removeOptimisticMessage: (channelId: string, tempId: string, revokePreviews?: boolean) => void;
+  unreadNotifications: any[];
+  unreadNotificationsUserId: string | null;
+  refreshUnreadNotifications: (userId: string, force?: boolean) => Promise<any[]>;
+  markLocalNotificationsRead: (filter: {
+    serverId?: string;
+    channelId?: string;
+    dmId?: string;
+    allDms?: boolean;
+  }) => void;
   globalAnnouncement: GlobalAnnouncement | null;
   dismissedAnnouncementId: string | null;
   setGlobalAnnouncement: (announcement: GlobalAnnouncement | null) => void;
@@ -543,6 +560,8 @@ export const useAppStore = create<AppState>((set) => ({
   },
   serverOrder: safeParse('drocsid-server-order', []),
   optimisticMessages: {},
+  unreadNotifications: [],
+  unreadNotificationsUserId: null,
   globalAnnouncement: null,
   dismissedAnnouncementId: (() => {
     try {
@@ -1377,6 +1396,75 @@ export const useAppStore = create<AppState>((set) => ({
       nextMap[channelId] = filtered;
     }
     return { optimisticMessages: nextMap };
+  }),
+  refreshUnreadNotifications: async (userId: string, force = false) => {
+    if (!userId) return [];
+    const state = useAppStore.getState();
+    if (
+      !force &&
+      state.unreadNotificationsUserId === userId &&
+      Date.now() - lastNotificationsFetchAt < 2500
+    ) {
+      return state.unreadNotifications;
+    }
+    if (inFlightNotificationsFetch && !force) {
+      return inFlightNotificationsFetch;
+    }
+
+    const fetchPromise = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('notifications')
+          .select('id, type, data, created_at')
+          .eq('user_id', userId)
+          .eq('read', false);
+
+        if (error) {
+          console.warn('[appStore] refreshUnreadNotifications failed:', error.message);
+          return useAppStore.getState().unreadNotifications;
+        }
+
+        const parsed = (data || []).map((n: any) => {
+          let parsedData = n.data;
+          if (typeof parsedData === 'string') {
+            try {
+              parsedData = JSON.parse(parsedData);
+            } catch {
+              parsedData = {};
+            }
+          }
+          return {
+            ...n,
+            data: parsedData && typeof parsedData === 'object' ? parsedData : {},
+          };
+        });
+
+        lastNotificationsFetchAt = Date.now();
+        set({ unreadNotifications: parsed, unreadNotificationsUserId: userId });
+        return parsed;
+      } finally {
+        if (inFlightNotificationsFetch === fetchPromise) {
+          inFlightNotificationsFetch = null;
+        }
+      }
+    })();
+
+    inFlightNotificationsFetch = fetchPromise;
+    return fetchPromise;
+  },
+  markLocalNotificationsRead: (filter) => set((state) => {
+    if (!state.unreadNotifications.length) return state;
+    const filtered = state.unreadNotifications.filter((n: any) => {
+      const data = n.data || {};
+      const isDm = n.type === 'dm' || data?.is_dm === true;
+      if (filter.allDms && isDm) return false;
+      if (filter.dmId && (data.channel_id === filter.dmId || data.dm_id === filter.dmId)) return false;
+      if (filter.channelId && (data.channel_id === filter.channelId || data.channelId === filter.channelId)) return false;
+      if (filter.serverId && data.server_id === filter.serverId) return false;
+      return true;
+    });
+    if (filtered.length === state.unreadNotifications.length) return state;
+    return { unreadNotifications: filtered };
   }),
   setGlobalAnnouncement: (announcement) => set({ globalAnnouncement: announcement }),
   dismissGlobalAnnouncement: (id) => set(() => {

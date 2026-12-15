@@ -25,7 +25,7 @@ import { playMessageSound } from '../lib/sounds';
 import socket from '../lib/socket';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../lib/useEscapeKey';
-import { retryOptimisticMessage } from '../lib/sendMessage';
+import { cancelOptimisticUpload, retryOptimisticMessage } from '../lib/sendMessage';
 import type { PreviewableFileInfo } from '../lib/downloadFile';
 import { isImageAttachment } from '../lib/attachmentUtils';
 import { Tooltip } from './ui/Tooltip';
@@ -1435,6 +1435,11 @@ export default function ChatArea() {
     removeOptimisticMessage(selectedChannelIdRef.current, tempId);
   }, [removeOptimisticMessage]);
 
+  const handleCancelOptimistic = useCallback((tempId: string) => {
+    if (!selectedChannelIdRef.current) return;
+    cancelOptimisticUpload(selectedChannelIdRef.current, tempId, t);
+  }, [t]);
+
   const handleTouchStartMessage = useCallback((msgId: string) => {
     touchTimerRef.current = setTimeout(() => {
       setMobileActionMessageId(msgId);
@@ -1987,6 +1992,7 @@ export default function ChatArea() {
                       onPreviewFile={setPreviewFile}
                       onRetryOptimistic={handleRetryOptimistic}
                       onRemoveOptimistic={handleRemoveOptimistic}
+                      onCancelOptimistic={handleCancelOptimistic}
                       onTouchStartMessage={handleTouchStartMessage}
                       onTouchEndOrMoveMessage={handleTouchEndOrMoveMessage}
                       onClickMessage={handleClickMessage}
