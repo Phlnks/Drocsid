@@ -833,6 +833,14 @@ export default function App() {
           table: 'profiles',
         },
         (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const oldId = (payload.old as any)?.id;
+            if (oldId) {
+              useAppStore.getState().removeGlobalProfile(oldId);
+            }
+            return;
+          }
+
           const incoming = payload.new as any;
           if (!incoming || !incoming.id) return;
 

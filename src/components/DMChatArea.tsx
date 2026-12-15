@@ -29,6 +29,9 @@ import type { PreviewableFileInfo } from '../lib/downloadFile';
 import { isImageAttachment } from '../lib/attachmentUtils';
 import { Tooltip } from './ui/Tooltip';
 
+const INITIAL_FIRST_ITEM_INDEX = 1000000;
+const GAP_QUERY_LIMIT = 150;
+
 export default function DMChatArea() {
   const { t, i18n } = useTranslation();
   const { user, currentUserProfile, setCurrentUserProfile: setLocalProfile, isImpersonating } = useAuthStore();
@@ -45,22 +48,67 @@ export default function DMChatArea() {
     voiceParticipants: voiceParticipantsMap,
     appSettings,
     onlineUserIds,
+    globalProfiles,
+    setGlobalProfiles,
+    ensureProfilesLoaded,
     addNotification,
     optimisticMessages,
     removeOptimisticMessage
   } = useAppStore();
-  const [messages, setMessages] = useState<any[]>([]);
-  const [otherUsers, setOtherUsers] = useState<any[]>([]);
-  const [otherUser, setOtherUser] = useState<any>(null);
+  const [dmData, setDmData] = useState<any>(null);
+  const [localUsersMap, setLocalUsersMap] = useState<Record<string, any>>({});
+  const [{ items: messages, firstItemIndex }, setMessageWindow] = useState<{
+    items: any[];
+    firstItemIndex: number;
+  }>({ items: [], firstItemIndex: INITIAL_FIRST_ITEM_INDEX });
+  const setMessages = useCallback((updater: any[] | ((prev: any[]) => any[])) => {
+    setMessageWindow((state) => {
+      const nextItems = typeof updater === 'function' ? updater(state.items) : updater;
+      return nextItems === state.items ? state : { ...state, items: nextItems };
+    });
+  }, []);
+
+  const userId = user?.id;
+
+  const usersMap = useMemo(() => {
+    const merged: Record<string, any> = { ...globalProfiles };
+    for (const [id, localU] of Object.entries(localUsersMap)) {
+      merged[id] = {
+        ...(localU || {}),
+        ...(globalProfiles[id] || {}),
+        last_read: localU?.last_read ?? globalProfiles[id]?.last_read,
+      };
+    }
+    return merged;
+  }, [globalProfiles, localUsersMap]);
+
+  const otherUsers = useMemo(() => {
+    if (!dmData?.participants || !userId) return [];
+    const otherIds = dmData.participants.filter((id: string) => id !== userId);
+    if (otherIds.length === 0) return [];
+    return otherIds.map((id: string) => usersMap[id]).filter(Boolean);
+  }, [dmData, userId, usersMap]);
+
+  const otherUser = useMemo(() => {
+    if (!dmData?.participants || !userId) return null;
+    const otherIds = dmData.participants.filter((id: string) => id !== userId);
+    if (otherIds.length === 0 && dmData.participants.includes(userId)) {
+      return {
+        id: userId,
+        username: t('friends.savedMessages'),
+        avatar_url: 'SAVED_MESSAGES_ICON',
+        status: 'online',
+        is_saved_messages: true,
+      };
+    }
+    return otherUsers[0] ?? null;
+  }, [dmData, userId, otherUsers, t]);
 
   const getDisplayStatus = (u: any) => {
     if (!u) return 'offline';
     if (!onlineUserIds.includes(u.id)) return 'offline';
     return u.status || 'online';
   };
-  const [dmData, setDmData] = useState<any>(null);
-  const [usersMap, setUsersMap] = useState<Record<string, any>>({});
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const dmDataRef = useRef<any>(null);
   const participantsRef = useRef<string[]>([]);
@@ -182,9 +230,9 @@ export default function DMChatArea() {
   const [lastReadTimestamp, setLastReadTimestamp] = useState<number | null>(null);
   const [unreadBannerDismissed, setUnreadBannerDismissed] = useState(false);
   const [manualUnreadMessageId, setManualUnreadMessageId] = useState<string | null>(null);
-  const [messageLimit, setMessageLimit] = useState(50);
   const [hasMore, setHasMore] = useState(true);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [isDetachedHistory, setIsDetachedHistory] = useState(false);
   const [repliedMessagesMap, setRepliedMessagesMap] = useState<Record<string, any | null>>({});
 
   const channelOptimisticItems = selectedDmId
@@ -250,6 +298,11 @@ export default function DMChatArea() {
   const hasInitialUnreadsRef = useRef(false);
   const hasSeenNonBottomRef = useRef(false);
   const unreadBannerDismissedRef = useRef(false);
+  const isDetachedHistoryRef = useRef(false);
+  isDetachedHistoryRef.current = isDetachedHistory;
+  const reloadLatestRef = useRef<(() => Promise<void>) | null>(null);
+  const selectedDmIdRef = useRef(selectedDmId);
+  selectedDmIdRef.current = selectedDmId;
   const pendingGlobalHighlightRef = useRef<string | null>(globalHighlightedMessageId);
   pendingGlobalHighlightRef.current = globalHighlightedMessageId;
   const prevOptimisticCountRef = useRef(0);
@@ -258,7 +311,7 @@ export default function DMChatArea() {
     if (channelOptimisticItems.length > prevOptimisticCountRef.current && displayMessagesRef.current.length > 0) {
       setTimeout(() => {
         virtuosoRef.current?.scrollToIndex({
-          index: displayMessagesRef.current.length - 1,
+          index: Math.max(0, displayMessagesRef.current.length - 1),
           align: 'end',
           behavior: 'smooth',
         });
@@ -268,32 +321,64 @@ export default function DMChatArea() {
   }, [channelOptimisticItems.length, selectedDmId]);
 
   const loadMore = async () => {
-    if (!hasMore || isFetchingMore || messages.length === 0 || !selectedDmId) return;
-    
+    if (!hasMore || isFetchingMore || messagesRef.current.length === 0 || !selectedDmId) return;
+    const dmAtRequest = selectedDmId;
     setIsFetchingMore(true);
-    const oldestTimestamp = messages[0].created_at;
-    
-    const { data: moreMessages, error } = await supabase
-      .from('dm_messages')
-      .select('*')
-      .eq('dm_id', selectedDmId)
-      .lt('created_at', oldestTimestamp)
-      .order('created_at', { ascending: false })
-      .limit(50);
-      
-    if (moreMessages && moreMessages.length > 0) {
-      const sorted = [...moreMessages].reverse();
-      setMessages(prev => [...sorted, ...prev]);
-      if (moreMessages.length < 50) setHasMore(false);
-    } else {
-      setHasMore(false);
+    const oldestTimestamp = messagesRef.current[0].created_at;
+
+    try {
+      const { data: moreMessages, error } = await supabase
+        .from('dm_messages')
+        .select('*')
+        .eq('dm_id', dmAtRequest)
+        .lt('created_at', oldestTimestamp)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (selectedDmIdRef.current !== dmAtRequest) return;
+
+      if (error) {
+        console.error('Error loading older DM messages:', error);
+        return;
+      }
+
+      if (moreMessages && moreMessages.length > 0) {
+        const sorted = [...moreMessages].reverse();
+        sorted.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(sorted.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
+        setMessageWindow((state) => {
+          const existingIds = new Set(state.items.map((m) => m.id));
+          const toPrepend = sorted.filter((m) => !existingIds.has(m.id));
+          if (toPrepend.length === 0) return state;
+          return {
+            items: [...toPrepend, ...state.items],
+            firstItemIndex: Math.max(0, state.firstItemIndex - toPrepend.length),
+          };
+        });
+        if (moreMessages.length < 50) setHasMore(false);
+      } else {
+        setHasMore(false);
+      }
+    } catch (err) {
+      console.error('Error loading older DM messages:', err);
+    } finally {
+      if (selectedDmIdRef.current === dmAtRequest) {
+        setIsFetchingMore(false);
+      }
     }
-    setIsFetchingMore(false);
   };
 
   const scrollToBottom = () => {
+    if (isDetachedHistoryRef.current) {
+      void reloadLatestRef.current?.();
+      return;
+    }
     if (displayMessagesRef.current.length === 0) return;
-    virtuosoRef.current?.scrollToIndex({ index: displayMessagesRef.current.length - 1, align: 'end', behavior: 'smooth' });
+    virtuosoRef.current?.scrollToIndex({ index: Math.max(0, displayMessagesRef.current.length - 1), align: 'end', behavior: 'smooth' });
   };
 
   const triggerHighlight = useCallback((messageId: string) => {
@@ -346,6 +431,7 @@ export default function DMChatArea() {
   const scrollToMessage = useCallback(
     async (messageId: string) => {
       if (!messageId || !selectedDmId) return;
+      const dmAtRequest = selectedDmId;
       const jumpId = ++activeJumpRef.current;
 
       if (performScrollToLoadedMessage(messageId, jumpId)) {
@@ -353,14 +439,19 @@ export default function DMChatArea() {
       }
 
       try {
-        const { data: targetMsg } = await supabase
+        const { data: targetMsg, error: targetErr } = await supabase
           .from('dm_messages')
           .select('*')
           .eq('id', messageId)
-          .eq('dm_id', selectedDmId)
+          .eq('dm_id', dmAtRequest)
           .maybeSingle();
 
-        if (activeJumpRef.current !== jumpId) return;
+        if (activeJumpRef.current !== jumpId || selectedDmIdRef.current !== dmAtRequest) return;
+
+        if (targetErr) {
+          console.error('Error fetching DM jump target message:', targetErr);
+          return;
+        }
 
         if (!targetMsg) {
           addNotification(
@@ -371,11 +462,15 @@ export default function DMChatArea() {
         }
 
         const oldestLoadedTimestamp = messagesRef.current[0]?.created_at;
+        const newestLoadedTimestamp = messagesRef.current[messagesRef.current.length - 1]?.created_at;
+        const targetMs = new Date(targetMsg.created_at).getTime();
+        const isBeforeCurrentWindow =
+          Boolean(oldestLoadedTimestamp) && targetMs <= new Date(oldestLoadedTimestamp).getTime();
 
         const beforeQuery = supabase
           .from('dm_messages')
           .select('*')
-          .eq('dm_id', selectedDmId)
+          .eq('dm_id', dmAtRequest)
           .lt('created_at', targetMsg.created_at)
           .order('created_at', { ascending: false })
           .limit(15);
@@ -383,39 +478,84 @@ export default function DMChatArea() {
         let gapQuery = supabase
           .from('dm_messages')
           .select('*')
-          .eq('dm_id', selectedDmId)
+          .eq('dm_id', dmAtRequest)
           .gte('created_at', targetMsg.created_at)
-          .order('created_at', { ascending: true });
+          .order('created_at', { ascending: true })
+          .limit(GAP_QUERY_LIMIT);
 
-        if (oldestLoadedTimestamp) {
+        if (isBeforeCurrentWindow && oldestLoadedTimestamp) {
           gapQuery = gapQuery.lte('created_at', oldestLoadedTimestamp);
         }
 
-        const [{ data: beforeMessages }, { data: gapMessages }] = await Promise.all([
-          beforeQuery,
-          gapQuery,
-        ]);
+        const [
+          { data: beforeMessages, error: beforeError },
+          { data: gapMessages, error: gapError },
+        ] = await Promise.all([beforeQuery, gapQuery]);
 
-        if (activeJumpRef.current !== jumpId) return;
+        if (activeJumpRef.current !== jumpId || selectedDmIdRef.current !== dmAtRequest) return;
 
-        const combinedFetched = [
-          ...((beforeMessages || []).slice().reverse()),
-          targetMsg,
-          ...(gapMessages || []),
-        ];
-
-        combinedFetched.forEach((m) => seenMessageIdsRef.current.add(m.id));
-        if ((beforeMessages || []).length < 15) {
-          setHasMore(false);
+        if (beforeError || gapError) {
+          console.error('Error loading context around DM message:', beforeError || gapError);
+          return;
         }
 
-        setMessages((prev) => {
-          const newMap = new Map(prev.map((m) => [m.id, m]));
-          combinedFetched.forEach((m) => newMap.set(m.id, m));
-          return Array.from(newMap.values()).sort(
-            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
-        });
+        const fetchedMap = new Map<string, any>();
+        for (const m of (beforeMessages || []).slice().reverse()) fetchedMap.set(m.id, m);
+        fetchedMap.set(targetMsg.id, targetMsg);
+        for (const m of gapMessages || []) fetchedMap.set(m.id, m);
+
+        const combinedFetched = Array.from(fetchedMap.values()).sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+
+        combinedFetched.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(combinedFetched.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
+        const gapWasCapped = (gapMessages || []).length >= GAP_QUERY_LIMIT;
+        const jumpedForwardPastDetached =
+          isDetachedHistoryRef.current &&
+          Boolean(newestLoadedTimestamp) &&
+          targetMs > new Date(newestLoadedTimestamp).getTime();
+
+        if (gapWasCapped) {
+          isDetachedHistoryRef.current = true;
+          setIsDetachedHistory(true);
+          setShowScrollButton(true);
+          setHasMore((beforeMessages || []).length >= 15);
+          setMessageWindow({
+            items: combinedFetched,
+            firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+          });
+        } else if (jumpedForwardPastDetached) {
+          isDetachedHistoryRef.current = false;
+          setIsDetachedHistory(false);
+          setHasMore((beforeMessages || []).length >= 15);
+          setMessageWindow({
+            items: combinedFetched,
+            firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+          });
+        } else {
+          if ((beforeMessages || []).length < 15) {
+            setHasMore(false);
+          }
+          setMessageWindow((state) => {
+            const newMap = new Map(state.items.map((m) => [m.id, m]));
+            combinedFetched.forEach((m) => newMap.set(m.id, m));
+            const merged = Array.from(newMap.values()).sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+            const oldFirstId = state.items[0]?.id;
+            const oldFirstIdx = oldFirstId ? merged.findIndex((m) => m.id === oldFirstId) : 0;
+            const prependedCount = oldFirstIdx > 0 ? oldFirstIdx : 0;
+            return {
+              items: merged,
+              firstItemIndex: Math.max(0, state.firstItemIndex - prependedCount),
+            };
+          });
+        }
 
         let attempts = 0;
         const tryScroll = () => {
@@ -431,7 +571,7 @@ export default function DMChatArea() {
         console.error('Error jumping to DM message:', err);
       }
     },
-    [selectedDmId, performScrollToLoadedMessage, addNotification, t]
+    [selectedDmId, performScrollToLoadedMessage, addNotification, t, ensureProfilesLoaded]
   );
 
   useEffect(() => {
@@ -473,7 +613,7 @@ export default function DMChatArea() {
       .select('*')
       .eq('dm_id', selectedDmId)
       .in('id', missingReplyIds)
-      .then(async ({ data }) => {
+      .then(({ data }) => {
         if (cancelled) return;
         const foundById = new Map((data || []).map((m: any) => [m.id, m]));
         setRepliedMessagesMap((prev) => {
@@ -484,34 +624,23 @@ export default function DMChatArea() {
           return next;
         });
 
+        const currentProfiles = useAppStore.getState().globalProfiles;
         const missingAuthorIds = Array.from(
           new Set(
             (data || [])
               .map((m: any) => m.author_id)
-              .filter((aid: string) => aid && !usersMap[aid])
+              .filter((aid: string) => aid && !currentProfiles[aid])
           )
         );
         if (missingAuthorIds.length > 0) {
-          const { data: missingProfiles } = await supabase
-            .from('profiles')
-            .select('*')
-            .in('id', missingAuthorIds);
-          if (!cancelled && missingProfiles && missingProfiles.length > 0) {
-            setUsersMap((prev) => {
-              const next = { ...prev };
-              missingProfiles.forEach((p: any) => {
-                next[p.id] = p;
-              });
-              return next;
-            });
-          }
+          void ensureProfilesLoaded(missingAuthorIds);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [messages, selectedDmId, usersMap]);
+  }, [messages, selectedDmId, ensureProfilesLoaded]);
 
   const handleEditStart = useCallback((msg: any) => {
     if (!msg || msg._localStatus || msg.is_system) return;
@@ -621,6 +750,7 @@ export default function DMChatArea() {
     const handleFocus = () => {
       if (document.visibilityState === 'visible') {
         if (
+          !isDetachedHistoryRef.current &&
           !explicitMarkUnreadRef.current &&
           (!hasInitialUnreadsRef.current || unreadBannerDismissedRef.current) &&
           !showScrollButtonRef.current
@@ -653,7 +783,6 @@ export default function DMChatArea() {
     };
   }, [updateLastRead, selectedDmId]);
 
-  const userId = user?.id;
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const localMessageHandlerRef = useRef<((msg: any) => void) | null>(null);
 
@@ -670,11 +799,14 @@ export default function DMChatArea() {
     activeJumpRef.current++;
 
     // Reset state immediately to prevent flickering when switching DMs
-    setMessageLimit(100);
     setHasMore(true);
     setIsFetchingMore(false);
+    setIsDetachedHistory(false);
+    isDetachedHistoryRef.current = false;
     setIsInitialLoading(true);
-    setMessages([]);
+    setDmData(null);
+    setLocalUsersMap({});
+    setMessageWindow({ items: [], firstItemIndex: INITIAL_FIRST_ITEM_INDEX });
     setRepliedMessagesMap({});
     setHighlightedMessageId(null);
     setEditingMessageId(null);
@@ -689,6 +821,49 @@ export default function DMChatArea() {
     explicitMarkUnreadRef.current = false;
     hasInitialUnreadsRef.current = false;
     hasSeenNonBottomRef.current = false;
+
+    const reloadLatestMessages = async () => {
+      try {
+        const { data: latestMessages, error } = await supabase
+          .from('dm_messages')
+          .select('*')
+          .eq('dm_id', selectedDmId)
+          .order('created_at', { ascending: false })
+          .limit(50);
+
+        if (isCancelled || error || !latestMessages) return;
+
+        const sorted = [...latestMessages].reverse();
+        sorted.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(sorted.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
+        isDetachedHistoryRef.current = false;
+        setIsDetachedHistory(false);
+        setHasMore(latestMessages.length >= 50);
+        setUnreadCount(0);
+        setMessageWindow({
+          items: sorted,
+          firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+        });
+        setTimeout(() => {
+          if (isCancelled) return;
+          virtuosoRef.current?.scrollToIndex({
+            index: Math.max(0, sorted.length - 1),
+            align: 'end',
+            behavior: 'auto',
+          });
+        }, 60);
+        if (!explicitMarkUnreadRef.current && (!hasInitialUnreadsRef.current || unreadBannerDismissedRef.current)) {
+          void updateLastRead();
+        }
+      } catch (err) {
+        console.error('[DMChatArea] reloadLatestMessages failed:', err);
+      }
+    };
+    reloadLatestRef.current = reloadLatestMessages;
 
     const fetchInitialData = async () => {
       // Fetch DM metadata, own last_read, and recent DM messages concurrently
@@ -718,38 +893,8 @@ export default function DMChatArea() {
         setDmData(dmRow);
         dmDataRef.current = dmRow;
         participantsRef.current = dmRow.participants || [];
-        const otherIds = dmRow.participants.filter((id: string) => id !== userId);
 
-        if (otherIds.length === 0 && dmRow.participants.includes(userId)) {
-          // Self DM / Saved Messages
-          setOtherUsers([]);
-          setOtherUser({
-            id: userId,
-            username: t('friends.savedMessages'),
-            avatar_url: 'SAVED_MESSAGES_ICON',
-            status: 'online',
-            is_saved_messages: true
-          });
-        }
-
-        // Seed from cached globalProfiles immediately
-        const cachedGlobal = useAppStore.getState().globalProfiles;
-        const seededMap: Record<string, any> = {};
-        (dmRow.participants || []).forEach((pid: string) => {
-          if (cachedGlobal[pid]) seededMap[pid] = cachedGlobal[pid];
-        });
-        if (Object.keys(seededMap).length > 0) {
-          setUsersMap(seededMap);
-          if (otherIds.length > 0) {
-            const seededOthers = otherIds.map((id: string) => seededMap[id]).filter(Boolean);
-            if (seededOthers.length > 0) {
-              setOtherUsers(seededOthers);
-              setOtherUser(seededOthers[0]);
-            }
-          }
-        }
-
-        // Single profiles query for all DM participants (gives fresh avatar/status AND last_read for read receipts)
+        // Fetch participant profiles (gives fresh last_read for read receipts and hydrates globalProfiles)
         if (dmRow.participants && dmRow.participants.length > 0) {
           const { data: usersData } = await supabase
             .from('profiles')
@@ -759,16 +904,8 @@ export default function DMChatArea() {
           if (usersData) {
             const uMap: Record<string, any> = {};
             usersData.forEach(u => (uMap[u.id] = u));
-            setUsersMap(uMap);
-            useAppStore.getState().setGlobalProfiles(usersData);
-
-            if (otherIds.length > 0) {
-              const resolvedOthers = otherIds.map((id: string) => uMap[id]).filter(Boolean);
-              setOtherUsers(resolvedOthers);
-              if (resolvedOthers.length > 0) {
-                setOtherUser(resolvedOthers[0]);
-              }
-            }
+            setLocalUsersMap(uMap);
+            setGlobalProfiles(usersData);
 
             const myProfile = usersData.find(u => u.id === userId);
             if (myProfile?.last_read?.[selectedDmId]) {
@@ -780,16 +917,28 @@ export default function DMChatArea() {
 
       setLastReadTimestamp(initialLastReadTs);
 
+      const authorIds = Array.from(
+        new Set((messagesData || []).map((m: any) => m.author_id).filter(Boolean))
+      );
+      if (authorIds.length > 0) {
+        void ensureProfilesLoaded(authorIds);
+      }
+
       if (messagesData) {
         const sortedMessages = [...messagesData].reverse();
         sortedMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
-        setMessages((prev) => {
-          if (prev.length === 0) return sortedMessages;
+        setMessageWindow((state) => {
+          if (state.items.length === 0) {
+            return { items: sortedMessages, firstItemIndex: INITIAL_FIRST_ITEM_INDEX };
+          }
           const merged = new Map(sortedMessages.map((m) => [m.id, m]));
-          prev.forEach((m) => merged.set(m.id, m));
-          return Array.from(merged.values()).sort(
-            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
+          state.items.forEach((m) => merged.set(m.id, m));
+          return {
+            items: Array.from(merged.values()).sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            ),
+            firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+          };
         });
         if (messagesData.length < 50) setHasMore(false);
 
@@ -832,6 +981,7 @@ export default function DMChatArea() {
     };
 
     const syncMissedMessages = async () => {
+      if (isDetachedHistoryRef.current) return;
       try {
         const { data: latestMessages } = await supabase
           .from('dm_messages')
@@ -840,9 +990,14 @@ export default function DMChatArea() {
           .order('created_at', { ascending: false })
           .limit(30);
 
-        if (isCancelled || !latestMessages || latestMessages.length === 0) return;
+        if (isCancelled || isDetachedHistoryRef.current || !latestMessages || latestMessages.length === 0) return;
 
         latestMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(latestMessages.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
         setMessages((prev) => {
           const map = new Map(prev.map((m) => [m.id, m]));
           let added = false;
@@ -868,6 +1023,21 @@ export default function DMChatArea() {
       const isFirstTimeSeen = !seenMessageIdsRef.current.has(message.id);
       seenMessageIdsRef.current.add(message.id);
 
+      if (message.author_id) {
+        void ensureProfilesLoaded([message.author_id]);
+      }
+
+      if (isDetachedHistoryRef.current) {
+        if (message.author_id === userId) {
+          void reloadLatestMessages();
+        } else if (isFirstTimeSeen) {
+          setShowScrollButton(true);
+          setUnreadCount(c => c + 1);
+          playMessageSound();
+        }
+        return;
+      }
+
       setMessages(prev => {
         if (prev.some(m => m.id === message.id)) {
           return prev;
@@ -884,7 +1054,11 @@ export default function DMChatArea() {
       if (message.author_id === userId) {
         updateLastRead();
         setTimeout(() => {
-          virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
+          virtuosoRef.current?.scrollToIndex({
+            index: Math.max(0, displayMessagesRef.current.length - 1),
+            align: 'end',
+            behavior: 'smooth'
+          });
         }, 100);
       } else {
         if (
@@ -934,29 +1108,20 @@ export default function DMChatArea() {
     };
 
     const handleDmRead = (data: any) => {
-      console.log("DM Read received:", data);
       if (data.dmId === selectedDmId) {
-        setUsersMap(prev => {
-          const u = prev[data.userId];
-          if (!u) return prev;
+        setLocalUsersMap(prev => {
+          const base = prev[data.userId] || useAppStore.getState().globalProfiles[data.userId] || { id: data.userId };
           return {
             ...prev,
             [data.userId]: {
-              ...u,
+              ...base,
               last_read: {
-                ...(u.last_read || {}),
+                ...(base.last_read || {}),
                 [data.dmId]: data.timestamp
               }
             }
           };
         });
-
-        // Force a re-render of messages if they depend on this
-        setOtherUsers(prev => prev.map(u =>
-          u.id === data.userId
-            ? { ...u, last_read: { ...(u.last_read || {}), [data.dmId]: data.timestamp } }
-            : u
-        ));
       }
     };
 
@@ -980,19 +1145,13 @@ export default function DMChatArea() {
         if (payload.old?.id) handleDeleteMessage(payload.old.id);
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dms', filter: `id=eq.${selectedDmId}` }, (payload: any) => {
-        if (!payload.new) return;
+        if (isCancelled || !payload.new) return;
         const prevParticipants = JSON.stringify(participantsRef.current || []);
         const nextParticipants = JSON.stringify(payload.new.participants || []);
         setDmData(payload.new);
         dmDataRef.current = payload.new;
         if (prevParticipants !== nextParticipants) {
           fetchInitialData();
-        }
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload: any) => {
-        if (participantsRef.current.includes(payload.new.id)) {
-          setUsersMap(prev => ({ ...prev, [payload.new.id]: payload.new }));
-          setOtherUsers(prev => prev.map(u => u.id === payload.new.id ? { ...u, ...payload.new } : u));
         }
       })
       .subscribe();
@@ -1008,6 +1167,7 @@ export default function DMChatArea() {
     return () => {
       isCancelled = true;
       localMessageHandlerRef.current = null;
+      reloadLatestRef.current = null;
       Object.values(typingTimeouts).forEach(clearTimeout);
       socket.off('dm-message', handleNewMessage);
       socket.off('dm-message-updated', handleUpdateMessage);
@@ -1018,10 +1178,8 @@ export default function DMChatArea() {
       socket.emit('leave-channel', selectedDmId);
       supabase.removeChannel(dmSub);
     };
-  }, [selectedDmId, userId]);
+  }, [selectedDmId, userId, ensureProfilesLoaded, setGlobalProfiles, setMessages, updateLastRead]);
 
-  const selectedDmIdRef = useRef(selectedDmId);
-  selectedDmIdRef.current = selectedDmId;
   const editContentRef = useRef(editContent);
   editContentRef.current = editContent;
   const userRef = useRef(user);
@@ -1554,25 +1712,27 @@ export default function DMChatArea() {
             ref={virtuosoRef}
             className="flex-1"
             style={{ overscrollBehaviorY: 'contain' }}
+            firstItemIndex={firstItemIndex}
             initialTopMostItemIndex={displayMessages.length > 0 ? displayMessages.length - 1 : 0}
             data={displayMessages}
-            computeItemKey={(index, item) => item.id}
+            computeItemKey={(_index, item) => item.id}
             increaseViewportBy={1500}
             startReached={loadMore}
             alignToBottom
-            followOutput={(isAtBottom: boolean) => isAtBottom ? 'smooth' : false}
+            followOutput={(isAtBottom: boolean) => (isAtBottom && !isDetachedHistoryRef.current) ? 'smooth' : false}
             atBottomStateChange={(atBottom) => {
-              setShowScrollButton(!atBottom);
+              setShowScrollButton(!atBottom || isDetachedHistoryRef.current);
               if (!atBottom) {
                 hasSeenNonBottomRef.current = true;
-              } else {
+              } else if (!isDetachedHistoryRef.current) {
                 setUnreadCount(0);
                 if (!explicitMarkUnreadRef.current && hasSeenNonBottomRef.current && firstUnreadIndex !== -1) {
                   updateLastRead();
                 }
               }
             }}
-            itemContent={(idx, msg) => {
+            itemContent={(virtuosoIdx, msg) => {
+              const idx = virtuosoIdx - firstItemIndex;
               const prevMsg = idx > 0 ? displayMessages[idx - 1] : null;
               const showHeader = idx === 0 || prevMsg?.author_id !== msg.author_id || 
                 (new Date(msg.created_at).getTime() - new Date(prevMsg.created_at).getTime() > 5 * 60 * 1000) ||
@@ -1661,7 +1821,7 @@ export default function DMChatArea() {
 
       <div className="relative z-10 bg-zinc-800">
         <AnimatePresence>
-          {showScrollButton && (
+          {(showScrollButton || isDetachedHistory) && (
             <Tooltip content={t('chatArea.goToRecent')} side="left">
               <motion.button 
                 initial={{ opacity: 0, y: 10, scale: 0.9 }}

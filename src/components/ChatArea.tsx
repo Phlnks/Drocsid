@@ -30,6 +30,9 @@ import type { PreviewableFileInfo } from '../lib/downloadFile';
 import { isImageAttachment } from '../lib/attachmentUtils';
 import { Tooltip } from './ui/Tooltip';
 
+const INITIAL_FIRST_ITEM_INDEX = 1000000;
+const GAP_QUERY_LIMIT = 150;
+
 export default function ChatArea() {
   const { t, i18n } = useTranslation();
   const { user, setCurrentUserProfile: setLocalProfile, currentUserProfile } = useAuthStore();
@@ -38,6 +41,11 @@ export default function ChatArea() {
     selectedServerId, 
     setSelectedChannelId,
     serverChannels,
+    serverDataCache,
+    ensureServerData,
+    globalProfiles,
+    ensureProfilesLoaded,
+    upsertChannelInCache,
     isRightSidebarOpen, 
     setIsRightSidebarOpen, 
     setIsMobileNavOpen, 
@@ -54,15 +62,32 @@ export default function ChatArea() {
     removeOptimisticMessage
   } = useAppStore();
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
-  const [messages, setMessages] = useState<any[]>([]);
+  const [{ items: messages, firstItemIndex }, setMessageWindow] = useState<{
+    items: any[];
+    firstItemIndex: number;
+  }>({ items: [], firstItemIndex: INITIAL_FIRST_ITEM_INDEX });
+  const setMessages = useCallback((updater: any[] | ((prev: any[]) => any[])) => {
+    setMessageWindow((state) => {
+      const nextItems = typeof updater === 'function' ? updater(state.items) : updater;
+      return nextItems === state.items ? state : { ...state, items: nextItems };
+    });
+  }, []);
   const [reportedMessages, setReportedMessages] = useState<Record<string, string>>({});
-  const [channel, setChannel] = useState<any>(null);
-  const [server, setServer] = useState<any>(null);
-  const [currentUserMember, setCurrentUserMember] = useState<any>(null);
-  const [serverRoles, setServerRoles] = useState<any[]>([]);
-  const [serverMembers, setServerMembers] = useState<any[]>([]);
-  const [usersMap, setUsersMap] = useState<Record<string, any>>({});
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [fetchedChannel, setFetchedChannel] = useState<any>(null);
+  const cachedServerEntry = selectedServerId ? serverDataCache[selectedServerId] : undefined;
+  const server = cachedServerEntry?.server ?? null;
+  const serverRoles = useMemo(() => cachedServerEntry?.roles ?? [], [cachedServerEntry?.roles]);
+  const serverMembers = useMemo(() => cachedServerEntry?.members ?? [], [cachedServerEntry?.members]);
+  const currentUserMember = useMemo(
+    () => (user?.id ? serverMembers.find((m: any) => m.user_id === user.id) ?? null : null),
+    [serverMembers, user?.id]
+  );
+  const channel = useMemo(() => {
+    if (!selectedChannelId) return null;
+    const fromCache = cachedServerEntry?.channels?.find((c: any) => c.id === selectedChannelId);
+    return fromCache ?? fetchedChannel;
+  }, [cachedServerEntry?.channels, selectedChannelId, fetchedChannel]);
+  const usersMap = globalProfiles;
   const [isInitialLoading, setIsInitialLoading] = useState(true);
 
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -182,9 +207,9 @@ export default function ChatArea() {
   const [lastReadTimestamp, setLastReadTimestamp] = useState<number | null>(null);
   const [unreadBannerDismissed, setUnreadBannerDismissed] = useState(false);
   const [manualUnreadMessageId, setManualUnreadMessageId] = useState<string | null>(null);
-  const [messageLimit, setMessageLimit] = useState(50);
   const [hasMore, setHasMore] = useState(true);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [isDetachedHistory, setIsDetachedHistory] = useState(false);
   const [repliedMessagesMap, setRepliedMessagesMap] = useState<Record<string, any | null>>({});
 
   const channelOptimisticItems = selectedChannelId
@@ -242,7 +267,7 @@ export default function ChatArea() {
   const messagesRef = useRef<any[]>([]);
   messagesRef.current = messages;
   const displayMessagesRef = useRef<any[]>([]);
-  displayMessagesRef.current = displayMessages;
+  displayMessagesRef.current = messages.length === displayMessages.length ? messages : displayMessages;
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeJumpRef = useRef<number>(0);
   const fetchedReplyIdsRef = useRef<Set<string>>(new Set());
@@ -250,7 +275,12 @@ export default function ChatArea() {
   const hasInitialUnreadsRef = useRef(false);
   const hasSeenNonBottomRef = useRef(false);
   const unreadBannerDismissedRef = useRef(false);
+  const isDetachedHistoryRef = useRef(false);
+  isDetachedHistoryRef.current = isDetachedHistory;
   const updateLastReadRef = useRef<(() => Promise<void>) | null>(null);
+  const reloadLatestRef = useRef<(() => Promise<void>) | null>(null);
+  const selectedChannelIdRef = useRef(selectedChannelId);
+  selectedChannelIdRef.current = selectedChannelId;
   const pendingGlobalHighlightRef = useRef<string | null>(globalHighlightedMessageId);
   pendingGlobalHighlightRef.current = globalHighlightedMessageId;
   const prevOptimisticCountRef = useRef(0);
@@ -259,7 +289,7 @@ export default function ChatArea() {
     if (channelOptimisticItems.length > prevOptimisticCountRef.current && displayMessagesRef.current.length > 0) {
       setTimeout(() => {
         virtuosoRef.current?.scrollToIndex({
-          index: displayMessagesRef.current.length - 1,
+          index: Math.max(0, displayMessagesRef.current.length - 1),
           align: 'end',
           behavior: 'smooth',
         });
@@ -269,32 +299,64 @@ export default function ChatArea() {
   }, [channelOptimisticItems.length, selectedChannelId]);
 
   const loadMore = async () => {
-    if (!hasMore || isFetchingMore || messages.length === 0 || !selectedChannelId) return;
-    
+    if (!hasMore || isFetchingMore || messagesRef.current.length === 0 || !selectedChannelId) return;
+    const channelAtRequest = selectedChannelId;
     setIsFetchingMore(true);
-    const oldestTimestamp = messages[0].created_at;
-    
-    const { data: moreMessages, error } = await supabase
-      .from('messages')
-      .select('*')
-      .eq('channel_id', selectedChannelId)
-      .lt('created_at', oldestTimestamp)
-      .order('created_at', { ascending: false })
-      .limit(50);
-      
-    if (moreMessages && moreMessages.length > 0) {
-      const sorted = [...moreMessages].reverse();
-      setMessages(prev => [...sorted, ...prev]);
-      if (moreMessages.length < 50) setHasMore(false);
-    } else {
-      setHasMore(false);
+    const oldestTimestamp = messagesRef.current[0].created_at;
+
+    try {
+      const { data: moreMessages, error } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('channel_id', channelAtRequest)
+        .lt('created_at', oldestTimestamp)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (selectedChannelIdRef.current !== channelAtRequest) return;
+
+      if (error) {
+        console.error('Error loading older messages:', error);
+        return;
+      }
+
+      if (moreMessages && moreMessages.length > 0) {
+        const sorted = [...moreMessages].reverse();
+        sorted.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(sorted.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
+        setMessageWindow((state) => {
+          const existingIds = new Set(state.items.map((m) => m.id));
+          const toPrepend = sorted.filter((m) => !existingIds.has(m.id));
+          if (toPrepend.length === 0) return state;
+          return {
+            items: [...toPrepend, ...state.items],
+            firstItemIndex: Math.max(0, state.firstItemIndex - toPrepend.length),
+          };
+        });
+        if (moreMessages.length < 50) setHasMore(false);
+      } else {
+        setHasMore(false);
+      }
+    } catch (err) {
+      console.error('Error loading older messages:', err);
+    } finally {
+      if (selectedChannelIdRef.current === channelAtRequest) {
+        setIsFetchingMore(false);
+      }
     }
-    setIsFetchingMore(false);
   };
 
   const scrollToBottom = () => {
+    if (isDetachedHistoryRef.current) {
+      void reloadLatestRef.current?.();
+      return;
+    }
     if (displayMessagesRef.current.length === 0) return;
-    virtuosoRef.current?.scrollToIndex({ index: displayMessagesRef.current.length - 1, align: 'end', behavior: 'smooth' });
+    virtuosoRef.current?.scrollToIndex({ index: Math.max(0, displayMessagesRef.current.length - 1), align: 'end', behavior: 'smooth' });
   };
 
   const triggerHighlight = useCallback((messageId: string) => {
@@ -347,6 +409,7 @@ export default function ChatArea() {
   const scrollToMessage = useCallback(
     async (messageId: string) => {
       if (!messageId || !selectedChannelId) return;
+      const channelAtRequest = selectedChannelId;
       const jumpId = ++activeJumpRef.current;
 
       if (performScrollToLoadedMessage(messageId, jumpId)) {
@@ -354,14 +417,19 @@ export default function ChatArea() {
       }
 
       try {
-        const { data: targetMsg } = await supabase
+        const { data: targetMsg, error: targetErr } = await supabase
           .from('messages')
           .select('*')
           .eq('id', messageId)
-          .eq('channel_id', selectedChannelId)
+          .eq('channel_id', channelAtRequest)
           .maybeSingle();
 
-        if (activeJumpRef.current !== jumpId) return;
+        if (activeJumpRef.current !== jumpId || selectedChannelIdRef.current !== channelAtRequest) return;
+
+        if (targetErr) {
+          console.error('Error fetching jump target message:', targetErr);
+          return;
+        }
 
         if (!targetMsg) {
           addNotification(
@@ -372,11 +440,15 @@ export default function ChatArea() {
         }
 
         const oldestLoadedTimestamp = messagesRef.current[0]?.created_at;
+        const newestLoadedTimestamp = messagesRef.current[messagesRef.current.length - 1]?.created_at;
+        const targetMs = new Date(targetMsg.created_at).getTime();
+        const isBeforeCurrentWindow =
+          Boolean(oldestLoadedTimestamp) && targetMs <= new Date(oldestLoadedTimestamp).getTime();
 
         const beforeQuery = supabase
           .from('messages')
           .select('*')
-          .eq('channel_id', selectedChannelId)
+          .eq('channel_id', channelAtRequest)
           .lt('created_at', targetMsg.created_at)
           .order('created_at', { ascending: false })
           .limit(15);
@@ -384,39 +456,84 @@ export default function ChatArea() {
         let gapQuery = supabase
           .from('messages')
           .select('*')
-          .eq('channel_id', selectedChannelId)
+          .eq('channel_id', channelAtRequest)
           .gte('created_at', targetMsg.created_at)
-          .order('created_at', { ascending: true });
+          .order('created_at', { ascending: true })
+          .limit(GAP_QUERY_LIMIT);
 
-        if (oldestLoadedTimestamp) {
+        if (isBeforeCurrentWindow && oldestLoadedTimestamp) {
           gapQuery = gapQuery.lte('created_at', oldestLoadedTimestamp);
         }
 
-        const [{ data: beforeMessages }, { data: gapMessages }] = await Promise.all([
-          beforeQuery,
-          gapQuery,
-        ]);
+        const [
+          { data: beforeMessages, error: beforeError },
+          { data: gapMessages, error: gapError },
+        ] = await Promise.all([beforeQuery, gapQuery]);
 
-        if (activeJumpRef.current !== jumpId) return;
+        if (activeJumpRef.current !== jumpId || selectedChannelIdRef.current !== channelAtRequest) return;
 
-        const combinedFetched = [
-          ...((beforeMessages || []).slice().reverse()),
-          targetMsg,
-          ...(gapMessages || []),
-        ];
-
-        combinedFetched.forEach((m) => seenMessageIdsRef.current.add(m.id));
-        if ((beforeMessages || []).length < 15) {
-          setHasMore(false);
+        if (beforeError || gapError) {
+          console.error('Error loading context around message:', beforeError || gapError);
+          return;
         }
 
-        setMessages((prev) => {
-          const newMap = new Map(prev.map((m) => [m.id, m]));
-          combinedFetched.forEach((m) => newMap.set(m.id, m));
-          return Array.from(newMap.values()).sort(
-            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
-        });
+        const fetchedMap = new Map<string, any>();
+        for (const m of (beforeMessages || []).slice().reverse()) fetchedMap.set(m.id, m);
+        fetchedMap.set(targetMsg.id, targetMsg);
+        for (const m of gapMessages || []) fetchedMap.set(m.id, m);
+
+        const combinedFetched = Array.from(fetchedMap.values()).sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+
+        combinedFetched.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(combinedFetched.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
+        const gapWasCapped = (gapMessages || []).length >= GAP_QUERY_LIMIT;
+        const jumpedForwardPastDetached =
+          isDetachedHistoryRef.current &&
+          Boolean(newestLoadedTimestamp) &&
+          targetMs > new Date(newestLoadedTimestamp).getTime();
+
+        if (gapWasCapped) {
+          isDetachedHistoryRef.current = true;
+          setIsDetachedHistory(true);
+          setShowScrollButton(true);
+          setHasMore((beforeMessages || []).length >= 15);
+          setMessageWindow({
+            items: combinedFetched,
+            firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+          });
+        } else if (jumpedForwardPastDetached) {
+          isDetachedHistoryRef.current = false;
+          setIsDetachedHistory(false);
+          setHasMore((beforeMessages || []).length >= 15);
+          setMessageWindow({
+            items: combinedFetched,
+            firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+          });
+        } else {
+          if ((beforeMessages || []).length < 15) {
+            setHasMore(false);
+          }
+          setMessageWindow((state) => {
+            const newMap = new Map(state.items.map((m) => [m.id, m]));
+            combinedFetched.forEach((m) => newMap.set(m.id, m));
+            const merged = Array.from(newMap.values()).sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+            const oldFirstId = state.items[0]?.id;
+            const oldFirstIdx = oldFirstId ? merged.findIndex((m) => m.id === oldFirstId) : 0;
+            const prependedCount = oldFirstIdx > 0 ? oldFirstIdx : 0;
+            return {
+              items: merged,
+              firstItemIndex: Math.max(0, state.firstItemIndex - prependedCount),
+            };
+          });
+        }
 
         let attempts = 0;
         const tryScroll = () => {
@@ -432,7 +549,7 @@ export default function ChatArea() {
         console.error('Error jumping to message:', err);
       }
     },
-    [selectedChannelId, performScrollToLoadedMessage, addNotification, t]
+    [selectedChannelId, performScrollToLoadedMessage, addNotification, t, ensureProfilesLoaded]
   );
 
   useEffect(() => {
@@ -474,7 +591,7 @@ export default function ChatArea() {
       .select('*')
       .eq('channel_id', selectedChannelId)
       .in('id', missingReplyIds)
-      .then(async ({ data }) => {
+      .then(({ data }) => {
         if (cancelled) return;
         const foundById = new Map((data || []).map((m: any) => [m.id, m]));
         setRepliedMessagesMap((prev) => {
@@ -485,34 +602,23 @@ export default function ChatArea() {
           return next;
         });
 
+        const currentProfiles = useAppStore.getState().globalProfiles;
         const missingAuthorIds = Array.from(
           new Set(
             (data || [])
               .map((m: any) => m.author_id)
-              .filter((aid: string) => aid && !usersMap[aid])
+              .filter((aid: string) => aid && !currentProfiles[aid])
           )
         );
         if (missingAuthorIds.length > 0) {
-          const { data: missingProfiles } = await supabase
-            .from('profiles')
-            .select('*')
-            .in('id', missingAuthorIds);
-          if (!cancelled && missingProfiles && missingProfiles.length > 0) {
-            setUsersMap((prev) => {
-              const next = { ...prev };
-              missingProfiles.forEach((p: any) => {
-                next[p.id] = p;
-              });
-              return next;
-            });
-          }
+          void ensureProfilesLoaded(missingAuthorIds);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [messages, selectedChannelId, usersMap]);
+  }, [messages, selectedChannelId, ensureProfilesLoaded]);
 
   const handleEditStart = useCallback((msg: any) => {
     if (!msg || msg._localStatus || msg.is_system) return;
@@ -587,26 +693,8 @@ export default function ChatArea() {
 
   useEffect(() => {
     if (!selectedServerId || !userId || selectedChannelId) return;
-    let cancelled = false;
-    Promise.all([
-      supabase.from('servers').select('*').eq('id', selectedServerId).maybeSingle(),
-      supabase.from('roles').select('*').eq('server_id', selectedServerId),
-      supabase
-        .from('server_members')
-        .select('*')
-        .eq('server_id', selectedServerId)
-        .eq('user_id', userId)
-        .maybeSingle(),
-    ]).then(([{ data: serverData }, { data: rolesData }, { data: memberData }]) => {
-      if (cancelled) return;
-      if (serverData) setServer(serverData);
-      if (rolesData) setServerRoles(rolesData);
-      if (memberData) setCurrentUserMember(memberData);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedServerId, selectedChannelId, userId]);
+    void ensureServerData(selectedServerId, { currentUserId: userId });
+  }, [selectedServerId, selectedChannelId, userId, ensureServerData]);
 
   useEffect(() => {
     if (!selectedChannelId || !selectedServerId || !userId) return;
@@ -617,11 +705,13 @@ export default function ChatArea() {
     activeJumpRef.current++;
 
     // Reset state immediately to prevent flickering when changing channels
-    setMessageLimit(100);
     setHasMore(true);
     setIsFetchingMore(false);
+    setIsDetachedHistory(false);
+    isDetachedHistoryRef.current = false;
     setIsInitialLoading(true);
-    setMessages([]);
+    setFetchedChannel(null);
+    setMessageWindow({ items: [], firstItemIndex: INITIAL_FIRST_ITEM_INDEX });
     setRepliedMessagesMap({});
     setHighlightedMessageId(null);
     setEditingMessageId(null);
@@ -673,20 +763,63 @@ export default function ChatArea() {
     };
     updateLastReadRef.current = updateLastRead;
 
+    const reloadLatestMessages = async () => {
+      try {
+        const { data: latestMessages, error } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('channel_id', selectedChannelId)
+          .order('created_at', { ascending: false })
+          .limit(50);
+
+        if (isCancelled || error || !latestMessages) return;
+
+        const sorted = [...latestMessages].reverse();
+        sorted.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(sorted.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
+        isDetachedHistoryRef.current = false;
+        setIsDetachedHistory(false);
+        setHasMore(latestMessages.length >= 50);
+        setUnreadCount(0);
+        setMessageWindow({
+          items: sorted,
+          firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+        });
+        setTimeout(() => {
+          if (isCancelled) return;
+          virtuosoRef.current?.scrollToIndex({
+            index: Math.max(0, sorted.length - 1),
+            align: 'end',
+            behavior: 'auto',
+          });
+        }, 60);
+        if (!explicitMarkUnreadRef.current && (!hasInitialUnreadsRef.current || unreadBannerDismissedRef.current)) {
+          void updateLastRead();
+        }
+      } catch (err) {
+        console.error('[ChatArea] reloadLatestMessages failed:', err);
+      }
+    };
+    reloadLatestRef.current = reloadLatestMessages;
+
     const fetchInitialData = async () => {
-      // Fetch channel metadata, server, roles, all server members, own last_read, and recent messages in parallel
+      const cachedServer = useAppStore.getState().serverDataCache[selectedServerId];
+      const hasCachedChannel = Boolean(cachedServer?.channels?.some((c: any) => c.id === selectedChannelId));
+
       const [
-        { data: channelData },
-        { data: serverData },
-        { data: rolesData },
-        { data: membersData },
+        serverEntry,
+        channelFallbackRes,
         { data: myProfileData },
         { data: messagesData },
       ] = await Promise.all([
-        supabase.from('channels').select('*').eq('id', selectedChannelId).maybeSingle(),
-        supabase.from('servers').select('*').eq('id', selectedServerId).maybeSingle(),
-        supabase.from('roles').select('*').eq('server_id', selectedServerId),
-        supabase.from('server_members').select('*').eq('server_id', selectedServerId),
+        ensureServerData(selectedServerId, { currentUserId: userId }),
+        hasCachedChannel
+          ? Promise.resolve({ data: null })
+          : supabase.from('channels').select('*').eq('id', selectedChannelId).maybeSingle(),
         supabase.from('profiles').select('last_read').eq('id', userId).maybeSingle(),
         supabase
           .from('messages')
@@ -698,13 +831,12 @@ export default function ChatArea() {
 
       if (isCancelled) return;
 
-      if (channelData) setChannel(channelData);
-      if (serverData) setServer(serverData);
-      if (rolesData) setServerRoles(rolesData);
-      if (membersData) {
-        setServerMembers(membersData);
-        const myMember = membersData.find((m) => m.user_id === userId) || null;
-        if (myMember) setCurrentUserMember(myMember);
+      const resolvedChannel =
+        serverEntry?.channels?.find((c: any) => c.id === selectedChannelId) ??
+        channelFallbackRes?.data ??
+        null;
+      if (resolvedChannel) {
+        setFetchedChannel(resolvedChannel);
       }
 
       const initialLastReadTs: number | null =
@@ -713,34 +845,28 @@ export default function ChatArea() {
         null;
       setLastReadTimestamp(initialLastReadTs);
 
-      // Seed usersMap immediately from cached globalProfiles so messages render without waiting for another RTT
-      const memberIds = Array.from(
-        new Set([
-          ...(membersData || []).map((m) => m.user_id),
-          ...(messagesData || []).map((m) => m.author_id).filter(Boolean),
-        ])
+      const authorIds = Array.from(
+        new Set((messagesData || []).map((m: any) => m.author_id).filter(Boolean))
       );
-      const cachedGlobal = useAppStore.getState().globalProfiles;
-      if (memberIds.length > 0) {
-        const seededMap: Record<string, any> = {};
-        memberIds.forEach((id) => {
-          if (cachedGlobal[id]) seededMap[id] = cachedGlobal[id];
-        });
-        if (Object.keys(seededMap).length > 0) {
-          setUsersMap(seededMap);
-        }
+      if (authorIds.length > 0) {
+        void ensureProfilesLoaded(authorIds);
       }
 
       if (messagesData) {
         const sortedMessages = [...messagesData].reverse();
         sortedMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
-        setMessages((prev) => {
-          if (prev.length === 0) return sortedMessages;
+        setMessageWindow((state) => {
+          if (state.items.length === 0) {
+            return { items: sortedMessages, firstItemIndex: INITIAL_FIRST_ITEM_INDEX };
+          }
           const merged = new Map(sortedMessages.map((m) => [m.id, m]));
-          prev.forEach((m) => merged.set(m.id, m));
-          return Array.from(merged.values()).sort(
-            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
+          state.items.forEach((m) => merged.set(m.id, m));
+          return {
+            items: Array.from(merged.values()).sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            ),
+            firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+          };
         });
         if (messagesData.length < 50) setHasMore(false);
 
@@ -780,24 +906,10 @@ export default function ChatArea() {
       }
 
       setIsFetchingMore(false);
-
-      // Hydrate/refresh member profiles in the background without blocking chat render
-      if (memberIds.length > 0) {
-        supabase
-          .from('profiles')
-          .select('*')
-          .in('id', memberIds)
-          .then(({ data: usersData }) => {
-            if (isCancelled || !usersData) return;
-            const uMap: Record<string, any> = {};
-            usersData.forEach((u) => (uMap[u.id] = u));
-            setUsersMap(uMap);
-            useAppStore.getState().setGlobalProfiles(usersData);
-          });
-      }
     };
 
     const syncMissedMessages = async () => {
+      if (isDetachedHistoryRef.current) return;
       try {
         const { data: latestMessages } = await supabase
           .from('messages')
@@ -806,9 +918,14 @@ export default function ChatArea() {
           .order('created_at', { ascending: false })
           .limit(30);
 
-        if (isCancelled || !latestMessages || latestMessages.length === 0) return;
+        if (isCancelled || isDetachedHistoryRef.current || !latestMessages || latestMessages.length === 0) return;
 
         latestMessages.forEach((m) => seenMessageIdsRef.current.add(m.id));
+        const authorIds = Array.from(new Set(latestMessages.map((m: any) => m.author_id).filter(Boolean)));
+        if (authorIds.length > 0) {
+          void ensureProfilesLoaded(authorIds);
+        }
+
         setMessages((prev) => {
           const map = new Map(prev.map((m) => [m.id, m]));
           let added = false;
@@ -831,6 +948,7 @@ export default function ChatArea() {
     const handleFocus = () => {
       if (document.visibilityState === 'visible') {
         if (
+          !isDetachedHistoryRef.current &&
           !explicitMarkUnreadRef.current &&
           (!hasInitialUnreadsRef.current || unreadBannerDismissedRef.current) &&
           !showScrollButtonRef.current
@@ -865,6 +983,21 @@ export default function ChatArea() {
       const isFirstTimeSeen = !seenMessageIdsRef.current.has(message.id);
       seenMessageIdsRef.current.add(message.id);
 
+      if (message.author_id) {
+        void ensureProfilesLoaded([message.author_id]);
+      }
+
+      if (isDetachedHistoryRef.current) {
+        if (message.author_id === userId) {
+          void reloadLatestMessages();
+        } else if (isFirstTimeSeen) {
+          setShowScrollButton(true);
+          setUnreadCount(c => c + 1);
+          playMessageSound();
+        }
+        return;
+      }
+
       setMessages(prev => {
         if (prev.some(m => m.id === message.id)) {
           return prev;
@@ -881,7 +1014,11 @@ export default function ChatArea() {
       if (message.author_id === userId) {
         updateLastRead();
         setTimeout(() => {
-          virtuosoRef.current?.scrollToIndex({ index: 9999999, align: 'end', behavior: 'smooth' });
+          virtuosoRef.current?.scrollToIndex({
+            index: Math.max(0, displayMessagesRef.current.length - 1),
+            align: 'end',
+            behavior: 'smooth'
+          });
         }, 100);
       } else {
         if (
@@ -949,41 +1086,11 @@ export default function ChatArea() {
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages', filter: `channel_id=eq.${selectedChannelId}` }, (payload: any) => {
         if (payload.old?.id) handleDeleteMessage(payload.old.id);
       })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'servers', filter: `id=eq.${selectedServerId}` }, (payload) => {
-        setServer(payload.new);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'roles', filter: `server_id=eq.${selectedServerId}` }, () => {
-         supabase.from('roles').select('*').eq('server_id', selectedServerId).then(({data}) => {
-           if (!isCancelled && data) setServerRoles(data);
-         });
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'channels', filter: `id=eq.${selectedChannelId}` }, (payload) => {
-         if (payload.new && Object.keys(payload.new).length > 0) setChannel(payload.new);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'server_members', filter: `server_id=eq.${selectedServerId}` }, () => {
-         supabase.from('server_members').select('*').eq('server_id', selectedServerId).then(({data}) => {
-           if (!isCancelled && data) {
-             setServerMembers(data);
-             const cu = data.find(m => m.user_id === userId);
-             if (cu) setCurrentUserMember(cu);
-           }
-         });
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload: any) => {
-        const nextProfile = payload.new;
-        if (!nextProfile?.id) return;
-        setUsersMap(prev => {
-          const existing = prev[nextProfile.id];
-          if (!existing) return prev;
-          const displayChanged =
-            existing.username !== nextProfile.username ||
-            existing.display_name !== nextProfile.display_name ||
-            existing.avatar_url !== nextProfile.avatar_url ||
-            existing.status !== nextProfile.status ||
-            existing.custom_status !== nextProfile.custom_status;
-          if (!displayChanged) return prev;
-          return { ...prev, [nextProfile.id]: nextProfile };
-        });
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'channels', filter: `id=eq.${selectedChannelId}` }, (payload: any) => {
+        if (payload.new && Object.keys(payload.new).length > 0) {
+          setFetchedChannel(payload.new);
+          upsertChannelInCache(selectedServerId, payload.new, userId);
+        }
       })
       .subscribe();
 
@@ -998,6 +1105,7 @@ export default function ChatArea() {
       isCancelled = true;
       localMessageHandlerRef.current = null;
       updateLastReadRef.current = null;
+      reloadLatestRef.current = null;
       Object.values(typingTimeouts).forEach(clearTimeout);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleFocus);
@@ -1010,10 +1118,8 @@ export default function ChatArea() {
       socket.emit('leave-channel', selectedChannelId);
       supabase.removeChannel(serverSub);
     };
-  }, [selectedChannelId, selectedServerId, userId]);
+  }, [selectedChannelId, selectedServerId, userId, ensureServerData, ensureProfilesLoaded, upsertChannelInCache, setLocalProfile, setMessages]);
 
-  const selectedChannelIdRef = useRef(selectedChannelId);
-  selectedChannelIdRef.current = selectedChannelId;
   const selectedServerIdRef = useRef(selectedServerId);
   selectedServerIdRef.current = selectedServerId;
   const editContentRef = useRef(editContent);
@@ -1786,25 +1892,27 @@ export default function ChatArea() {
                 ref={virtuosoRef}
                 className={`flex-1 ${connectedVoiceChannelId ? 'pt-16 md:pt-4' : ''}`}
                 style={{ overscrollBehaviorY: 'contain' }}
+                firstItemIndex={firstItemIndex}
                 initialTopMostItemIndex={displayMessages.length > 0 ? displayMessages.length - 1 : 0}
                 data={displayMessages}
-                computeItemKey={(index, item) => item.id}
+                computeItemKey={(_index, item) => item.id}
                 increaseViewportBy={1500}
                 startReached={loadMore}
                 alignToBottom
-                followOutput={(isAtBottom: boolean) => isAtBottom ? 'smooth' : false}
+                followOutput={(isAtBottom: boolean) => (isAtBottom && !isDetachedHistoryRef.current) ? 'smooth' : false}
                 atBottomStateChange={(atBottom) => {
-                  setShowScrollButton(!atBottom);
+                  setShowScrollButton(!atBottom || isDetachedHistoryRef.current);
                   if (!atBottom) {
                     hasSeenNonBottomRef.current = true;
-                  } else {
+                  } else if (!isDetachedHistoryRef.current) {
                     setUnreadCount(0);
                     if (!explicitMarkUnreadRef.current && hasSeenNonBottomRef.current && firstUnreadIndex !== -1) {
                       updateLastReadRef.current?.();
                     }
                   }
                 }}
-                itemContent={(idx, msg) => {
+                itemContent={(virtuosoIdx, msg) => {
+                  const idx = virtuosoIdx - firstItemIndex;
                   const prevMsg = idx > 0 ? displayMessages[idx - 1] : null;
                   const showHeader = idx === 0 || prevMsg?.author_id !== msg.author_id || 
                     (new Date(msg.created_at).getTime() - new Date(prevMsg.created_at).getTime() > 5 * 60 * 1000) ||
@@ -1891,7 +1999,7 @@ export default function ChatArea() {
 
       <div className="relative z-10 bg-zinc-800">
         <AnimatePresence>
-          {showScrollButton && (
+          {(showScrollButton || isDetachedHistory) && (
             <Tooltip content={t('chatArea.goToRecent')} side="left">
               <motion.button 
                 initial={{ opacity: 0, y: 10, scale: 0.9 }}

@@ -131,9 +131,12 @@ export default function MessageInput({
     setFileDrafts,
     clearFileDrafts,
     setVoiceDraft,
-    setServerChannels,
     setGlobalProfile,
     voiceSettings,
+    serverDataCache,
+    globalProfiles,
+    ensureServerData,
+    ensureProfilesLoaded,
   } = useAppStore();
 
   const pendingFiles = useAppStore(
@@ -145,11 +148,11 @@ export default function MessageInput({
   const cachedServerChannels = useAppStore((state) =>
     serverId && !isDM ? state.serverChannels[serverId] : undefined
   );
+  const cachedServerEntry = serverId && !isDM ? serverDataCache[serverId] : undefined;
 
   const [content, setContent] = useState(drafts[channelId] || "");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [users, setUsers] = useState<any[]>([]);
-  const [fallbackChannels, setFallbackChannels] = useState<any[]>([]);
+  const [dmParticipantIds, setDmParticipantIds] = useState<string[]>([]);
   const [standardEmojis, setStandardEmojis] = useState<StandardEmojiItem[]>([]);
   const [autocomplete, setAutocomplete] = useState<AutocompleteTrigger | null>(
     null
@@ -178,9 +181,6 @@ export default function MessageInput({
     onSubmit: () => {},
   });
   const [isDragging, setIsDragging] = useState(false);
-  const [serverEmojis, setServerEmojis] = useState<
-    { name: string; url: string }[]
-  >([]);
 
   // Voice recording & pre-listening state
   const [isRecording, setIsRecording] = useState(false);
@@ -207,8 +207,67 @@ export default function MessageInput({
   const addMenuRef = useRef<HTMLDivElement>(null);
   const voicePreviewAudioRef = useRef<HTMLAudioElement>(null);
   const activeOptionRef = useRef<HTMLDivElement>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
+  const isTypingSentRef = useRef<boolean>(false);
 
-  const serverChannels = cachedServerChannels ?? fallbackChannels;
+  const serverChannels =
+    cachedServerChannels ?? cachedServerEntry?.channels ?? [];
+  const serverEmojis = useMemo<{ name: string; url: string }[]>(
+    () =>
+      !isDM && Array.isArray(cachedServerEntry?.server?.custom_emojis)
+        ? cachedServerEntry!.server.custom_emojis
+        : [],
+    [isDM, cachedServerEntry]
+  );
+
+  const users = useMemo(() => {
+    if (!isDM && cachedServerEntry) {
+      const sortedRoles = [...(cachedServerEntry.roles || [])].sort(
+        (a: any, b: any) => (a.order || 0) - (b.order || 0)
+      );
+      const roleInfoByUserId = new Map<
+        string,
+        { color: string; roleName: string }
+      >();
+
+      for (const member of cachedServerEntry.members || []) {
+        if (!Array.isArray(member.roles) || member.roles.length === 0) continue;
+        for (const role of sortedRoles) {
+          if (member.roles.includes(role.id)) {
+            if (role.color && role.color !== "#99aab5") {
+              roleInfoByUserId.set(member.user_id, {
+                color: role.color,
+                roleName: role.name,
+              });
+              break;
+            }
+          }
+        }
+      }
+
+      return (cachedServerEntry.members || [])
+        .map((m: any) => {
+          const prof = globalProfiles[m.user_id];
+          if (!prof) return null;
+          const roleInfo = roleInfoByUserId.get(m.user_id);
+          return {
+            ...prof,
+            roleColor: roleInfo?.color || null,
+            roleName: roleInfo?.roleName || null,
+          };
+        })
+        .filter(Boolean);
+    }
+
+    if (isDM) {
+      return dmParticipantIds
+        .map((id) => globalProfiles[id])
+        .filter(Boolean)
+        .map((prof: any) => ({ ...prof, roleColor: null, roleName: null }));
+    }
+
+    return [];
+  }, [isDM, cachedServerEntry, globalProfiles, dmParticipantIds]);
 
   // Lazy-load standard emoji index when component mounts so `:emoji` autocomplete is instant
   useEffect(() => {
@@ -594,200 +653,44 @@ export default function MessageInput({
     }
   }, [content, channelId]);
 
-  // Fetch members + roles (for colored @mentions and avatars) & fallback channels
+  // Hydrate server mention/channel/emoji cache cleanly via shared ensureServerData (deduplicated)
   useEffect(() => {
-    if (!user) return;
+    const userId = user?.id;
+    if (!userId) return;
     let active = true;
 
-    const fetchMentionData = async () => {
+    const loadContext = async () => {
       try {
-        let memberIds: string[] = [];
-        const roleInfoByUserId = new Map<
-          string,
-          { color: string; roleName: string }
-        >();
-
         if (serverId && !isDM) {
-          const [
-            { data: members },
-            { data: rolesData },
-            { data: serverRow },
-          ] = await Promise.all([
-            supabase
-              .from("server_members")
-              .select("user_id, roles")
-              .eq("server_id", serverId),
-            supabase
-              .from("roles")
-              .select("id, name, color, order, permissions")
-              .eq("server_id", serverId)
-              .order("order", { ascending: true }),
-            supabase
-              .from("servers")
-              .select("owner_id")
-              .eq("id", serverId)
-              .maybeSingle(),
-          ]);
-
-          memberIds = (members ?? [])
-            .map((m: any) => m.user_id)
-            .filter(Boolean);
-
-          const sortedRoles = (rolesData ?? []).slice().sort((a: any, b: any) => {
-            return (a.order || 0) - (b.order || 0);
-          });
-
-          for (const member of members ?? []) {
-            if (!Array.isArray(member.roles) || member.roles.length === 0)
-              continue;
-            for (const role of sortedRoles) {
-              if (member.roles.includes(role.id)) {
-                if (role.color && role.color !== "#99aab5") {
-                  roleInfoByUserId.set(member.user_id, {
-                    color: role.color,
-                    roleName: role.name,
-                  });
-                  break;
-                }
-              }
-            }
-          }
-
-          // Fallback fetch channels if ChannelList hasn't cached them yet
-          if (!useAppStore.getState().serverChannels[serverId]) {
-            const { data: channelsData } = await supabase
-              .from("channels")
-              .select("*")
-              .eq("server_id", serverId)
-              .order("order", { ascending: true });
-
-            if (active && channelsData) {
-              const myMember = (members ?? []).find(
-                (m: any) => m.user_id === user.id
-              );
-              const isOwner = serverRow?.owner_id === user.id;
-              const visible = channelsData.filter((c: any) => {
-                if (isOwner) return true;
-                const isRestricted = sortedRoles.some((r: any) =>
-                  r.permissions?.includes(`RESTRICT_CHANNEL_${c.id}`)
-                );
-                let isAdmin = false;
-                let isDenied = false;
-                let isAllowed = false;
-                if (myMember && Array.isArray(myMember.roles)) {
-                  if (myMember.roles.includes("owner")) return true;
-                  const userRoles = sortedRoles.filter((r: any) =>
-                    myMember.roles.includes(r.id)
-                  );
-                  for (const role of userRoles) {
-                    if (role.permissions?.includes("ADMINISTRATOR"))
-                      isAdmin = true;
-                    if (role.permissions?.includes(`DENY_CHANNEL_${c.id}`))
-                      isDenied = true;
-                    if (role.permissions?.includes(`ALLOW_CHANNEL_${c.id}`))
-                      isAllowed = true;
-                  }
-                }
-                if (isAdmin || isAllowed) return true;
-                if (isRestricted || isDenied) return false;
-                return true;
-              });
-              setFallbackChannels(visible);
-              setServerChannels(serverId, visible);
-            }
-          }
+          await ensureServerData(serverId, { currentUserId: userId });
         } else {
           const { data: dms } = await supabase
             .from("dms")
             .select("participants")
-            .contains("participants", [user.id]);
+            .contains("participants", [userId]);
+          if (!active) return;
           const set = new Set<string>();
           (dms ?? []).forEach((dm: any) =>
             dm.participants?.forEach((p: string) => {
-              if (p !== user.id) set.add(p);
+              if (p !== userId) set.add(p);
             })
           );
-          memberIds = Array.from(set);
-        }
-
-        if (memberIds.length === 0) {
-          if (active) setUsers([]);
-          return;
-        }
-
-        const { data } = await supabase
-          .from("profiles")
-          .select("id, username, display_name, avatar_url, status")
-          .in("id", memberIds);
-
-        if (active && data) {
-          setUsers(
-            data.map((u: any) => {
-              const roleInfo = roleInfoByUserId.get(u.id);
-              return {
-                ...u,
-                roleColor: roleInfo?.color || null,
-                roleName: roleInfo?.roleName || null,
-              };
-            })
-          );
+          const ids = Array.from(set);
+          setDmParticipantIds(ids);
+          if (ids.length > 0) {
+            void ensureProfilesLoaded(ids);
+          }
         }
       } catch (err) {
-        console.error("[MessageInput] fetchUsers error:", err);
+        console.error("[MessageInput] loadContext error:", err);
       }
     };
 
-    fetchMentionData();
+    loadContext();
     return () => {
       active = false;
     };
-  }, [serverId, isDM, user, setServerChannels]);
-
-  useEffect(() => {
-    if (serverId && !isDM) {
-      const fetchEmojis = async () => {
-        const { data } = await supabase
-          .from("servers")
-          .select("custom_emojis")
-          .eq("id", serverId)
-          .maybeSingle();
-        if (data && data.custom_emojis) {
-          setServerEmojis(data.custom_emojis);
-        } else {
-          setServerEmojis([]);
-        }
-      };
-      fetchEmojis();
-
-      const chanName = `server_emojis_${serverId}`;
-      supabase.getChannels().forEach((c) => {
-        if (c.topic === `realtime:${chanName}`) supabase.removeChannel(c);
-      });
-      const channel = supabase
-        .channel(chanName)
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "servers",
-            filter: `id=eq.${serverId}`,
-          },
-          (payload) => {
-            if (payload.new && payload.new.custom_emojis) {
-              setServerEmojis(payload.new.custom_emojis);
-            }
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    } else {
-      setServerEmojis([]);
-    }
-  }, [serverId, isDM]);
+  }, [serverId, isDM, user?.id, ensureServerData, ensureProfilesLoaded]);
 
   const mentionSuggestions = useMemo(() => {
     if (autocomplete?.type !== "mention") return [];
@@ -1282,6 +1185,28 @@ export default function MessageInput({
     });
   };
 
+  const getTypingUsername = () =>
+    currentUserProfile?.username ||
+    currentUserProfile?.display_name ||
+    user?.user_metadata?.username ||
+    "User";
+
+  useEffect(() => {
+    lastTypingSentAtRef.current = 0;
+    isTypingSentRef.current = false;
+    return () => {
+      if (isTypingSentRef.current && user?.id) {
+        socket.emit("typing", {
+          channelId,
+          userId: user.id,
+          username: getTypingUsername(),
+          isTyping: false,
+        });
+        isTypingSentRef.current = false;
+      }
+    };
+  }, [channelId, user?.id]);
+
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setContent(val);
@@ -1294,12 +1219,31 @@ export default function MessageInput({
     setSelectionRange(null);
 
     if (user) {
-      socket.emit("typing", {
-        channelId,
-        userId: user.id,
-        username: user.user_metadata?.username || "User",
-        isTyping: !!val.trim(),
-      });
+      const hasContent = !!val.trim();
+      if (!hasContent) {
+        if (isTypingSentRef.current) {
+          socket.emit("typing", {
+            channelId,
+            userId: user.id,
+            username: getTypingUsername(),
+            isTyping: false,
+          });
+          isTypingSentRef.current = false;
+          lastTypingSentAtRef.current = 0;
+        }
+      } else {
+        const now = Date.now();
+        if (!isTypingSentRef.current || now - lastTypingSentAtRef.current >= 1500) {
+          socket.emit("typing", {
+            channelId,
+            userId: user.id,
+            username: getTypingUsername(),
+            isTyping: true,
+          });
+          isTypingSentRef.current = true;
+          lastTypingSentAtRef.current = now;
+        }
+      }
     }
   };
 
@@ -1446,12 +1390,16 @@ export default function MessageInput({
       fileInputRef.current.value = "";
     }
 
-    socket.emit("typing", {
-      channelId,
-      userId: user.id,
-      username: user.user_metadata?.username || "User",
-      isTyping: false,
-    });
+    if (isTypingSentRef.current) {
+      socket.emit("typing", {
+        channelId,
+        userId: user.id,
+        username: getTypingUsername(),
+        isTyping: false,
+      });
+      isTypingSentRef.current = false;
+      lastTypingSentAtRef.current = 0;
+    }
 
     setTimeout(() => {
       inputRef.current?.focus();

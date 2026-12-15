@@ -4,6 +4,7 @@ import { supabase } from "../supabase";
 import { useAuthStore } from "../store/authStore";
 import {
   useAppStore,
+  computeVisibleServerChannels,
   resolveChannelNotifLevel,
   type NotificationLevel,
 } from "../store/appStore";
@@ -57,16 +58,28 @@ export default function ChannelList() {
     serverSettingsModal,
     setServerSettingsModal,
     setServerChannels,
+    serverDataCache,
+    ensureServerData,
+    ensureProfilesLoaded,
+    patchServerInCache,
+    upsertChannelInCache,
+    removeChannelInCache,
+    setServerCategoriesInCache,
+    setServerRolesInCache,
+    setServerMembersInCache,
     mutedServers,
     serverNotifPrefs,
     channelNotifPrefs,
     setChannelNotifPref,
   } = useAppStore();
-  const [channels, setChannels] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [server, setServer] = useState<any>(null);
-  const [currentUserMember, setCurrentUserMember] = useState<any>(null);
-  const [serverRoles, setServerRoles] = useState<any[]>([]);
+  const cachedServerEntry = selectedServerId ? serverDataCache[selectedServerId] : undefined;
+  const [channels, setChannels] = useState<any[]>(() => cachedServerEntry?.channels || []);
+  const [categories, setCategories] = useState<any[]>(() => cachedServerEntry?.categories || []);
+  const [server, setServer] = useState<any>(() => cachedServerEntry?.server || null);
+  const [currentUserMember, setCurrentUserMember] = useState<any>(() =>
+    cachedServerEntry?.members?.find((m: any) => m.user_id === user?.id) || null
+  );
+  const [serverRoles, setServerRoles] = useState<any[]>(() => cachedServerEntry?.roles || []);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false);
   const [channelToRename, setChannelToRename] = useState<any>(null);
@@ -120,143 +133,101 @@ export default function ChannelList() {
     };
   }, [selectedServerId]);
 
+  // Keep local state synchronized with shared serverDataCache
   useEffect(() => {
-    if (!selectedServerId || !user) return;
+    if (!selectedServerId || !cachedServerEntry) return;
+    setServer(cachedServerEntry.server);
+    setCategories(cachedServerEntry.categories);
+    setServerRoles(cachedServerEntry.roles);
+    setChannels(cachedServerEntry.channels);
+    const myMember = cachedServerEntry.members.find((m: any) => m.user_id === user?.id) || null;
+    setCurrentUserMember(myMember);
+  }, [selectedServerId, cachedServerEntry, user?.id]);
 
-    const fetchData = async () => {
-      // Fetch everything concurrently for performance
-      const [
-        { data: serverData },
-        { data: channelsData },
-        { data: categoriesData },
-        { data: memberData },
-        { data: rolesData },
-        { data: notifsData },
-      ] = await Promise.all([
-        supabase
-          .from("servers")
-          .select("*")
-          .eq("id", selectedServerId)
-          .maybeSingle(),
-        supabase.from("channels").select("*").eq("server_id", selectedServerId),
-        supabase
-          .from("categories")
-          .select("*")
-          .eq("server_id", selectedServerId),
-        supabase
-          .from("server_members")
-          .select("*")
-          .eq("server_id", selectedServerId)
-          .eq("user_id", user.id)
-          .maybeSingle(),
-        supabase.from("roles").select("*").eq("server_id", selectedServerId),
-        supabase
-          .from("notifications")
-          .select("type, data")
-          .eq("user_id", user.id)
-          .eq("read", false)
-          .in("type", ["mention", "reply"]),
-      ]);
+  useEffect(() => {
+    const userId = user?.id;
+    if (!selectedServerId || !userId) return;
 
-      if (serverData) setServer(serverData);
-      if (categoriesData)
-        setCategories(
-          categoriesData.sort((a, b) => (a.order || 0) - (b.order || 0))
-        );
-      if (memberData) setCurrentUserMember(memberData);
-      if (rolesData) setServerRoles(rolesData);
+    let isCancelled = false;
 
-      if (notifsData) {
-        const counts: Record<string, number> = {};
-        notifsData.forEach((n) => {
-          let data = n.data;
-          if (typeof data === 'string') {
-            try {
-              data = JSON.parse(data);
-            } catch (e) {}
-          }
-          if (data?.server_id === selectedServerId && data?.channel_id) {
-            counts[data.channel_id] = (counts[data.channel_id] || 0) + 1;
-          }
-        });
-        setChannelMentions(counts);
-      }
+    const applyChannelSelectionFallback = (
+      allChannels: any[],
+      serverObj: any,
+      rolesList: any[],
+      membersList: any[]
+    ) => {
+      const visibleChannels = computeVisibleServerChannels(
+        allChannels,
+        serverObj,
+        rolesList,
+        membersList,
+        userId
+      );
+      setServerChannels(selectedServerId, visibleChannels);
 
-      if (channelsData) {
-        const sorted = channelsData.sort((a, b) => {
-          if ((a.order || 0) !== (b.order || 0))
-            return (a.order || 0) - (b.order || 0);
-          return a.id.localeCompare(b.id);
-        });
-        setChannels(sorted);
+      const currentSelectedId = useAppStore.getState().selectedChannelId;
+      const channelStillExists = allChannels.some((c: any) => c.id === currentSelectedId);
 
-        // Compute viewable channels immediately
-        const isOwner = serverData?.owner_id === user?.id;
-        const visibleChannels = sorted.filter((c) => {
-          if (isOwner) return true;
-          const isRestricted = (rolesData || []).some((r: any) => r.permissions?.includes(`RESTRICT_CHANNEL_${c.id}`));
-          let isAdmin = false;
-          let isDenied = false;
-          let isAllowed = false;
-
-          if (memberData && Array.isArray(memberData.roles)) {
-            if (memberData.roles.includes("owner")) return true;
-            const rolesList = rolesData || [];
-            const userRoles = rolesList.filter((r: any) =>
-              memberData.roles.includes(r.id)
-            );
-            for (const role of userRoles) {
-              if (role.permissions?.includes("ADMINISTRATOR")) isAdmin = true;
-              if (role.permissions?.includes(`DENY_CHANNEL_${c.id}`))
-                isDenied = true;
-              if (role.permissions?.includes(`ALLOW_CHANNEL_${c.id}`))
-                isAllowed = true;
-            }
-          }
-          if (isAdmin) return true;
-          if (isAllowed) return true;
-          if (isRestricted) return false;
-          if (isDenied) return false;
-          return true;
-        });
-
-        setServerChannels(selectedServerId, visibleChannels);
-
-        if (visibleChannels.length > 0) {
-          // Use latest selectedChannelId from store to avoid stale closure redirections
-          const currentSelectedId = useAppStore.getState().selectedChannelId;
-          const channelStillExists = channelsData.some(
-            (c: any) => c.id === currentSelectedId
-          );
-          if (!currentSelectedId || !channelStillExists) {
-            const textChannel =
-              visibleChannels.find((c) => c.type === "TEXT") ||
-              visibleChannels[0];
-            setSelectedChannelId(textChannel.id);
-          }
-        } else {
-          const currentSelectedId = useAppStore.getState().selectedChannelId;
-          if (currentSelectedId) {
-            const channelStillExists = channelsData.some(
-              (c: any) => c.id === currentSelectedId
-            );
-            if (!channelStillExists) {
-              setSelectedChannelId(null);
-            }
-          }
+      if (visibleChannels.length > 0) {
+        if (!currentSelectedId || !channelStillExists) {
+          const textChannel =
+            visibleChannels.find((c) => c.type === "TEXT") || visibleChannels[0];
+          setSelectedChannelId(textChannel.id);
         }
+      } else if (currentSelectedId && !channelStillExists) {
+        setSelectedChannelId(null);
       }
     };
 
-    fetchData();
+    const fetchMentionsCount = async () => {
+      const { data: notifsData } = await supabase
+        .from("notifications")
+        .select("type, data")
+        .eq("user_id", userId)
+        .eq("read", false)
+        .in("type", ["mention", "reply"]);
 
-    const channelName = `server_${selectedServerId}_${user.id}`;
+      if (isCancelled || !notifsData) return;
+
+      const counts: Record<string, number> = {};
+      notifsData.forEach((n) => {
+        let data = n.data;
+        if (typeof data === "string") {
+          try {
+            data = JSON.parse(data);
+          } catch {}
+        }
+        if (data?.server_id === selectedServerId && data?.channel_id) {
+          counts[data.channel_id] = (counts[data.channel_id] || 0) + 1;
+        }
+      });
+      setChannelMentions(counts);
+    };
+
+    const fetchInitialServerAndMentions = async () => {
+      const [entry] = await Promise.all([
+        ensureServerData(selectedServerId, { currentUserId: userId }),
+        fetchMentionsCount(),
+      ]);
+
+      if (isCancelled || !entry) return;
+
+      applyChannelSelectionFallback(
+        entry.channels,
+        entry.server,
+        entry.roles,
+        entry.members
+      );
+    };
+
+    fetchInitialServerAndMentions();
+
+    const channelName = `server_${selectedServerId}_${userId}`;
     supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
     const channel = supabase
       .channel(channelName)
-      // Only do a full re-fetch on destructive or structural changes
       .on(
         "postgres_changes",
         {
@@ -265,7 +236,10 @@ export default function ChannelList() {
           table: "channels",
           filter: `server_id=eq.${selectedServerId}`,
         },
-        () => fetchData()
+        (payload) => {
+          if (isCancelled || !payload.new) return;
+          upsertChannelInCache(selectedServerId, payload.new, userId);
+        }
       )
       .on(
         "postgres_changes",
@@ -275,7 +249,24 @@ export default function ChannelList() {
           table: "channels",
           filter: `server_id=eq.${selectedServerId}`,
         },
-        () => fetchData()
+        (payload) => {
+          if (isCancelled) return;
+          const deletedId = (payload.old as any)?.id;
+          if (!deletedId) {
+            void ensureServerData(selectedServerId, { force: true, currentUserId: userId });
+            return;
+          }
+          removeChannelInCache(selectedServerId, deletedId, userId);
+          const updated = useAppStore.getState().serverDataCache[selectedServerId];
+          if (updated) {
+            applyChannelSelectionFallback(
+              updated.channels,
+              updated.server,
+              updated.roles,
+              updated.members
+            );
+          }
+        }
       )
       .on(
         "postgres_changes",
@@ -286,17 +277,8 @@ export default function ChannelList() {
           filter: `server_id=eq.${selectedServerId}`,
         },
         (payload) => {
-          // Handle updates without full fetch if it's just name or last_message_at
-          setChannels((prev) => {
-            const next = prev.map((c) =>
-              c.id === payload.new.id ? { ...c, ...payload.new } : c
-            );
-            return next.sort((a, b) => {
-              if ((a.order || 0) !== (b.order || 0))
-                return (a.order || 0) - (b.order || 0);
-              return a.id.localeCompare(b.id);
-            });
-          });
+          if (isCancelled || !payload.new) return;
+          upsertChannelInCache(selectedServerId, payload.new, userId);
         }
       )
       .on(
@@ -307,17 +289,28 @@ export default function ChannelList() {
           table: "categories",
           filter: `server_id=eq.${selectedServerId}`,
         },
-        () => fetchData()
+        async () => {
+          const { data } = await supabase
+            .from("categories")
+            .select("*")
+            .eq("server_id", selectedServerId);
+          if (!isCancelled && data) {
+            setServerCategoriesInCache(selectedServerId, data);
+          }
+        }
       )
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "UPDATE",
           schema: "public",
           table: "servers",
           filter: `id=eq.${selectedServerId}`,
         },
-        () => fetchData()
+        (payload) => {
+          if (isCancelled || !payload.new) return;
+          patchServerInCache(selectedServerId, payload.new);
+        }
       )
       .on(
         "postgres_changes",
@@ -327,7 +320,16 @@ export default function ChannelList() {
           table: "roles",
           filter: `server_id=eq.${selectedServerId}`,
         },
-        () => fetchData()
+        async () => {
+          const { data } = await supabase
+            .from("roles")
+            .select("*")
+            .eq("server_id", selectedServerId)
+            .order("order", { ascending: true });
+          if (!isCancelled && data) {
+            setServerRolesInCache(selectedServerId, data, userId);
+          }
+        }
       )
       .on(
         "postgres_changes",
@@ -337,7 +339,19 @@ export default function ChannelList() {
           table: "server_members",
           filter: `server_id=eq.${selectedServerId}`,
         },
-        () => fetchData()
+        async () => {
+          const { data } = await supabase
+            .from("server_members")
+            .select("*")
+            .eq("server_id", selectedServerId);
+          if (!isCancelled && data) {
+            setServerMembersInCache(selectedServerId, data, userId);
+            const memberIds = data.map((m: any) => m.user_id).filter(Boolean);
+            if (memberIds.length > 0) {
+              void ensureProfilesLoaded(memberIds);
+            }
+          }
+        }
       )
       .on(
         "postgres_changes",
@@ -348,13 +362,14 @@ export default function ChannelList() {
           filter: `server_id=eq.${selectedServerId}`,
         },
         (payload) => {
-          // If a new message arrives in any channel of this server
-          setChannels((prev) =>
-            prev.map((c) =>
-              c.id === payload.new.channel_id
-                ? { ...c, last_message_at: payload.new.created_at }
-                : c
-            )
+          if (isCancelled || !payload.new?.channel_id) return;
+          upsertChannelInCache(
+            selectedServerId,
+            {
+              id: payload.new.channel_id,
+              last_message_at: payload.new.created_at,
+            },
+            userId
           );
         }
       )
@@ -364,19 +379,32 @@ export default function ChannelList() {
           event: "*",
           schema: "public",
           table: "notifications",
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${userId}`,
         },
         () => {
-          // Update mentions list
-          fetchData();
+          void fetchMentionsCount();
         }
       )
       .subscribe();
 
     return () => {
+      isCancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [selectedServerId, user]);
+  }, [
+    selectedServerId,
+    user?.id,
+    ensureServerData,
+    ensureProfilesLoaded,
+    patchServerInCache,
+    upsertChannelInCache,
+    removeChannelInCache,
+    setServerCategoriesInCache,
+    setServerRolesInCache,
+    setServerMembersInCache,
+    setServerChannels,
+    setSelectedChannelId,
+  ]);
 
   const logAction = async (action: string, details: string) => {
     if (!user || !selectedServerId) return;

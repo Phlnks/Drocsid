@@ -206,6 +206,59 @@ export interface GlobalAnnouncement {
   createdAt: string;
 }
 
+export interface ServerDataEntry {
+  server: any | null;
+  channels: any[];
+  categories: any[];
+  roles: any[];
+  members: any[];
+  fetchedAt: number;
+}
+
+const SERVER_CACHE_TTL_MS = 15000;
+const inFlightServerFetches = new Map<string, Promise<ServerDataEntry | null>>();
+let inFlightProfileBatch: Promise<void> | null = null;
+const pendingProfileIds = new Set<string>();
+
+export function computeVisibleServerChannels(
+  channels: any[],
+  server: any,
+  roles: any[],
+  members: any[],
+  userId?: string | null
+): any[] {
+  const sorted = [...(channels || [])].sort((a, b) => {
+    if ((a.order || 0) !== (b.order || 0)) return (a.order || 0) - (b.order || 0);
+    return a.id.localeCompare(b.id);
+  });
+  if (!userId) return sorted;
+  const isOwner = server?.owner_id === userId;
+  if (isOwner) return sorted;
+
+  const member = (members || []).find((m: any) => m.user_id === userId);
+  return sorted.filter((c) => {
+    const isRestricted = (roles || []).some((r: any) =>
+      r.permissions?.includes(`RESTRICT_CHANNEL_${c.id}`)
+    );
+    let isAdmin = false;
+    let isDenied = false;
+    let isAllowed = false;
+
+    if (member && Array.isArray(member.roles)) {
+      if (member.roles.includes('owner')) return true;
+      const userRoles = (roles || []).filter((r: any) => member.roles.includes(r.id));
+      for (const role of userRoles) {
+        if (role.permissions?.includes('ADMINISTRATOR')) isAdmin = true;
+        if (role.permissions?.includes(`DENY_CHANNEL_${c.id}`)) isDenied = true;
+        if (role.permissions?.includes(`ALLOW_CHANNEL_${c.id}`)) isAllowed = true;
+      }
+    }
+    if (isAdmin || isAllowed) return true;
+    if (isRestricted || isDenied) return false;
+    return true;
+  });
+}
+
 interface AppState {
   isSoundsLoading: boolean;
   setSoundsLoading: (loading: boolean) => void;
@@ -273,6 +326,7 @@ interface AppState {
   fileDrafts: Record<string, PendingAttachment[]>;
   voiceDrafts: Record<string, PendingVoiceDraft | null>;
   serverChannels: Record<string, any[]>;
+  serverDataCache: Record<string, ServerDataEntry>;
   soundboardVolume: number;
   isSoundboardMuted: boolean;
   voiceVolume: number;
@@ -344,6 +398,19 @@ interface AppState {
   setVoiceParticipants: (channelId: string, participants: VoiceParticipant[]) => void;
   setGlobalProfile: (profile: any) => void;
   setGlobalProfiles: (profiles: any[]) => void;
+  removeGlobalProfile: (userId: string) => void;
+  ensureProfilesLoaded: (userIds: string[]) => Promise<void>;
+  ensureServerData: (
+    serverId: string,
+    options?: { force?: boolean; currentUserId?: string | null }
+  ) => Promise<ServerDataEntry | null>;
+  patchServerInCache: (serverId: string, patch: any) => void;
+  setServerChannelsInCache: (serverId: string, channels: any[], currentUserId?: string | null) => void;
+  upsertChannelInCache: (serverId: string, channel: any, currentUserId?: string | null) => void;
+  removeChannelInCache: (serverId: string, channelId: string, currentUserId?: string | null) => void;
+  setServerCategoriesInCache: (serverId: string, categories: any[]) => void;
+  setServerRolesInCache: (serverId: string, roles: any[], currentUserId?: string | null) => void;
+  setServerMembersInCache: (serverId: string, members: any[], currentUserId?: string | null) => void;
   setJoinedServerIds: (ids: string[]) => void;
   syncVoiceParticipantsWithLiveKit: (channelId: string, identities: string[]) => void;
   setUserSpeaking: (userId: string, isSpeaking: boolean) => void;
@@ -452,6 +519,7 @@ export const useAppStore = create<AppState>((set) => ({
   fileDrafts: {},
   voiceDrafts: {},
   serverChannels: {},
+  serverDataCache: {},
   soundboardVolume: safeParse('drocsid-soundboard-volume', 0.1),
   isSoundboardMuted: safeParse('drocsid-soundboard-muted', false),
   voiceVolume: safeParse('drocsid-voice-volume', 1.0),
@@ -805,11 +873,309 @@ export const useAppStore = create<AppState>((set) => ({
     globalProfiles: { ...state.globalProfiles, [profile.id]: profile }
   })),
   setGlobalProfiles: (profiles: any[]) => set((state) => {
+    if (!profiles || profiles.length === 0) return state;
     const newProfiles = { ...state.globalProfiles };
     profiles.forEach(p => {
-      newProfiles[p.id] = p;
+      if (p?.id) newProfiles[p.id] = { ...(newProfiles[p.id] || {}), ...p };
     });
     return { globalProfiles: newProfiles };
+  }),
+  removeGlobalProfile: (userId: string) => set((state) => {
+    if (!state.globalProfiles[userId]) return state;
+    const next = { ...state.globalProfiles };
+    delete next[userId];
+    return { globalProfiles: next };
+  }),
+  ensureProfilesLoaded: async (userIds: string[]) => {
+    const state = useAppStore.getState();
+    let queued = false;
+    for (const id of userIds || []) {
+      if (id && !state.globalProfiles[id] && !pendingProfileIds.has(id)) {
+        pendingProfileIds.add(id);
+        queued = true;
+      }
+    }
+    if (!queued) {
+      if (inFlightProfileBatch) await inFlightProfileBatch;
+      return;
+    }
+
+    if (inFlightProfileBatch) {
+      await inFlightProfileBatch;
+      return;
+    }
+
+    const batchPromise = (async () => {
+      try {
+        while (pendingProfileIds.size > 0) {
+          const idsToFetch = Array.from(pendingProfileIds);
+          pendingProfileIds.clear();
+          const { data } = await supabase
+            .from('profiles')
+            .select('*')
+            .in('id', idsToFetch);
+          if (data && data.length > 0) {
+            useAppStore.getState().setGlobalProfiles(data);
+          }
+        }
+      } catch (err) {
+        console.warn('[appStore] ensureProfilesLoaded failed:', err);
+      } finally {
+        if (inFlightProfileBatch === batchPromise) {
+          inFlightProfileBatch = null;
+        }
+      }
+    })();
+
+    inFlightProfileBatch = batchPromise;
+    await batchPromise;
+  },
+  ensureServerData: async (serverId, options) => {
+    if (!serverId || serverId === 'DM') return null;
+    const force = Boolean(options?.force);
+    const currentUserId = options?.currentUserId;
+    const state = useAppStore.getState();
+    const existing = state.serverDataCache[serverId];
+
+    if (!force && existing && Date.now() - existing.fetchedAt < SERVER_CACHE_TTL_MS) {
+      if (currentUserId) {
+        const visible = computeVisibleServerChannels(
+          existing.channels,
+          existing.server,
+          existing.roles,
+          existing.members,
+          currentUserId
+        );
+        if (!state.serverChannels[serverId]) {
+          state.setServerChannels(serverId, visible);
+        }
+      }
+      return existing;
+    }
+
+    const inFlight = inFlightServerFetches.get(serverId);
+    if (inFlight && !force) {
+      return inFlight;
+    }
+
+    const fetchPromise = (async (): Promise<ServerDataEntry | null> => {
+      try {
+        const [
+          { data: serverData },
+          { data: channelsData },
+          { data: categoriesData },
+          { data: rolesData },
+          { data: membersData },
+        ] = await Promise.all([
+          supabase.from('servers').select('*').eq('id', serverId).maybeSingle(),
+          supabase.from('channels').select('*').eq('server_id', serverId),
+          supabase.from('categories').select('*').eq('server_id', serverId),
+          supabase.from('roles').select('*').eq('server_id', serverId).order('order', { ascending: true }),
+          supabase.from('server_members').select('*').eq('server_id', serverId),
+        ]);
+
+        const sortedChannels = [...(channelsData || [])].sort((a, b) => {
+          if ((a.order || 0) !== (b.order || 0)) return (a.order || 0) - (b.order || 0);
+          return a.id.localeCompare(b.id);
+        });
+        const sortedCategories = [...(categoriesData || [])].sort(
+          (a, b) => (a.order || 0) - (b.order || 0)
+        );
+        const sortedRoles = [...(rolesData || [])].sort(
+          (a, b) => (a.order || 0) - (b.order || 0)
+        );
+        const members = membersData || [];
+
+        const entry: ServerDataEntry = {
+          server: serverData ?? null,
+          channels: sortedChannels,
+          categories: sortedCategories,
+          roles: sortedRoles,
+          members,
+          fetchedAt: Date.now(),
+        };
+
+        set((prev) => {
+          const nextServerChannels = { ...prev.serverChannels };
+          if (currentUserId) {
+            nextServerChannels[serverId] = computeVisibleServerChannels(
+              entry.channels,
+              entry.server,
+              entry.roles,
+              entry.members,
+              currentUserId
+            );
+          }
+          return {
+            serverDataCache: {
+              ...prev.serverDataCache,
+              [serverId]: entry,
+            },
+            serverChannels: nextServerChannels,
+          };
+        });
+
+        const memberIds = members.map((m: any) => m.user_id).filter(Boolean);
+        if (memberIds.length > 0) {
+          void useAppStore.getState().ensureProfilesLoaded(memberIds);
+        }
+
+        return entry;
+      } catch (err) {
+        console.error('[appStore] ensureServerData failed:', err);
+        return null;
+      } finally {
+        if (inFlightServerFetches.get(serverId) === fetchPromise) {
+          inFlightServerFetches.delete(serverId);
+        }
+      }
+    })();
+
+    inFlightServerFetches.set(serverId, fetchPromise);
+    return fetchPromise;
+  },
+  patchServerInCache: (serverId, patch) => set((state) => {
+    const existing = state.serverDataCache[serverId];
+    if (!existing) return state;
+    const nextServer = { ...(existing.server || {}), ...patch };
+    const nextEntry: ServerDataEntry = {
+      ...existing,
+      server: nextServer,
+      fetchedAt: Date.now(),
+    };
+    return {
+      serverDataCache: { ...state.serverDataCache, [serverId]: nextEntry },
+    };
+  }),
+  setServerChannelsInCache: (serverId, channels, currentUserId) => set((state) => {
+    const sortedChannels = [...(channels || [])].sort((a, b) => {
+      if ((a.order || 0) !== (b.order || 0)) return (a.order || 0) - (b.order || 0);
+      return a.id.localeCompare(b.id);
+    });
+    const existing = state.serverDataCache[serverId];
+    const nextEntry: ServerDataEntry = existing
+      ? { ...existing, channels: sortedChannels, fetchedAt: Date.now() }
+      : { server: null, channels: sortedChannels, categories: [], roles: [], members: [], fetchedAt: Date.now() };
+    const nextServerChannels = { ...state.serverChannels };
+    if (currentUserId) {
+      nextServerChannels[serverId] = computeVisibleServerChannels(
+        sortedChannels,
+        nextEntry.server,
+        nextEntry.roles,
+        nextEntry.members,
+        currentUserId
+      );
+    }
+    return {
+      serverDataCache: { ...state.serverDataCache, [serverId]: nextEntry },
+      serverChannels: nextServerChannels,
+    };
+  }),
+  upsertChannelInCache: (serverId, channel, currentUserId) => set((state) => {
+    if (!channel?.id) return state;
+    const existing = state.serverDataCache[serverId];
+    if (!existing) return state;
+    const exists = existing.channels.some((c) => c.id === channel.id);
+    const nextChannels = (exists
+      ? existing.channels.map((c) => (c.id === channel.id ? { ...c, ...channel } : c))
+      : [...existing.channels, channel]
+    ).sort((a, b) => {
+      if ((a.order || 0) !== (b.order || 0)) return (a.order || 0) - (b.order || 0);
+      return a.id.localeCompare(b.id);
+    });
+    const nextEntry: ServerDataEntry = {
+      ...existing,
+      channels: nextChannels,
+      fetchedAt: Date.now(),
+    };
+    const nextServerChannels = { ...state.serverChannels };
+    if (currentUserId) {
+      nextServerChannels[serverId] = computeVisibleServerChannels(
+        nextChannels,
+        nextEntry.server,
+        nextEntry.roles,
+        nextEntry.members,
+        currentUserId
+      );
+    }
+    return {
+      serverDataCache: { ...state.serverDataCache, [serverId]: nextEntry },
+      serverChannels: nextServerChannels,
+    };
+  }),
+  removeChannelInCache: (serverId, channelId, currentUserId) => set((state) => {
+    const existing = state.serverDataCache[serverId];
+    if (!existing) return state;
+    const nextChannels = existing.channels.filter((c) => c.id !== channelId);
+    const nextEntry: ServerDataEntry = {
+      ...existing,
+      channels: nextChannels,
+      fetchedAt: Date.now(),
+    };
+    const nextServerChannels = { ...state.serverChannels };
+    if (currentUserId) {
+      nextServerChannels[serverId] = computeVisibleServerChannels(
+        nextChannels,
+        nextEntry.server,
+        nextEntry.roles,
+        nextEntry.members,
+        currentUserId
+      );
+    }
+    return {
+      serverDataCache: { ...state.serverDataCache, [serverId]: nextEntry },
+      serverChannels: nextServerChannels,
+    };
+  }),
+  setServerCategoriesInCache: (serverId, categories) => set((state) => {
+    const existing = state.serverDataCache[serverId];
+    if (!existing) return state;
+    const sorted = [...(categories || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
+    return {
+      serverDataCache: {
+        ...state.serverDataCache,
+        [serverId]: { ...existing, categories: sorted, fetchedAt: Date.now() },
+      },
+    };
+  }),
+  setServerRolesInCache: (serverId, roles, currentUserId) => set((state) => {
+    const existing = state.serverDataCache[serverId];
+    if (!existing) return state;
+    const sorted = [...(roles || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
+    const nextEntry: ServerDataEntry = { ...existing, roles: sorted, fetchedAt: Date.now() };
+    const nextServerChannels = { ...state.serverChannels };
+    if (currentUserId) {
+      nextServerChannels[serverId] = computeVisibleServerChannels(
+        nextEntry.channels,
+        nextEntry.server,
+        sorted,
+        nextEntry.members,
+        currentUserId
+      );
+    }
+    return {
+      serverDataCache: { ...state.serverDataCache, [serverId]: nextEntry },
+      serverChannels: nextServerChannels,
+    };
+  }),
+  setServerMembersInCache: (serverId, members, currentUserId) => set((state) => {
+    const existing = state.serverDataCache[serverId];
+    if (!existing) return state;
+    const nextEntry: ServerDataEntry = { ...existing, members: members || [], fetchedAt: Date.now() };
+    const nextServerChannels = { ...state.serverChannels };
+    if (currentUserId) {
+      nextServerChannels[serverId] = computeVisibleServerChannels(
+        nextEntry.channels,
+        nextEntry.server,
+        nextEntry.roles,
+        nextEntry.members,
+        currentUserId
+      );
+    }
+    return {
+      serverDataCache: { ...state.serverDataCache, [serverId]: nextEntry },
+      serverChannels: nextServerChannels,
+    };
   }),
   setJoinedServerIds: (ids: string[]) => set((state) => {
     if (

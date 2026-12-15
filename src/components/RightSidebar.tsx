@@ -29,8 +29,6 @@ export default function RightSidebar({
   forceTab?: "users" | "notifications";
 }) {
   const { t } = useTranslation();
-  const [serverRoles, setServerRoles] = useState<any[]>([]);
-  const [serverMembers, setServerMembers] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<"users" | "notifications">(
     forceTab || "users"
   );
@@ -42,7 +40,6 @@ export default function RightSidebar({
   }, [forceTab]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadDMs, setUnreadDMs] = useState<any[]>([]);
-  const [currentUserProfile, setCurrentUserProfile] = useState<any>(null);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [contextMenu, setContextMenu] = useState<{
     userId: string;
@@ -74,175 +71,122 @@ export default function RightSidebar({
     selectedServerId,
     setHighlightedMessageId,
     globalProfiles,
+    serverDataCache,
+    ensureServerData,
+    ensureProfilesLoaded,
   } = useAppStore();
 
-  const users = Object.values(globalProfiles).filter((p) =>
+  const cachedServerEntry = selectedServerId ? serverDataCache[selectedServerId] : undefined;
+  const serverRoles = selectedServerId ? (cachedServerEntry?.roles || []) : [];
+  const serverMembers = selectedServerId ? (cachedServerEntry?.members || []) : [];
+
+  const users = (Object.values(globalProfiles) as any[]).filter((p) =>
     localUsers.includes(p.id)
   );
 
+  // Sync member IDs from shared serverDataCache when viewing a server
   useEffect(() => {
-    const fetchUsers = async () => {
-      if (selectedServerId) {
-        // Fetch server specific data
-        const [rolesRes, membersRes] = await Promise.all([
-          supabase
-            .from("roles")
-            .select("*")
-            .eq("server_id", selectedServerId)
-            .order("order", { ascending: true }),
-          supabase
-            .from("server_members")
-            .select("*")
-            .eq("server_id", selectedServerId),
-        ]);
+    if (!selectedServerId) return;
+    let isCancelled = false;
 
-        if (rolesRes.data) setServerRoles(rolesRes.data);
-        if (membersRes.data) setServerMembers(membersRes.data);
+    ensureServerData(selectedServerId, { currentUserId: currentUser?.id }).then((entry) => {
+      if (isCancelled || !entry) return;
+      const memberIds = entry.members.map((m: any) => m.user_id).filter(Boolean);
+      setLocalUsers(memberIds);
+    });
 
-        if (membersRes.data && membersRes.data.length > 0) {
-          const memberIds = membersRes.data.map((m) => m.user_id);
-          setLocalUsers(memberIds);
-          const currentProfiles = useAppStore.getState().globalProfiles;
-          const missingIds = memberIds.filter(id => !currentProfiles[id]);
-          if (missingIds.length > 0) {
-            const { data: profs } = await supabase.from('profiles').select('*').in('id', missingIds);
-            if (profs) useAppStore.getState().setGlobalProfiles(profs);
-          }
-        } else {
-          setLocalUsers([]);
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedServerId, currentUser?.id, ensureServerData]);
+
+  useEffect(() => {
+    if (!selectedServerId || !cachedServerEntry) return;
+    const memberIds = cachedServerEntry.members.map((m: any) => m.user_id).filter(Boolean);
+    setLocalUsers(memberIds);
+    if (memberIds.length > 0) {
+      void ensureProfilesLoaded(memberIds);
+    }
+  }, [selectedServerId, cachedServerEntry, ensureProfilesLoaded]);
+
+  // In DM view (no server selected), collect participant IDs from user's DMs
+  useEffect(() => {
+    if (selectedServerId || !currentUser?.id) return;
+    let isCancelled = false;
+
+    const fetchDmUsers = async () => {
+      const { data: dms } = await supabase
+        .from("dms")
+        .select("participants")
+        .contains("participants", [currentUser.id]);
+      if (isCancelled) return;
+      if (dms && dms.length > 0) {
+        const participants = new Set<string>();
+        dms.forEach((dm) =>
+          dm.participants.forEach((p: string) => participants.add(p))
+        );
+        const pArr = Array.from(participants);
+        setLocalUsers(pArr);
+        if (pArr.length > 0) {
+          void ensureProfilesLoaded(pArr);
         }
       } else {
-        // In DM view, only fetch profiles for DMs you are part of
-        const { data: dms } = await supabase
-          .from("dms")
-          .select("participants")
-          .contains("participants", [currentUser?.id]);
-        if (dms && dms.length > 0) {
-          const participants = new Set<string>();
-          dms.forEach((dm) =>
-            dm.participants.forEach((p: string) => participants.add(p))
-          );
-          const pArr = Array.from(participants);
-          setLocalUsers(pArr);
-          const currentProfiles = useAppStore.getState().globalProfiles;
-          const missingIds = pArr.filter(id => !currentProfiles[id]);
-          if (missingIds.length > 0) {
-            const { data: profs } = await supabase.from('profiles').select('*').in('id', missingIds);
-            if (profs) useAppStore.getState().setGlobalProfiles(profs);
-          }
-        } else {
-          setLocalUsers([]);
-        }
-        setServerRoles([]);
-        setServerMembers([]);
+        setLocalUsers([]);
       }
     };
 
-    fetchUsers();
-
-    const membersChan = "members_changes_" + (selectedServerId || "all");
-    supabase.getChannels().forEach((c) => {
-      if (c.topic === `realtime:${membersChan}`) supabase.removeChannel(c);
-    });
-    const membersSub = supabase
-      .channel(membersChan)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "server_members",
-          filter: selectedServerId
-            ? `server_id=eq.${selectedServerId}`
-            : undefined,
-        },
-        () => fetchUsers()
-      )
-      .subscribe();
-
-    const rolesChan = "roles_changes_" + (selectedServerId || "all");
-    supabase.getChannels().forEach((c) => {
-      if (c.topic === `realtime:${rolesChan}`) supabase.removeChannel(c);
-    });
-    const rolesSub = supabase
-      .channel(rolesChan)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "roles",
-          filter: selectedServerId
-            ? `server_id=eq.${selectedServerId}`
-            : undefined,
-        },
-        () => fetchUsers()
-      )
-      .subscribe();
-
+    fetchDmUsers();
     return () => {
-      supabase.removeChannel(membersSub);
-      supabase.removeChannel(rolesSub);
+      isCancelled = true;
     };
-  }, [selectedServerId]);
+  }, [selectedServerId, currentUser?.id, ensureProfilesLoaded]);
 
   useEffect(() => {
-    if (!currentUser) return;
+    const currentUserId = currentUser?.id;
+    if (!currentUserId) return;
+    let isCancelled = false;
 
-    const fetchData = async () => {
-      // Fetch current user profile
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", currentUser.id)
-        .single();
-      if (profile) setCurrentUserProfile(profile);
-
-      // Fetch DMs
+    const fetchDMsList = async () => {
       const { data: dms } = await supabase
         .from("dms")
         .select("*")
-        .contains("participants", [currentUser.id]);
-      if (dms) setUnreadDMs(dms);
+        .contains("participants", [currentUserId]);
+      if (!isCancelled && dms) setUnreadDMs(dms);
+    };
 
-      // Fetch notifications
+    const fetchNotificationsList = async () => {
       const { data: notifs } = await supabase
         .from("notifications")
         .select("*")
-        .eq("user_id", currentUser.id)
-        .order("created_at", { ascending: false });
-      if (notifs) {
-        const parsedNotifs = notifs.map(n => {
-          let data = n.data;
-          if (typeof data === 'string') {
-            try {
-              data = JSON.parse(data);
-            } catch(e) {}
-          }
-          return { ...n, data };
-        });
-        setNotifications(parsedNotifs);
+        .eq("user_id", currentUserId)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (isCancelled || !notifs) return;
 
-        // Fetch missing profiles for notifications
-        const missingAuthorIds = parsedNotifs
-          .map((n) => n.author_id || n.data?.author_id || n.sender_id || n.data?.sender_id || n.data?.senderId || n.data?.authorId)
-          .filter((id) => id && !globalProfiles[id]);
-
-        if (missingAuthorIds.length > 0) {
-          const { data: missingProfiles } = await supabase
-            .from("profiles")
-            .select("*")
-            .in("id", Array.from(new Set(missingAuthorIds)));
-          if (missingProfiles) {
-            useAppStore.getState().setGlobalProfiles(missingProfiles);
-          }
+      const parsedNotifs = notifs.map(n => {
+        let data = n.data;
+        if (typeof data === 'string') {
+          try {
+            data = JSON.parse(data);
+          } catch {}
         }
+        return { ...n, data };
+      });
+      setNotifications(parsedNotifs);
+
+      const missingAuthorIds = parsedNotifs
+        .map((n) => n.author_id || n.data?.author_id || n.sender_id || n.data?.sender_id || n.data?.senderId || n.data?.authorId)
+        .filter(Boolean);
+
+      if (missingAuthorIds.length > 0) {
+        void ensureProfilesLoaded(missingAuthorIds);
       }
     };
 
-    fetchData();
+    fetchDMsList();
+    fetchNotificationsList();
 
-    const notifChan = `notifs_${currentUser.id}`;
+    const notifChan = `notifs_${currentUserId}`;
     supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${notifChan}`) supabase.removeChannel(c);
     });
@@ -254,9 +198,9 @@ export default function RightSidebar({
           event: "*",
           schema: "public",
           table: "notifications",
-          filter: `user_id=eq.${currentUser.id}`,
+          filter: `user_id=eq.${currentUserId}`,
         },
-        () => fetchData()
+        () => fetchNotificationsList()
       )
       .on(
         "postgres_changes",
@@ -266,21 +210,11 @@ export default function RightSidebar({
           if (
             dm &&
             dm.participants &&
-            dm.participants.includes(currentUser.id)
+            dm.participants.includes(currentUserId)
           ) {
-            fetchData();
+            fetchDMsList();
           }
         }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "profiles",
-          filter: `id=eq.${currentUser.id}`,
-        },
-        () => fetchData()
       )
       .subscribe();
 
@@ -304,10 +238,11 @@ export default function RightSidebar({
     window.addEventListener("drocsid:notifications-read", handleNotificationsRead);
 
     return () => {
+      isCancelled = true;
       window.removeEventListener("drocsid:notifications-read", handleNotificationsRead);
       supabase.removeChannel(notifSub);
     };
-  }, [currentUser]);
+  }, [currentUser?.id, ensureProfilesLoaded]);
 
   useEffect(() => {
     if (Notification.permission === "default") {

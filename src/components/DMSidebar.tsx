@@ -15,19 +15,73 @@ import { useTranslation } from 'react-i18next';
 export default function DMSidebar() {
   const { t } = useTranslation();
   const { user, currentUserProfile, setCurrentUserProfile } = useAuthStore();
-  const { selectedDmId, setSelectedDmId, connectedVoiceChannelId, onlineUserIds, mutedDms, toggleMuteDm } = useAppStore();
-  const [dms, setDms] = useState<any[]>([]);
-  const [users, setUsers] = useState<any[]>([]);
+  const { selectedDmId, setSelectedDmId, connectedVoiceChannelId, onlineUserIds, mutedDms, toggleMuteDm, globalProfiles } = useAppStore();
+  const [rawDms, setRawDms] = useState<any[]>([]);
+  const [directoryUserIds, setDirectoryUserIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [contextMenu, setContextMenu] = useState<{ userId: string, username: string, x: number, y: number, dmId?: string } | null>(null);
-  const [pinnedDmIds, setPinnedDmIds] = useState<string[]>(JSON.parse(localStorage.getItem(`drocsid-pinned-dms-${user?.id}`) || '[]'));
+  const [pinnedDmIds, setPinnedDmIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`drocsid-pinned-dms-${user?.id}`) || '[]');
+    } catch {
+      return [];
+    }
+  });
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
 
+  useEffect(() => {
+    if (!user?.id) {
+      setPinnedDmIds([]);
+      return;
+    }
+    try {
+      setPinnedDmIds(JSON.parse(localStorage.getItem(`drocsid-pinned-dms-${user.id}`) || '[]'));
+    } catch {
+      setPinnedDmIds([]);
+    }
+  }, [user?.id]);
+
+  const resolveDmUsers = useCallback(
+    (dm: any) => {
+      const otherUserIds = (dm.participants || []).filter((id: string) => id !== user?.id);
+      const otherUsers = otherUserIds.map((id: string) => globalProfiles[id]).filter(Boolean);
+
+      let otherUser;
+      if (otherUsers.length > 0) {
+        otherUser = otherUsers[0];
+      } else if (
+        dm.participants.length === 1 ||
+        (dm.participants.length === 2 && dm.participants[0] === dm.participants[1])
+      ) {
+        otherUser = {
+          id: user?.id,
+          username: t('friends.savedMessages'),
+          avatar_url: 'SAVED_MESSAGES_ICON',
+          status: 'online',
+          is_saved_messages: true,
+        };
+      } else {
+        otherUser = { username: 'Unknown User', avatar_url: '', status: 'offline' };
+      }
+      return { ...dm, otherUsers, otherUser };
+    },
+    [globalProfiles, user?.id, t]
+  );
+
+  const dms = useMemo(() => rawDms.map((dm) => resolveDmUsers(dm)), [rawDms, resolveDmUsers]);
+  const users = useMemo(
+    () => {
+      const idSet = new Set(directoryUserIds);
+      return (Object.values(globalProfiles) as any[]).filter(
+        (u) => u?.id && u.id !== user?.id && (idSet.size === 0 || idSet.has(u.id))
+      );
+    },
+    [globalProfiles, directoryUserIds, user?.id]
+  );
+
   const dmsRef = useRef<any[]>([]);
-  dmsRef.current = dms;
+  dmsRef.current = rawDms;
   const knownDmIdsRef = useRef<Set<string>>(new Set());
-  const usersRef = useRef<any[]>([]);
-  usersRef.current = users;
 
   const dmUnreadTriggerKey = useMemo(
     () => dms.map((d) => `${d.id}:${d.last_message_at || ''}`).join('|'),
@@ -140,82 +194,39 @@ export default function DMSidebar() {
   };
 
   useEffect(() => {
-    if (!user) return;
+    const userId = user?.id;
+    if (!userId) return;
     let cancelled = false;
-
-    const resolveDmUsers = (dm: any, profilesMap: Map<string, any>) => {
-      const otherUserIds = (dm.participants || []).filter((id: string) => id !== user.id);
-      const otherUsers = otherUserIds.map((id: string) => profilesMap.get(id)).filter(Boolean);
-
-      let otherUser;
-      if (otherUsers.length > 0) {
-        otherUser = otherUsers[0];
-      } else if (
-        dm.participants.length === 1 ||
-        (dm.participants.length === 2 && dm.participants[0] === dm.participants[1])
-      ) {
-        otherUser = {
-          id: user.id,
-          username: t('friends.savedMessages'),
-          avatar_url: 'SAVED_MESSAGES_ICON',
-          status: 'online',
-          is_saved_messages: true,
-        };
-      } else {
-        otherUser = { username: 'Unknown User', avatar_url: '', status: 'offline' };
-      }
-      return { ...dm, otherUsers, otherUser };
-    };
 
     const fetchDMs = async () => {
       const { data: dmList } = await supabase
         .from('dms')
         .select('*')
-        .contains('participants', [user.id]);
+        .contains('participants', [userId]);
       if (cancelled) return;
 
       if (dmList && dmList.length > 0) {
         knownDmIdsRef.current = new Set(dmList.map((d) => d.id));
         const allOtherUserIds = Array.from(
-          new Set(dmList.flatMap((dm) => dm.participants.filter((id: string) => id !== user.id)))
+          new Set(dmList.flatMap((dm) => dm.participants.filter((id: string) => id !== userId)))
         );
 
-        const profilesMap = new Map<string, any>();
-        const globalProfiles = useAppStore.getState().globalProfiles;
-        const missingIds: string[] = [];
-
-        allOtherUserIds.forEach((id) => {
-          if (globalProfiles[id]) {
-            profilesMap.set(id, globalProfiles[id]);
-          } else {
-            missingIds.push(id);
-          }
-        });
-
-        if (missingIds.length > 0) {
-          const { data: allOtherUsers } = await supabase
-            .from('profiles')
-            .select('*')
-            .in('id', missingIds);
+        if (allOtherUserIds.length > 0) {
+          await useAppStore.getState().ensureProfilesLoaded(allOtherUserIds);
           if (cancelled) return;
-          (allOtherUsers || []).forEach((u) => profilesMap.set(u.id, u));
-          if (allOtherUsers && allOtherUsers.length > 0) {
-            useAppStore.getState().setGlobalProfiles(allOtherUsers);
-          }
         }
 
-        const resolvedDms = sortDmsList(dmList.map((dm) => resolveDmUsers(dm, profilesMap)));
-        setDms(resolvedDms);
+        setRawDms(sortDmsList(dmList));
       } else {
         knownDmIdsRef.current = new Set();
-        setDms([]);
+        setRawDms([]);
         setUnreadCounts({});
       }
     };
 
     fetchDMs();
 
-    const channelName = `dm-changes-${user.id}`;
+    const channelName = `dm-changes-${userId}`;
     supabase.getChannels().forEach((c) => {
       if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
     });
@@ -228,12 +239,12 @@ export default function DMSidebar() {
         if (payload.eventType === 'DELETE') {
           if (!knownDmIdsRef.current.has(dm.id)) return;
           knownDmIdsRef.current.delete(dm.id);
-          setDms((prev) => prev.filter((d) => d.id !== dm.id));
+          setRawDms((prev) => prev.filter((d) => d.id !== dm.id));
           return;
         }
 
         const involvesUser = Array.isArray(dm.participants)
-          ? dm.participants.includes(user.id)
+          ? dm.participants.includes(userId)
           : knownDmIdsRef.current.has(dm.id);
 
         if (!involvesUser) return;
@@ -245,7 +256,7 @@ export default function DMSidebar() {
             JSON.stringify(existing.participants || []) === JSON.stringify(dm.participants || []);
 
           if (existing && sameParticipants) {
-            setDms((prev) =>
+            setRawDms((prev) =>
               sortDmsList(
                 prev.map((d) => (d.id === dm.id ? { ...d, ...payload.new } : d))
               )
@@ -261,7 +272,7 @@ export default function DMSidebar() {
         if (!msg?.dm_id || !knownDmIdsRef.current.has(msg.dm_id)) return;
 
         // Update DM's last_message_at incrementally in memory (0 fetchDMs queries)
-        setDms((prev) =>
+        setRawDms((prev) =>
           sortDmsList(
             prev.map((d) =>
               d.id === msg.dm_id
@@ -281,7 +292,7 @@ export default function DMSidebar() {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user, sortDmsList, t]);
+  }, [user?.id, sortDmsList]);
 
   useEffect(() => {
     if (dmsRef.current.length > 0) {
@@ -304,88 +315,29 @@ export default function DMSidebar() {
     };
   }, []);
 
+  // Hydrate directory users list for DM quick search without opening an extra profiles Realtime channel
   useEffect(() => {
-    if (!user) return;
+    const userId = user?.id;
+    if (!userId) return;
     let cancelled = false;
 
     const fetchUsers = async () => {
       const { data } = await supabase
         .from('profiles')
         .select('id, username, display_name, avatar_url, status')
-        .neq('id', user.id);
-      if (!cancelled && data) setUsers(data);
+        .neq('id', userId)
+        .limit(200);
+      if (!cancelled && data) {
+        setDirectoryUserIds(data.map((u: any) => u.id));
+        useAppStore.getState().setGlobalProfiles(data);
+      }
     };
     fetchUsers();
 
-    const channelName = `user-changes-${user.id}`;
-    supabase.getChannels().forEach((c) => {
-      if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
-    });
-    const channel = supabase
-      .channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
-        if (payload.eventType === 'DELETE') {
-          const oldId = (payload.old as any)?.id;
-          if (!oldId || oldId === user.id) return;
-          setUsers((prev) => prev.filter((u) => u.id !== oldId));
-          return;
-        }
-
-        const incoming = payload.new as any;
-        if (!incoming?.id || incoming.id === user.id) return;
-
-        const existingUser = usersRef.current.find((u) => u.id === incoming.id);
-        const displayChanged =
-          !existingUser ||
-          existingUser.username !== incoming.username ||
-          existingUser.display_name !== incoming.display_name ||
-          existingUser.avatar_url !== incoming.avatar_url ||
-          existingUser.status !== incoming.status;
-
-        // Ignore last_read-only updates completely
-        if (!displayChanged) return;
-
-        const compactProfile = {
-          id: incoming.id,
-          username: incoming.username,
-          display_name: incoming.display_name,
-          avatar_url: incoming.avatar_url,
-          status: incoming.status,
-        };
-
-        setUsers((prev) => {
-          const exists = prev.some((u) => u.id === incoming.id);
-          if (exists) {
-            return prev.map((u) => (u.id === incoming.id ? { ...u, ...compactProfile } : u));
-          }
-          return [...prev, compactProfile];
-        });
-
-        // Incrementally sync DM sidebar avatars/names/statuses without re-fetching DMs or unread counts
-        setDms((prev) => {
-          let touched = false;
-          const next = prev.map((dm) => {
-            if (!dm.participants?.includes(incoming.id)) return dm;
-            touched = true;
-            const nextOtherUsers = (dm.otherUsers || []).map((ou: any) =>
-              ou.id === incoming.id ? { ...ou, ...compactProfile } : ou
-            );
-            const nextOtherUser =
-              dm.otherUser?.id === incoming.id
-                ? { ...dm.otherUser, ...compactProfile }
-                : dm.otherUser;
-            return { ...dm, otherUsers: nextOtherUsers, otherUser: nextOtherUser };
-          });
-          return touched ? next : prev;
-        });
-      })
-      .subscribe();
-
     return () => {
       cancelled = true;
-      supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user?.id]);
 
   const handleStartDM = async (otherUserId: string) => {
     if (!user) return;

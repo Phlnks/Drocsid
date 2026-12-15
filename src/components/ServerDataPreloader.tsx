@@ -5,8 +5,9 @@ import { useAuthStore } from '../store/authStore';
 import { getAudioUrl } from '../lib/audioCache';
 
 export default function ServerDataPreloader() {
-  const { selectedServerId, setServerSounds, setCanUseSoundboard } = useAppStore();
+  const { selectedServerId, serverDataCache, ensureServerData, setServerSounds, setCanUseSoundboard } = useAppStore();
   const { user } = useAuthStore();
+  const cachedServerEntry = selectedServerId ? serverDataCache[selectedServerId] : undefined;
 
   useEffect(() => {
     if (!selectedServerId) {
@@ -16,74 +17,37 @@ export default function ServerDataPreloader() {
     }
 
     let isMounted = true;
-
-    const fetchServerData = async () => {
-      try {
-        // Fetch server sounds
-        const { data: server } = await supabase
-          .from('servers')
-          .select('soundboard_sounds')
-          .eq('id', selectedServerId)
-          .maybeSingle();
-
-        if (!isMounted) return;
-
-        let sounds: any[] = [];
-        if (server && server.soundboard_sounds) {
-          sounds = server.soundboard_sounds;
-          setServerSounds(sounds);
-          
-          // Preload sounds in background
-          sounds.forEach((sound: any) => {
-            getAudioUrl(sound.url).catch(() => {});
-          });
-        } else {
-          setServerSounds([]);
-        }
-
-        // Fetch permissions
-        if (user) {
-          const { data: member } = await supabase
-            .from('server_members')
-            .select('roles')
-            .eq('server_id', selectedServerId)
-            .eq('user_id', user.id)
-            .maybeSingle();
-
-          if (!isMounted) return;
-
-          if (member) {
-            // Fetch server owner
-            const { data: serverInfo } = await supabase
-              .from('servers')
-              .select('owner_id')
-              .eq('id', selectedServerId)
-              .maybeSingle();
-
-            if (!isMounted) return;
-
-            // Default to true for any member as requested (soundboard active for everyone by default)
-            setCanUseSoundboard(true);
-
-            // If we want to keep role-based overrides (but in additive way, it's already true)
-            // If they are owner or have certain perms, they might have "Manage" rights too (handled in components)
-          } else {
-            setCanUseSoundboard(false);
-          }
-        } else {
-          setCanUseSoundboard(false);
-        }
-      } catch (error) {
+    ensureServerData(selectedServerId, { currentUserId: user?.id }).catch((error) => {
+      if (isMounted) {
         console.error("ServerDataPreloader: Error fetching data:", error);
       }
-    };
-
-    fetchServerData();
+    });
 
     return () => {
       isMounted = false;
     };
-  }, [selectedServerId, user, setServerSounds, setCanUseSoundboard]);
+  }, [selectedServerId, user?.id, ensureServerData, setServerSounds, setCanUseSoundboard]);
+
+  useEffect(() => {
+    if (!selectedServerId || !cachedServerEntry) return;
+
+    const sounds = Array.isArray(cachedServerEntry.server?.soundboard_sounds)
+      ? cachedServerEntry.server.soundboard_sounds
+      : [];
+    setServerSounds(sounds);
+    sounds.forEach((sound: any) => {
+      getAudioUrl(sound.url).catch(() => {});
+    });
+
+    if (user?.id) {
+      const isMember =
+        cachedServerEntry.server?.owner_id === user.id ||
+        cachedServerEntry.members.some((m: any) => m.user_id === user.id);
+      setCanUseSoundboard(Boolean(isMember));
+    } else {
+      setCanUseSoundboard(false);
+    }
+  }, [selectedServerId, cachedServerEntry, user?.id, setServerSounds, setCanUseSoundboard]);
 
   return null;
 }

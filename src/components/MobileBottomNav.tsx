@@ -16,52 +16,74 @@ export default function MobileBottomNav() {
     setSelectedDmId,
     isMobileNavOpen,
     mobileTab,
-    setMobileTab
+    setMobileTab,
+    mutedDms,
+    mutedServers,
   } = useAppStore();
 
   useEffect(() => {
-    if (!user) return;
+    const userId = user?.id;
+    if (!userId) return;
+    let isCancelled = false;
     
     const checkNotifications = async () => {
       const { data: notifs } = await supabase
         .from('notifications')
         .select('type, data')
-        .eq('user_id', user.id)
+        .eq('user_id', userId)
         .eq('read', false);
         
-      if (notifs) {
-        const dms = notifs.filter(n => {
-          let data = n.data;
-          if (typeof data === 'string') {
-            try { data = JSON.parse(data); } catch(e) {}
+      if (isCancelled || !notifs) return;
+
+      const { mutedDms: curMutedDms, mutedServers: curMutedServers } = useAppStore.getState();
+
+      let dmsCount = 0;
+      let hasMentions = false;
+
+      for (const n of notifs) {
+        let data = n.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch {}
+        }
+        const isDm = n.type === 'dm' || data?.is_dm === true;
+        if (isDm) {
+          const dmId = data?.channel_id || data?.dm_id;
+          if (!dmId || !curMutedDms.includes(dmId)) {
+            dmsCount++;
           }
-          return n.type === 'dm' || data?.is_dm === true;
-        });
-        const others = notifs.filter(n => {
-          let data = n.data;
-          if (typeof data === 'string') {
-            try { data = JSON.parse(data); } catch(e) {}
+        } else {
+          const srvId = data?.server_id;
+          if (!srvId || !curMutedServers.includes(srvId)) {
+            hasMentions = true;
           }
-          return n.type !== 'dm' && data?.is_dm !== true;
-        });
-        
-        setUnreadDMsCount(dms.length);
-        setHasUnreadMentions(others.length > 0);
+        }
       }
+
+      setUnreadDMsCount(dmsCount);
+      setHasUnreadMentions(hasMentions);
     };
     
     checkNotifications();
     
-    const sub = supabase.channel(`mobile_nav_notifs_${user.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` }, () => {
+    const channelName = `mobile_nav_notifs_${userId}`;
+    supabase.getChannels().forEach((c) => {
+      if (c.topic === `realtime:${channelName}`) supabase.removeChannel(c);
+    });
+    const sub = supabase.channel(channelName)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, () => {
         checkNotifications();
       })
       .subscribe();
+
+    const handleLocalRead = () => checkNotifications();
+    window.addEventListener('drocsid:notifications-read', handleLocalRead);
       
     return () => {
+      isCancelled = true;
+      window.removeEventListener('drocsid:notifications-read', handleLocalRead);
       supabase.removeChannel(sub);
     };
-  }, [user]);
+  }, [user?.id, mutedDms, mutedServers]);
 
   if (!isMobileNavOpen) return null;
 
