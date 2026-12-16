@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, desktopCapturer, Tray, Menu, MenuItem, clipboard, globalShortcut, Notification, nativeImage, protocol, dialog } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, desktopCapturer, Tray, Menu, MenuItem, clipboard, globalShortcut, Notification, nativeImage, protocol, dialog, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -263,6 +263,16 @@ function createWindow() {
   });
 
   mainWindow.loadURL(startUrl);
+
+  mainWindow.on('focus', () => syncVoiceOverlayWindow());
+  mainWindow.on('blur', () => syncVoiceOverlayWindow());
+  mainWindow.on('minimize', () => syncVoiceOverlayWindow());
+  mainWindow.on('restore', () => syncVoiceOverlayWindow());
+  mainWindow.on('show', () => syncVoiceOverlayWindow());
+  mainWindow.on('hide', () => syncVoiceOverlayWindow());
+  mainWindow.on('closed', () => {
+    destroyVoiceOverlayWindow();
+  });
 }
 
 function createTray() {
@@ -520,6 +530,234 @@ ipcMain.on('set-launch-at-startup', (event, enabled) => {
     openAtLogin: enabled,
     path: app.getPath('exe'),
   });
+});
+
+// ─── Translucent In-Game Voice Overlay ─────────────────────────────────────
+let voiceOverlayWindow = null;
+let voiceOverlayReady = false;
+let voiceOverlayBoundsKey = '';
+let overlayZOrderTimer = null;
+let voiceOverlayState = {
+  enabled: true,
+  onlyWhenUnfocused: true,
+  position: 'top-left',
+  opacity: 0.72,
+  inVoice: false,
+  channelName: '',
+  participants: [],
+};
+
+function stopOverlayZOrderKeepAlive() {
+  if (overlayZOrderTimer) {
+    clearInterval(overlayZOrderTimer);
+    overlayZOrderTimer = null;
+  }
+}
+
+function startOverlayZOrderKeepAlive() {
+  if (overlayZOrderTimer) return;
+  overlayZOrderTimer = setInterval(() => {
+    if (
+      voiceOverlayWindow &&
+      !voiceOverlayWindow.isDestroyed() &&
+      voiceOverlayWindow.isVisible()
+    ) {
+      try {
+        voiceOverlayWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+      } catch {}
+    } else {
+      stopOverlayZOrderKeepAlive();
+    }
+  }, 3000);
+}
+
+function destroyVoiceOverlayWindow() {
+  stopOverlayZOrderKeepAlive();
+  voiceOverlayReady = false;
+  voiceOverlayBoundsKey = '';
+  if (voiceOverlayWindow && !voiceOverlayWindow.isDestroyed()) {
+    try {
+      voiceOverlayWindow.destroy();
+    } catch {}
+  }
+  voiceOverlayWindow = null;
+}
+
+function computeVoiceOverlayBounds(position, totalParticipants) {
+  const MAX_VISIBLE = 10;
+  const visibleCount = Math.max(1, Math.min(MAX_VISIBLE, totalParticipants || 0));
+  const overflowCount = Math.max(0, (totalParticipants || 0) - MAX_VISIBLE);
+
+  const width = 268;
+  const height = 64 + visibleCount * 34 + (overflowCount > 0 ? 24 : 0);
+  const margin = 16;
+
+  let area = { x: 0, y: 0, width: 1280, height: 720 };
+  try {
+    const primary = screen.getPrimaryDisplay();
+    if (primary) {
+      area = primary.workArea || primary.bounds || area;
+    }
+  } catch {}
+
+  const pos = position || 'top-left';
+  let x = area.x + margin;
+  let y = area.y + margin;
+
+  if (pos === 'top-right') {
+    x = area.x + area.width - width - margin;
+    y = area.y + margin;
+  } else if (pos === 'bottom-left') {
+    x = area.x + margin;
+    y = area.y + area.height - height - margin;
+  } else if (pos === 'bottom-right') {
+    x = area.x + area.width - width - margin;
+    y = area.y + area.height - height - margin;
+  }
+
+  return {
+    x: Math.round(Math.max(area.x, x)),
+    y: Math.round(Math.max(area.y, y)),
+    width,
+    height,
+  };
+}
+
+function ensureVoiceOverlayWindow() {
+  if (voiceOverlayWindow && !voiceOverlayWindow.isDestroyed()) {
+    return voiceOverlayWindow;
+  }
+
+  voiceOverlayReady = false;
+  voiceOverlayBoundsKey = '';
+
+  const initialBounds = computeVoiceOverlayBounds(
+    voiceOverlayState.position,
+    voiceOverlayState.participants?.length || 1
+  );
+
+  voiceOverlayWindow = new BrowserWindow({
+    width: initialBounds.width,
+    height: initialBounds.height,
+    x: initialBounds.x,
+    y: initialBounds.y,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'overlay-preload.cjs'),
+      backgroundThrottling: false,
+    },
+  });
+
+  voiceOverlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  voiceOverlayWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+  voiceOverlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  voiceOverlayWindow.webContents.once('did-finish-load', () => {
+    voiceOverlayReady = true;
+    if (voiceOverlayWindow && !voiceOverlayWindow.isDestroyed()) {
+      voiceOverlayWindow.webContents.send('voice-overlay:data', voiceOverlayState);
+    }
+  });
+
+  voiceOverlayWindow.on('closed', () => {
+    voiceOverlayWindow = null;
+    voiceOverlayReady = false;
+    voiceOverlayBoundsKey = '';
+    stopOverlayZOrderKeepAlive();
+  });
+
+  voiceOverlayWindow.loadFile(path.join(__dirname, 'overlay.html'));
+  return voiceOverlayWindow;
+}
+
+function syncVoiceOverlayWindow() {
+  if (isQuitting) {
+    destroyVoiceOverlayWindow();
+    return;
+  }
+
+  const isEnabled = voiceOverlayState.enabled !== false;
+  const participantsCount = Array.isArray(voiceOverlayState.participants)
+    ? voiceOverlayState.participants.length
+    : 0;
+  const hasVoice = Boolean(voiceOverlayState.inVoice && participantsCount > 0);
+  const onlyWhenUnfocused = voiceOverlayState.onlyWhenUnfocused !== false;
+
+  const isMainFocused = Boolean(
+    mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isMinimized() &&
+      mainWindow.isFocused()
+  );
+
+  const shouldShow = isEnabled && hasVoice && (!onlyWhenUnfocused || !isMainFocused);
+
+  if (!shouldShow) {
+    stopOverlayZOrderKeepAlive();
+    if (voiceOverlayWindow && !voiceOverlayWindow.isDestroyed()) {
+      if (voiceOverlayReady) {
+        voiceOverlayWindow.webContents.send('voice-overlay:data', {
+          ...voiceOverlayState,
+          inVoice: false,
+        });
+      }
+      if (voiceOverlayWindow.isVisible()) {
+        voiceOverlayWindow.hide();
+      }
+    }
+    return;
+  }
+
+  const win = ensureVoiceOverlayWindow();
+  const bounds = computeVoiceOverlayBounds(voiceOverlayState.position, participantsCount);
+  const boundsKey = `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
+  if (boundsKey !== voiceOverlayBoundsKey) {
+    voiceOverlayBoundsKey = boundsKey;
+    try {
+      win.setBounds(bounds, false);
+    } catch {}
+  }
+
+  if (voiceOverlayReady) {
+    win.webContents.send('voice-overlay:data', voiceOverlayState);
+  }
+
+  if (!win.isVisible()) {
+    win.showInactive();
+  }
+  try {
+    win.setIgnoreMouseEvents(true, { forward: true });
+    win.setAlwaysOnTop(true, 'screen-saver', 1);
+  } catch {}
+  startOverlayZOrderKeepAlive();
+}
+
+ipcMain.on('voice-overlay:update', (_event, payload) => {
+  if (!payload || typeof payload !== 'object') return;
+  voiceOverlayState = {
+    enabled: payload.enabled !== false,
+    onlyWhenUnfocused: payload.onlyWhenUnfocused !== false,
+    position: payload.position || 'top-left',
+    opacity: typeof payload.opacity === 'number' ? payload.opacity : 0.72,
+    inVoice: Boolean(payload.inVoice),
+    channelName: typeof payload.channelName === 'string' ? payload.channelName : '',
+    participants: Array.isArray(payload.participants) ? payload.participants : [],
+  };
+  syncVoiceOverlayWindow();
 });
 
 // --- File-backed localStorage sync for session resilience ---
@@ -1542,6 +1780,7 @@ ipcMain.handle('get-desktop-sources', async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  destroyVoiceOverlayWindow();
 });
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -1702,6 +1941,7 @@ app.on('window-all-closed', function () {
 });
 
 app.on('will-quit', () => {
+  destroyVoiceOverlayWindow();
   globalShortcut.unregisterAll();
   try { uIOhook.stop(); } catch (e) {}
 

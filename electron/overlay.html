@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Drocsid Voice Overlay</title>
+    <style>
+      :root {
+        --overlay-opacity: 0.72;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        background: transparent !important;
+        overflow: hidden;
+        font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        pointer-events: none;
+      }
+
+      .stage {
+        padding: 8px;
+        width: 100%;
+      }
+
+      .card {
+        width: 248px;
+        border-radius: 12px;
+        background: rgba(16, 18, 24, var(--overlay-opacity));
+        backdrop-filter: blur(12px) saturate(130%);
+        -webkit-backdrop-filter: blur(12px) saturate(130%);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        padding: 6px;
+        color: #f4f4f5;
+        transition: background-color 140ms ease;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 3px 6px 6px;
+        margin-bottom: 4px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .channel {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .channel-icon {
+        width: 13px;
+        height: 13px;
+        color: #34d399;
+        flex-shrink: 0;
+      }
+
+      .channel-name {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: rgba(244, 244, 245, 0.88);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        letter-spacing: 0.01em;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      }
+
+      .count {
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: rgba(212, 212, 216, 0.65);
+        flex-shrink: 0;
+      }
+
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .row {
+        height: 32px;
+        padding: 3px 6px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: transparent;
+        transition: background-color 120ms ease, opacity 120ms ease;
+      }
+
+      .row.speaking {
+        background: rgba(34, 197, 94, 0.14);
+      }
+
+      .row.dimmed {
+        opacity: 0.66;
+      }
+
+      .left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .avatar-wrap {
+        width: 24px;
+        height: 24px;
+        border-radius: 9999px;
+        position: relative;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #6366f1;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        box-shadow: 0 0 0 2px transparent;
+        transition: box-shadow 110ms ease, transform 110ms ease;
+      }
+
+      .row.speaking .avatar-wrap {
+        box-shadow: 0 0 0 2px #22c55e, 0 0 10px rgba(34, 197, 94, 0.55);
+      }
+
+      .avatar-img {
+        width: 100%;
+        height: 100%;
+        border-radius: 9999px;
+        object-fit: cover;
+        display: block;
+      }
+
+      .name {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: rgba(244, 244, 245, 0.82);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+        transition: color 110ms ease;
+      }
+
+      .row.speaking .name {
+        color: #ffffff;
+        font-weight: 600;
+      }
+
+      .icons {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
+      .status-icon {
+        width: 13px;
+        height: 13px;
+        flex-shrink: 0;
+        filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5));
+      }
+
+      .status-icon.muted {
+        color: #f87171;
+      }
+
+      .status-icon.stream {
+        color: #34d399;
+      }
+
+      .overflow-row {
+        height: 22px;
+        padding: 2px 8px 0;
+        font-size: 11px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        color: rgba(212, 212, 216, 0.68);
+        display: flex;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <div class="card" id="overlay-card" style="display: none;">
+        <div class="header">
+          <div class="channel">
+            <svg class="channel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <span class="channel-name" id="channel-name">Salon vocal</span>
+          </div>
+          <span class="count" id="participant-count">0</span>
+        </div>
+        <div class="list" id="participant-list"></div>
+        <div class="overflow-row" id="overflow-row" style="display: none;"></div>
+      </div>
+    </div>
+
+    <script>
+      const MAX_VISIBLE = 10;
+      const cardEl = document.getElementById('overlay-card');
+      const channelNameEl = document.getElementById('channel-name');
+      const countEl = document.getElementById('participant-count');
+      const listEl = document.getElementById('participant-list');
+      const overflowEl = document.getElementById('overflow-row');
+
+      function createSvgIcon(kind) {
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2.2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+
+        if (kind === 'mic-off') {
+          svg.setAttribute('class', 'status-icon muted');
+          svg.innerHTML =
+            '<line x1="2" y1="2" x2="22" y2="22"></line>' +
+            '<path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>' +
+            '<path d="M5 10v2a7 7 0 0 0 12 5"></path>' +
+            '<path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"></path>' +
+            '<path d="M9 9v3a3 3 0 0 0 5.12 2.12"></path>' +
+            '<line x1="12" y1="19" x2="12" y2="22"></line>';
+        } else if (kind === 'deafened') {
+          svg.setAttribute('class', 'status-icon muted');
+          svg.innerHTML =
+            '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"></path>' +
+            '<line x1="2" y1="2" x2="22" y2="22"></line>';
+        } else if (kind === 'stream') {
+          svg.setAttribute('class', 'status-icon stream');
+          svg.innerHTML =
+            '<rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>' +
+            '<line x1="8" y1="21" x2="16" y2="21"></line>' +
+            '<line x1="12" y1="17" x2="12" y2="21"></line>';
+        }
+        return svg;
+      }
+
+      function renderOverlay(payload) {
+        if (!payload || !payload.inVoice || !Array.isArray(payload.participants) || payload.participants.length === 0) {
+          cardEl.style.display = 'none';
+          return;
+        }
+
+        const rawOpacity = typeof payload.opacity === 'number' ? payload.opacity : 0.72;
+        const clampedOpacity = Math.max(0.3, Math.min(0.95, rawOpacity));
+        document.documentElement.style.setProperty('--overlay-opacity', String(clampedOpacity));
+
+        channelNameEl.textContent = payload.channelName || 'Salon vocal';
+        countEl.textContent = String(payload.participants.length);
+
+        const visible = payload.participants.slice(0, MAX_VISIBLE);
+        const hiddenCount = Math.max(0, payload.participants.length - visible.length);
+
+        listEl.innerHTML = '';
+        for (const p of visible) {
+          const isMuted = Boolean(p.isMuted);
+          const isDeafened = Boolean(p.isDeafened);
+          const isSpeaking = Boolean(p.isSpeaking) && !isMuted && !isDeafened;
+
+          const row = document.createElement('div');
+          row.className = 'row' + (isSpeaking ? ' speaking' : isMuted || isDeafened ? ' dimmed' : '');
+
+          const left = document.createElement('div');
+          left.className = 'left';
+
+          const avatarWrap = document.createElement('div');
+          avatarWrap.className = 'avatar-wrap';
+
+          const displayName = (p.name || 'Utilisateur').trim() || 'Utilisateur';
+          const fallbackLetter = displayName.charAt(0).toUpperCase() || 'U';
+
+          if (p.avatarUrl) {
+            const img = document.createElement('img');
+            img.className = 'avatar-img';
+            img.src = p.avatarUrl;
+            img.alt = '';
+            img.setAttribute('referrerpolicy', 'no-referrer');
+            img.onerror = () => {
+              avatarWrap.textContent = fallbackLetter;
+            };
+            avatarWrap.appendChild(img);
+          } else {
+            avatarWrap.textContent = fallbackLetter;
+          }
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'name';
+          nameSpan.textContent = displayName;
+
+          left.appendChild(avatarWrap);
+          left.appendChild(nameSpan);
+          row.appendChild(left);
+
+          const icons = document.createElement('div');
+          icons.className = 'icons';
+
+          if (p.isStreaming) {
+            icons.appendChild(createSvgIcon('stream'));
+          }
+          if (isDeafened) {
+            icons.appendChild(createSvgIcon('deafened'));
+          } else if (isMuted) {
+            icons.appendChild(createSvgIcon('mic-off'));
+          }
+
+          if (icons.childNodes.length > 0) {
+            row.appendChild(icons);
+          }
+
+          listEl.appendChild(row);
+        }
+
+        if (hiddenCount > 0) {
+          overflowEl.style.display = 'flex';
+          overflowEl.textContent = `+${hiddenCount} ${hiddenCount > 1 ? 'autres' : 'autre'}`;
+        } else {
+          overflowEl.style.display = 'none';
+          overflowEl.textContent = '';
+        }
+
+        cardEl.style.display = 'block';
+      }
+
+      if (window.overlayBridge && typeof window.overlayBridge.onData === 'function') {
+        window.overlayBridge.onData(renderOverlay);
+      }
+    </script>
+  </body>
+</html>

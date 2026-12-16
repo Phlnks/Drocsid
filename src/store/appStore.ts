@@ -356,6 +356,10 @@ interface AppState {
     timeFormat: 'HH:mm' | 'hh:mm a';
     displayMode: 'comfortable' | 'compact';
     fontSize: 14 | 15 | 16;
+    voiceOverlayEnabled: boolean;
+    voiceOverlayOnlyWhenUnfocused: boolean;
+    voiceOverlayPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+    voiceOverlayOpacity: number;
   };
   serverOrder: string[];
   
@@ -556,6 +560,10 @@ export const useAppStore = create<AppState>((set) => ({
     timeFormat: 'HH:mm',
     displayMode: 'comfortable',
     fontSize: 15,
+    voiceOverlayEnabled: true,
+    voiceOverlayOnlyWhenUnfocused: true,
+    voiceOverlayPosition: 'top-left',
+    voiceOverlayOpacity: 0.72,
     ...safeParse('drocsid-app-settings', {}),
   },
   serverOrder: safeParse('drocsid-server-order', []),

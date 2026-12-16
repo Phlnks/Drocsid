@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('electron', {
   removeDisconnectVoice: (callback) => ipcRenderer.removeListener('disconnect-voice-global', callback),
   updateShortcuts: (shortcuts) => ipcRenderer.send('update-shortcuts', shortcuts),
   updateTray: (state) => ipcRenderer.send('tray-update', state),
+  updateVoiceOverlay: (payload) => ipcRenderer.send('voice-overlay:update', payload),
   setLaunchAtStartup: (enabled) => ipcRenderer.send('set-launch-at-startup', enabled),
 
   onGlobalInputEvent: (callback) => {

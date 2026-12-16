@@ -33,6 +33,7 @@ import DownloadPage from './pages/DownloadPage';
 import { getAudioUrl } from './lib/audioCache';
 import { useTranslation } from 'react-i18next';
 import BrowserDownloadBanner from './components/BrowserDownloadBanner';
+import ElectronVoiceOverlaySync from './components/ElectronVoiceOverlaySync';
 
 function MainAppContent() {
   const { t } = useTranslation();
@@ -1014,6 +1015,7 @@ export default function App() {
     <>
       <Toaster />
       <GlobalTooltipProvider />
+      <ElectronVoiceOverlaySync />
       <Routes>
         <Route path="/download" element={<DownloadPage />} />
         <Route path="*" element={<MainAppContent />} />

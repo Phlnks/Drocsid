@@ -66,6 +66,23 @@ declare global {
       removeDisconnectVoice: (callback: () => void) => void;
       updateShortcuts: (shortcuts: any) => void;
       updateTray: (state: any) => void;
+      updateVoiceOverlay?: (payload: {
+        enabled: boolean;
+        onlyWhenUnfocused: boolean;
+        position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+        opacity: number;
+        inVoice: boolean;
+        channelName: string;
+        participants: Array<{
+          id: string;
+          name: string;
+          avatarUrl?: string;
+          isMuted: boolean;
+          isDeafened: boolean;
+          isStreaming: boolean;
+          isSpeaking: boolean;
+        }>;
+      }) => void;
       setLaunchAtStartup: (enabled: boolean) => void;
       onGlobalInputEvent?: (callback: (payload: any) => void) => () => void;
       isUiohookAvailable?: () => Promise<boolean>;
