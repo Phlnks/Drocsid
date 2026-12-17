@@ -442,8 +442,13 @@
     "searchFilterUser": "usuario",
     "searchFilterFiles": "mensajes con archivos",
     "searchFilterImages": "mensajes con imágenes",
+    "searchFilterVideos": "mensajes con videos",
+    "searchFilterAudio": "mensajes de voz / audio",
+    "searchFilterLinks": "mensajes con enlaces",
     "searching": "Buscando...",
     "noSearchResults": "No se encontraron resultados",
+    "noRecentMatchesContinue": "No hay resultados en los mensajes recientes analizados.",
+    "continueOlderSearch": "Buscar en mensajes anteriores",
     "searchResultsCount": "{{count}} resultado",
     "searchResultsCount_one": "{{count}} resultado",
     "searchResultsCount_other": "{{count}} resultados",
@@ -464,7 +469,9 @@
     "noChannelsYetDesc": "No hay canales accesibles en este servidor en este momento.",
     "openChannel": "Abrir #{{channel}}",
     "hideSpoiler": "Ocultar spoiler",
-    "clickToRevealAttachment": "Haz clic para mostrar"
+    "clickToRevealAttachment": "Haz clic para mostrar",
+    "loadPrivateLinkPreviewTooltip": "Por privacidad, las vistas previas externas no se cargan automáticamente en mensajes directos.",
+    "loadLinkPreviewFor": "Cargar vista previa ({{host}})"
   },
   "modals": {
     "addServer": {

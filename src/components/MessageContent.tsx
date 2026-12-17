@@ -456,6 +456,7 @@ interface MessageContentProps {
   content: string;
   usersMap?: Record<string, any>;
   serverId?: string | null;
+  isDM?: boolean;
   isEdited?: boolean;
   editedLabel?: string;
   fontSize?: 14 | 15 | 16;
@@ -467,6 +468,7 @@ function MessageContentInner({
   content,
   usersMap = {},
   serverId = null,
+  isDM = false,
   isEdited = false,
   editedLabel = "",
   fontSize = 15,
@@ -997,7 +999,7 @@ function MessageContentInner({
       ))}
 
       {genericUrls.map((url) => (
-        <LinkPreview key={url} url={url} />
+        <LinkPreview key={url} url={url} isPrivate={Boolean(isDM || !serverId)} />
       ))}
     </div>
   );
@@ -1008,6 +1010,7 @@ const MessageContent = React.memo(
   (prev, next) =>
     prev.content === next.content &&
     prev.serverId === next.serverId &&
+    prev.isDM === next.isDM &&
     prev.isEdited === next.isEdited &&
     prev.editedLabel === next.editedLabel &&
     prev.fontSize === next.fontSize &&

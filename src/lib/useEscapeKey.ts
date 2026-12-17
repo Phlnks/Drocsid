@@ -42,6 +42,10 @@ function cleanupListenerIfEmpty() {
   }
 }
 
+export function hasActiveEscapeHandlers(): boolean {
+  return stack.length > 0;
+}
+
 /**
  * Registers an Escape-key close handler onto a coordinated LIFO + priority stack.
  * Ensures only the topmost active modal, menu, popover, or view closes per Escape press.

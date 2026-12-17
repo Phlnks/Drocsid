@@ -442,8 +442,13 @@
     "searchFilterUser": "user",
     "searchFilterFiles": "messages with files",
     "searchFilterImages": "messages with images",
+    "searchFilterVideos": "messages with videos",
+    "searchFilterAudio": "voice / audio messages",
+    "searchFilterLinks": "messages with links",
     "searching": "Searching...",
     "noSearchResults": "No results found",
+    "noRecentMatchesContinue": "No results in the recent messages scanned.",
+    "continueOlderSearch": "Search older messages",
     "searchResultsCount": "{{count}} result",
     "searchResultsCount_one": "{{count}} result",
     "searchResultsCount_other": "{{count}} results",
@@ -464,7 +469,9 @@
     "noChannelsYetDesc": "No channels are accessible on this server right now.",
     "openChannel": "Open #{{channel}}",
     "hideSpoiler": "Hide spoiler",
-    "clickToRevealAttachment": "Click to reveal"
+    "clickToRevealAttachment": "Click to reveal",
+    "loadPrivateLinkPreviewTooltip": "For privacy, external link previews are not loaded automatically in DMs.",
+    "loadLinkPreviewFor": "Load preview ({{host}})"
   },
   "modals": {
     "addServer": {

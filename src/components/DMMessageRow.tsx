@@ -402,6 +402,7 @@ const DMMessageRow = React.memo(function DMMessageRow({
                       <MessageContent
                         content={msg.content}
                         usersMap={usersMap}
+                        isDM={true}
                         isEdited={!!msg.is_edited}
                         editedLabel={t('chatArea.edited')}
                         fontSize={fontSize}

@@ -23,7 +23,7 @@ import UpdateNotification from './UpdateNotification';
 import MutedMicAlert from './MutedMicAlert';
 import QuickSwitcherModal from './QuickSwitcherModal';
 import GlobalAnnouncementBanner from './GlobalAnnouncementBanner';
-import { useEscapeKey } from '../lib/useEscapeKey';
+import { hasActiveEscapeHandlers } from '../lib/useEscapeKey';
 import { markServerAsRead, markAllDmsAsRead } from '../lib/markAsRead';
 import { useTranslation } from 'react-i18next';
 
@@ -72,18 +72,27 @@ export default function Layout() {
     };
   }, []);
 
-  useEscapeKey(
-    !!user?.id && !isImpersonating,
-    () => {
-      if (!user?.id) return;
+  useEffect(() => {
+    if (!user?.id || isImpersonating) return;
+
+    const handleMarkReadShortcut = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (document.fullscreenElement) return;
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      if (hasActiveEscapeHandlers()) return;
+
+      e.preventDefault();
       if (selectedServerId) {
-        markServerAsRead(user.id, selectedServerId, true);
+        void markServerAsRead(user.id, selectedServerId, true);
       } else {
-        markAllDmsAsRead(user.id, true);
+        void markAllDmsAsRead(user.id, true);
       }
-    },
-    1
-  );
+    };
+
+    window.addEventListener('keydown', handleMarkReadShortcut);
+    return () => window.removeEventListener('keydown', handleMarkReadShortcut);
+  }, [user?.id, isImpersonating, selectedServerId]);
 
   useEffect(() => {
     socket.emit('request-voice-states');

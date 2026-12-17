@@ -9,6 +9,9 @@ import {
   Hash,
   Calendar,
   ChevronDown,
+  Link2,
+  Video,
+  Mic,
 } from 'lucide-react';
 import { supabase } from '../../supabase';
 import { format } from 'date-fns';
@@ -87,6 +90,86 @@ const parseSearchQuery = (text: string): ParsedSearchQuery => {
 };
 
 const isValidIsoDate = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val);
+
+const ATTACHMENT_HAS_FILTERS = new Set([
+  'file',
+  'files',
+  'fichier',
+  'fichiers',
+  'image',
+  'images',
+  'video',
+  'videos',
+  'audio',
+  'vocal',
+  'vocaux',
+  'voice',
+  'poll',
+  'polls',
+  'sondage',
+  'sondages',
+]);
+
+const LINK_HAS_FILTERS = new Set(['link', 'links', 'lien', 'liens']);
+
+const matchesHasFilter = (msg: any, filterHas: string): boolean => {
+  if (!filterHas) return true;
+  if (LINK_HAS_FILTERS.has(filterHas)) {
+    return /https?:\/\//i.test(msg.content || '');
+  }
+  if (!Array.isArray(msg.attachments) || msg.attachments.length === 0) {
+    return false;
+  }
+  if (filterHas === 'file' || filterHas === 'files' || filterHas === 'fichier' || filterHas === 'fichiers') {
+    return msg.attachments.some((att: any) => String(att?.type || '').toLowerCase() !== 'poll');
+  }
+  if (filterHas === 'poll' || filterHas === 'polls' || filterHas === 'sondage' || filterHas === 'sondages') {
+    return msg.attachments.some((att: any) => String(att?.type || '').toLowerCase() === 'poll');
+  }
+
+  return msg.attachments.some((att: any) => {
+    const attType = String(att?.type || '').toLowerCase();
+    const attMime = String(att?.mimeType || att?.mime_type || '').toLowerCase();
+    const attTarget = `${att?.name || ''} ${att?.url || ''}`.toLowerCase();
+
+    if (filterHas === 'image' || filterHas === 'images') {
+      if (attType === 'image' || attType.startsWith('image/') || attMime.startsWith('image/')) {
+        return true;
+      }
+      if (attType === 'file' || !attType) {
+        return /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic)(\?|$)/i.test(attTarget);
+      }
+      return false;
+    }
+
+    if (filterHas === 'video' || filterHas === 'videos') {
+      if (attType === 'video' || attType.startsWith('video/') || attMime.startsWith('video/')) {
+        return true;
+      }
+      if (attType === 'file' || !attType) {
+        return /\.(mp4|mov|mkv|avi|m4v|3gp|webm)(\?|$)/i.test(attTarget);
+      }
+      return false;
+    }
+
+    if (filterHas === 'audio' || filterHas === 'vocal' || filterHas === 'vocaux' || filterHas === 'voice') {
+      if (
+        attType === 'audio' ||
+        attType === 'voice' ||
+        attType.startsWith('audio/') ||
+        attMime.startsWith('audio/')
+      ) {
+        return true;
+      }
+      if (attType === 'file' || !attType) {
+        return /\.(mp3|wav|ogg|m4a|aac|flac|opus)(\?|$)/i.test(attTarget);
+      }
+      return false;
+    }
+
+    return false;
+  });
+};
 
 export default function SearchBar({
   channelId,
@@ -345,16 +428,9 @@ export default function SearchBar({
       }
       if (reqId !== searchSeqRef.current) return;
 
-      let q = supabase
-        .from(isDM ? 'dm_messages' : 'messages')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .range(offsetToUse, offsetToUse + SEARCH_PAGE_SIZE - 1);
-
-      if (isDM) {
-        q = q.eq('dm_id', channelId);
-      } else if (targetScope === 'server' && serverId) {
-        const allowedIds = viewableMap ? Object.keys(viewableMap) : [channelId];
+      let allowedIds: string[] | null = null;
+      if (!isDM && targetScope === 'server' && serverId) {
+        allowedIds = viewableMap ? Object.keys(viewableMap) : [channelId];
         if (allowedIds.length === 0) {
           if (!append) setResults([]);
           setHasMore(false);
@@ -362,29 +438,9 @@ export default function SearchBar({
           setIsLoadingMore(false);
           return;
         }
-        q = q.eq('server_id', serverId).in('channel_id', allowedIds);
-      } else {
-        q = q.eq('channel_id', channelId);
       }
 
-      if (parsed.search) {
-        q = q.ilike('content', `%${parsed.search}%`);
-      }
-
-      if (effectiveAfter && isValidIsoDate(effectiveAfter)) {
-        const startDate = new Date(`${effectiveAfter}T00:00:00`);
-        if (!isNaN(startDate.getTime())) {
-          q = q.gte('created_at', startDate.toISOString());
-        }
-      }
-
-      if (effectiveBefore && isValidIsoDate(effectiveBefore)) {
-        const endDate = new Date(`${effectiveBefore}T23:59:59.999`);
-        if (!isNaN(endDate.getTime())) {
-          q = q.lte('created_at', endDate.toISOString());
-        }
-      }
-
+      let resolvedAuthorId: string | null = null;
       if (parsed.from) {
         const needle = parsed.from.toLowerCase();
         const findInList = (list: any[]) =>
@@ -426,60 +482,132 @@ export default function SearchBar({
         }
 
         if (reqId !== searchSeqRef.current) return;
+        resolvedAuthorId = targetUser?.id || '00000000-0000-0000-0000-000000000000';
+      }
 
-        if (targetUser) {
-          q = q.eq('author_id', targetUser.id);
+      const isLinkFilter = LINK_HAS_FILTERS.has(filterHas);
+      const isAttachmentFilter = ATTACHMENT_HAS_FILTERS.has(filterHas);
+      const scanBatchSize = filterHas ? 100 : SEARCH_PAGE_SIZE;
+      const maxBatchesPerRun = filterHas ? 15 : 1;
+
+      const buildBatchQuery = (
+        rangeStart: number,
+        rangeEnd: number,
+        useAttachmentDbPrefilter: boolean
+      ) => {
+        let q = supabase
+          .from(isDM ? 'dm_messages' : 'messages')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(rangeStart, rangeEnd);
+
+        if (isDM) {
+          q = q.eq('dm_id', channelId);
+        } else if (targetScope === 'server' && serverId && allowedIds) {
+          q = q.eq('server_id', serverId).in('channel_id', allowedIds);
         } else {
-          q = q.eq('author_id', '00000000-0000-0000-0000-000000000000');
+          q = q.eq('channel_id', channelId);
+        }
+
+        if (parsed.search) {
+          q = q.ilike('content', `%${parsed.search}%`);
+        }
+
+        if (effectiveAfter && isValidIsoDate(effectiveAfter)) {
+          const startDate = new Date(`${effectiveAfter}T00:00:00`);
+          if (!isNaN(startDate.getTime())) {
+            q = q.gte('created_at', startDate.toISOString());
+          }
+        }
+
+        if (effectiveBefore && isValidIsoDate(effectiveBefore)) {
+          const endDate = new Date(`${effectiveBefore}T23:59:59.999`);
+          if (!isNaN(endDate.getTime())) {
+            q = q.lte('created_at', endDate.toISOString());
+          }
+        }
+
+        if (resolvedAuthorId) {
+          q = q.eq('author_id', resolvedAuthorId);
+        }
+
+        if (isLinkFilter) {
+          q = q.ilike('content', '%http%');
+        } else if (isAttachmentFilter && useAttachmentDbPrefilter) {
+          q = q.not('attachments', 'is', null).neq('attachments', '[]');
+        }
+
+        return q;
+      };
+
+      let currentOffset = offsetToUse;
+      let batchesFetched = 0;
+      let exhaustedDb = false;
+      let useAttachmentDbPrefilter = isAttachmentFilter;
+      const collected: any[] = [];
+      const seenIds = new Set<string>(append ? results.map((m) => m.id) : []);
+
+      while (batchesFetched < maxBatchesPerRun && collected.length < SEARCH_PAGE_SIZE) {
+        batchesFetched += 1;
+        let { data, error } = await buildBatchQuery(
+          currentOffset,
+          currentOffset + scanBatchSize - 1,
+          useAttachmentDbPrefilter
+        );
+
+        if (reqId !== searchSeqRef.current) return;
+
+        // Graceful fallback if PostgREST rejects jsonb neq('[]') on any deployment
+        if (error && useAttachmentDbPrefilter) {
+          useAttachmentDbPrefilter = false;
+          const retryRes = await buildBatchQuery(
+            currentOffset,
+            currentOffset + scanBatchSize - 1,
+            false
+          );
+          if (reqId !== searchSeqRef.current) return;
+          data = retryRes.data;
+          error = retryRes.error;
+        }
+
+        if (error) {
+          console.error('Search error', error);
+          setIsSearching(false);
+          setIsLoadingMore(false);
+          return;
+        }
+
+        const rawRows = data || [];
+        currentOffset += rawRows.length;
+
+        const filteredRows = filterHas
+          ? rawRows.filter((msg) => matchesHasFilter(msg, filterHas))
+          : rawRows;
+
+        for (const msg of filteredRows) {
+          if (!seenIds.has(msg.id)) {
+            seenIds.add(msg.id);
+            collected.push(msg);
+          }
+        }
+
+        if (rawRows.length < scanBatchSize) {
+          exhaustedDb = true;
+          break;
         }
       }
 
-      const { data, error } = await q;
-      if (reqId !== searchSeqRef.current) return;
-
-      if (error) {
-        console.error('Search error', error);
-        setIsSearching(false);
-        setIsLoadingMore(false);
-        return;
-      }
-
-      const rawRows = data || [];
-      rawOffsetRef.current = offsetToUse + rawRows.length;
-      setHasMore(rawRows.length === SEARCH_PAGE_SIZE);
-
-      let batchResults = rawRows;
-
-      if (filterHas) {
-        batchResults = batchResults.filter((msg) => {
-          if (filterHas === 'link' || filterHas === 'links' || filterHas === 'lien' || filterHas === 'liens') {
-            return !!msg.content?.match(/https?:\/\//);
-          }
-          if (!msg.attachments || msg.attachments.length === 0) return false;
-          if (filterHas === 'file' || filterHas === 'files' || filterHas === 'fichier' || filterHas === 'fichiers') return true;
-
-          return msg.attachments.some((att: any) => {
-            const attType = String(att.type || '').toLowerCase();
-            if ((filterHas === 'image' || filterHas === 'images') && (attType === 'image' || attType.startsWith('image/'))) return true;
-            if ((filterHas === 'video' || filterHas === 'videos') && (attType === 'video' || attType.startsWith('video/'))) return true;
-            if (
-              (filterHas === 'audio' || filterHas === 'vocal' || filterHas === 'vocaux') &&
-              (attType === 'audio' || attType === 'voice' || attType.startsWith('audio/'))
-            )
-              return true;
-            return false;
-          });
-        });
-      }
+      rawOffsetRef.current = currentOffset;
+      setHasMore(!exhaustedDb);
 
       if (append) {
         setResults((prev) => {
           const existingIds = new Set(prev.map((m) => m.id));
-          const unique = batchResults.filter((m) => !existingIds.has(m.id));
+          const unique = collected.filter((m) => !existingIds.has(m.id));
           return [...prev, ...unique];
         });
       } else {
-        setResults(batchResults);
+        setResults(collected);
       }
 
       setIsSearching(false);
@@ -986,6 +1114,39 @@ export default function SearchBar({
                 </button>
                 <button
                   type="button"
+                  onClick={() => insertFilter('has:video ', true)}
+                  className="flex items-center gap-2 text-zinc-300 hover:bg-zinc-700 p-2 rounded-md transition-colors text-left"
+                >
+                  <Video className="w-4 h-4 text-purple-400" />
+                  <span>
+                    <span className="font-semibold">has:video</span>{' '}
+                    {t('chatArea.searchFilterVideos', 'messages avec vidéos')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertFilter('has:audio ', true)}
+                  className="flex items-center gap-2 text-zinc-300 hover:bg-zinc-700 p-2 rounded-md transition-colors text-left"
+                >
+                  <Mic className="w-4 h-4 text-pink-400" />
+                  <span>
+                    <span className="font-semibold">has:audio</span>{' '}
+                    {t('chatArea.searchFilterAudio', 'messages vocaux / audio')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertFilter('has:link ', true)}
+                  className="flex items-center gap-2 text-zinc-300 hover:bg-zinc-700 p-2 rounded-md transition-colors text-left"
+                >
+                  <Link2 className="w-4 h-4 text-cyan-400" />
+                  <span>
+                    <span className="font-semibold">has:link</span>{' '}
+                    {t('chatArea.searchFilterLinks', 'messages avec liens')}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowDateFilters(true)}
                   className="flex items-center gap-2 text-zinc-300 hover:bg-zinc-700 p-2 rounded-md transition-colors text-left"
                 >
@@ -1016,7 +1177,39 @@ export default function SearchBar({
               </div>
             )}
 
-            {!isSearching && (results.length > 0 || (hasSearched && hasMore)) && (
+            {!isSearching && hasSearched && results.length === 0 && hasMore && (
+              <div className="flex-1 flex flex-col items-center justify-center py-6 px-4 text-center text-zinc-400 gap-3">
+                <Search className="w-8 h-8 opacity-30" />
+                <span className="text-xs text-zinc-400">
+                  {t(
+                    'chatArea.noRecentMatchesContinue',
+                    'Aucun résultat dans les messages récents analysés.'
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoadingMore}
+                  onClick={() => runSearch(scope, true, dateAfter, dateBefore, query)}
+                  className="py-1.5 px-3 rounded-md bg-zinc-900 hover:bg-zinc-700 text-xs font-medium text-indigo-300 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  {isLoadingMore ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{t('chatArea.searching', 'Recherche en cours...')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>
+                        {t('chatArea.continueOlderSearch', 'Chercher dans les messages plus anciens')}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {!isSearching && results.length > 0 && (
               <div className="flex flex-col">
                 <div className="bg-zinc-800/95 border-b border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-400 flex justify-between items-center">
                   <span>
