@@ -257,7 +257,7 @@ export default function Layout() {
 
       {/* Right Sidebar */}
       <AnimatePresence>
-        {isRightSidebarOpen && (
+        {isRightSidebarOpen && (selectedServerId !== null || selectedDmId !== null) && (
           <motion.div 
             initial={{ x: '100%', opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}

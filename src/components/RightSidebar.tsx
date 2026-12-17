@@ -113,6 +113,7 @@ export default function RightSidebar({
   useEffect(() => {
     if (selectedServerId || !currentUser?.id) return;
     let isCancelled = false;
+    setLocalUsers([]);
 
     const fetchDmUsers = async () => {
       const { data: dms } = await supabase

@@ -593,7 +593,14 @@ export const useAppStore = create<AppState>((set) => ({
   setCanUseSoundboard: (can) => set({ canUseSoundboard: can }),
   setSelectedServerId: (id) => set((state) => {
     if (state.selectedServerId === id && id !== null) return state;
-    return { selectedServerId: id, selectedChannelId: null, selectedDmId: null, activeStreamFocus: null, isMobileNavOpen: true };
+    return {
+      selectedServerId: id,
+      selectedChannelId: null,
+      selectedDmId: null,
+      activeStreamFocus: null,
+      isMobileNavOpen: true,
+      ...(id === null ? { isRightSidebarOpen: false } : {}),
+    };
   }),
   setSelectedChannelId: (id) => set((state) => ({
     selectedChannelId: id,
@@ -607,6 +614,7 @@ export const useAppStore = create<AppState>((set) => ({
     selectedChannelId: null,
     activeStreamFocus: state.isStreamChatOpen ? state.activeStreamFocus : null,
     isMobileNavOpen: false,
+    ...(id === null || state.selectedServerId !== null ? { isRightSidebarOpen: false } : {}),
   })),
   setConnectedVoiceChannelId: (id, serverId = null) => {
     const state = useAppStore.getState();
