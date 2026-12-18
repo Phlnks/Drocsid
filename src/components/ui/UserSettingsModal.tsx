@@ -170,13 +170,19 @@ export default function UserSettingsModal({
 
   const [isTestingMic, setIsTestingMic] = useState(false);
   const [micVolume, setMicVolume] = useState(0);
-  const audioContextRef = useRef<AudioContext | null>(null);
+  const micTestAudioRef = useRef<HTMLAudioElement | null>(null);
   const micTestPipelineRef = useRef<NoiseFilterPipeline | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const micTestSessionRef = useRef(0);
   const isMicTestWantedRef = useRef(false);
+  const activeMicTestConfigRef = useRef<{
+    selectedMicrophoneId?: string;
+    echoCancellation: boolean;
+    noiseSuppression: boolean;
+    autoGainControl: boolean;
+  } | null>(null);
 
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
@@ -320,9 +326,9 @@ export default function UserSettingsModal({
   };
 
   useEffect(() => {
-    if (!isOpen) stopMicTest();
+    if (!isOpen || activeTab !== "voice") stopMicTest();
     return () => stopMicTest();
-  }, [isOpen]);
+  }, [isOpen, activeTab]);
 
   useEffect(() => {
     if (micTestPipelineRef.current) {
@@ -336,35 +342,113 @@ export default function UserSettingsModal({
     }
   }, [voiceSettings.micGain]);
 
+  const applyMicTestSpeaker = async (speakerId?: string) => {
+    const audioEl = micTestAudioRef.current;
+    if (!audioEl) return;
+    if (typeof (audioEl as any).setSinkId === "function") {
+      try {
+        await (audioEl as any).setSinkId(speakerId || "");
+      } catch (err) {
+        console.warn("[MicTest] Could not apply output device (setSinkId):", err);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (isTestingMic && micTestAudioRef.current) {
+      void applyMicTestSpeaker(voiceSettings.selectedSpeakerId);
+    }
+  }, [voiceSettings.selectedSpeakerId, isTestingMic]);
+
+  useEffect(() => {
+    if (!isTestingMic || !isMicTestWantedRef.current) return;
+    const prev = activeMicTestConfigRef.current;
+    if (
+      prev &&
+      prev.selectedMicrophoneId === voiceSettings.selectedMicrophoneId &&
+      prev.echoCancellation === voiceSettings.echoCancellation &&
+      prev.noiseSuppression === voiceSettings.noiseSuppression &&
+      prev.autoGainControl === voiceSettings.autoGainControl
+    ) {
+      return;
+    }
+    void startMicTest();
+  }, [
+    isTestingMic,
+    voiceSettings.selectedMicrophoneId,
+    voiceSettings.echoCancellation,
+    voiceSettings.noiseSuppression,
+    voiceSettings.autoGainControl,
+  ]);
+
+  const cleanupMicTestMedia = () => {
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+    analyserRef.current = null;
+    if (micTestAudioRef.current) {
+      micTestAudioRef.current.pause();
+      micTestAudioRef.current.srcObject = null;
+    }
+    if (micTestPipelineRef.current) {
+      micTestPipelineRef.current.destroy();
+      micTestPipelineRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  };
+
   const startMicTest = async () => {
     const sessionId = ++micTestSessionRef.current;
     isMicTestWantedRef.current = true;
+    cleanupMicTestMedia();
+
+    const latestSettings = useAppStore.getState().voiceSettings;
+    activeMicTestConfigRef.current = {
+      selectedMicrophoneId: latestSettings.selectedMicrophoneId,
+      echoCancellation: latestSettings.echoCancellation,
+      noiseSuppression: latestSettings.noiseSuppression,
+      autoGainControl: latestSettings.autoGainControl,
+    };
+
     try {
-      const constraints: MediaStreamConstraints = {
-        audio: {
-          echoCancellation: voiceSettings.echoCancellation,
-          noiseSuppression: voiceSettings.noiseSuppression,
-          autoGainControl: voiceSettings.autoGainControl,
-          ...(voiceSettings.selectedMicrophoneId
-            ? { deviceId: { exact: voiceSettings.selectedMicrophoneId } }
-            : {}),
-        },
-      };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: latestSettings.echoCancellation,
+            noiseSuppression: latestSettings.noiseSuppression,
+            autoGainControl: latestSettings.autoGainControl,
+            ...(latestSettings.selectedMicrophoneId
+              ? { deviceId: { exact: latestSettings.selectedMicrophoneId } }
+              : {}),
+          },
+        });
+      } catch (exactErr) {
+        if (!latestSettings.selectedMicrophoneId) throw exactErr;
+        console.warn("[MicTest] Exact mic constraint failed, falling back to default:", exactErr);
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: latestSettings.echoCancellation,
+            noiseSuppression: latestSettings.noiseSuppression,
+            autoGainControl: latestSettings.autoGainControl,
+          },
+        });
+      }
+
       if (!isMicTestWantedRef.current || sessionId !== micTestSessionRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
       streamRef.current = stream;
 
-      if (micTestPipelineRef.current) {
-        micTestPipelineRef.current.destroy();
-        micTestPipelineRef.current = null;
-      }
       const pipeline = await createNoiseFilterPipeline(
         stream,
-        voiceSettings.rnnoiseEnabled !== false,
-        voiceSettings.micGain ?? 100
+        latestSettings.rnnoiseEnabled !== false,
+        latestSettings.micGain ?? 100
       );
       if (!isMicTestWantedRef.current || sessionId !== micTestSessionRef.current) {
         pipeline.destroy();
@@ -374,19 +458,21 @@ export default function UserSettingsModal({
       }
       micTestPipelineRef.current = pipeline;
 
-      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
-        sampleRate: 48000,
-      });
-      audioContextRef.current = audioContext;
+      if (pipeline.audioContext.state === "suspended") {
+        await pipeline.audioContext.resume().catch(() => {});
+      }
 
-      const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0.2;
+      const audioEl = micTestAudioRef.current;
+      if (audioEl) {
+        audioEl.srcObject = pipeline.outputStream;
+        await applyMicTestSpeaker(latestSettings.selectedSpeakerId);
+        await audioEl.play().catch((playErr) => {
+          console.warn("[MicTest] Playback blocked:", playErr);
+        });
+      }
+
+      const analyser = pipeline.monitorAnalyser;
       analyserRef.current = analyser;
-
-      const source = audioContext.createMediaStreamSource(pipeline.outputStream);
-      source.connect(analyser);
-      source.connect(audioContext.destination);
 
       const meter = createVoiceActivityMeter(analyser);
       const updateVolume = () => {
@@ -408,23 +494,8 @@ export default function UserSettingsModal({
   const stopMicTest = () => {
     isMicTestWantedRef.current = false;
     micTestSessionRef.current += 1;
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
-    analyserRef.current = null;
-    if (micTestPipelineRef.current) {
-      micTestPipelineRef.current.destroy();
-      micTestPipelineRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => {});
-      audioContextRef.current = null;
-    }
+    cleanupMicTestMedia();
+    activeMicTestConfigRef.current = null;
     setIsTestingMic(false);
     setMicVolume(0);
   };
@@ -1564,6 +1635,7 @@ export default function UserSettingsModal({
                       />
                     </div>
                   </div>
+                  <audio ref={micTestAudioRef} autoPlay playsInline className="hidden" />
                 </div>
 
                 <div className="bg-zinc-900/55 rounded-xl border border-zinc-700/50 overflow-hidden divide-y divide-zinc-800/80">
@@ -1603,27 +1675,6 @@ export default function UserSettingsModal({
                     checked={voiceSettings.mutedMicAlertEnabled !== false}
                     onChange={(checked) => setVoiceSettings({ mutedMicAlertEnabled: checked })}
                   />
-                  <div className="p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="text-sm text-zinc-200 font-medium">{t("settings.voiceVideo.micSensitivity")}</div>
-                      <span className="text-xs font-mono tabular-nums text-zinc-300 bg-zinc-800 px-2 py-0.5 rounded">
-                        {voiceSettings.micSensitivity}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="1"
-                      value={voiceSettings.micSensitivity}
-                      onChange={(e) => setVoiceSettings({ micSensitivity: parseInt(e.target.value) })}
-                      className="w-full h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
-                    />
-                    <div className="flex justify-between text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
-                      <span>{t("settings.voiceVideo.verySensitive")}</span>
-                      <span>{t("settings.voiceVideo.lessSensitive")}</span>
-                    </div>
-                  </div>
                 </div>
 
                 {(window as any).electron && (

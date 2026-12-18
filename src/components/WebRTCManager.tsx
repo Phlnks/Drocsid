@@ -186,7 +186,7 @@ export default function WebRTCManager() {
       const isMicBlocked = appState.isVoiceMuted || appState.isDeafened || isPttBlocking;
 
       const currentLevel = meter.sample();
-      const sensitivity = appState.voiceSettings.micSensitivity ?? 25;
+      const SPEAKING_THRESHOLD = 20;
 
       // Fast attack (0.6) so words light up immediately, smoother release (0.25)
       const alpha = currentLevel > smoothedLevelRef.current ? 0.6 : 0.25;
@@ -203,7 +203,7 @@ export default function WebRTCManager() {
           !appState.isDeafened &&
           appState.voiceSettings.mutedMicAlertEnabled !== false
         ) {
-          const alertThreshold = Math.max(sensitivity, 22);
+          const alertThreshold = Math.max(SPEAKING_THRESHOLD, 22);
           const now = Date.now();
           const dt =
             lastMutedFrameTimeRef.current > 0
@@ -246,7 +246,7 @@ export default function WebRTCManager() {
       lastMutedFrameTimeRef.current = 0;
       lastMutedAlertShownAtRef.current = 0;
 
-      const isCurrentlyTriggered = smoothedLevelRef.current > sensitivity;
+      const isCurrentlyTriggered = smoothedLevelRef.current > SPEAKING_THRESHOLD;
       const now = Date.now();
 
       if (isCurrentlyTriggered) {

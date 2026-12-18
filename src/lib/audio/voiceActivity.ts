@@ -3,8 +3,8 @@ export interface VoiceActivityMeter {
 }
 
 /**
- * Computes a normalized voice activity level (0-120 scale, calibrated to match
- * the 0-100 micSensitivity slider with default 25) by combining human speech
+ * Computes a normalized voice activity level (0-120 scale, calibrated for a
+ * fixed speech detection threshold of 20) by combining human speech
  * band energy (85 Hz - 4000 Hz) and time-domain RMS amplitude.
  */
 export function createVoiceActivityMeter(analyser: AnalyserNode): VoiceActivityMeter {
