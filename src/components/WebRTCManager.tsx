@@ -588,6 +588,13 @@ export default function WebRTCManager() {
     }
   }, [voiceSettings.rnnoiseEnabled]);
 
+  // ─── Dynamic update of Microphone Input Gain ───────────────────────────────
+  useEffect(() => {
+    if (noiseFilterPipelineRef.current) {
+      noiseFilterPipelineRef.current.setGain(voiceSettings.micGain ?? 100);
+    }
+  }, [voiceSettings.micGain]);
+
   // ─── Hot-swap microphone & audio constraints in active room ────────────────
   useEffect(() => {
     if (!connectedVoiceChannelId || !roomRef.current || !currentUser) {
@@ -687,7 +694,11 @@ export default function WebRTCManager() {
         }
 
         const rnnoiseEnabled = voiceSettings.rnnoiseEnabled !== false;
-        const pipeline = await createNoiseFilterPipeline(newStream, rnnoiseEnabled);
+        const pipeline = await createNoiseFilterPipeline(
+          newStream,
+          rnnoiseEnabled,
+          useAppStore.getState().voiceSettings.micGain ?? 100
+        );
         noiseFilterPipelineRef.current = pipeline;
         const audioTrackToPublish = pipeline.outputTrack;
 
@@ -1519,7 +1530,11 @@ export default function WebRTCManager() {
               noiseFilterPipelineRef.current.destroy();
               noiseFilterPipelineRef.current = null;
             }
-            const pipeline = await createNoiseFilterPipeline(newStream, currentSettings.rnnoiseEnabled !== false);
+            const pipeline = await createNoiseFilterPipeline(
+              newStream,
+              currentSettings.rnnoiseEnabled !== false,
+              currentSettings.micGain ?? 100
+            );
             noiseFilterPipelineRef.current = pipeline;
 
             await setupLocalAnalyser(pipeline);
@@ -1684,7 +1699,11 @@ export default function WebRTCManager() {
               noiseFilterPipelineRef.current.destroy();
               noiseFilterPipelineRef.current = null;
             }
-            const pipeline = await createNoiseFilterPipeline(rawMicStream, voiceSettings.rnnoiseEnabled !== false);
+            const pipeline = await createNoiseFilterPipeline(
+              rawMicStream,
+              voiceSettings.rnnoiseEnabled !== false,
+              useAppStore.getState().voiceSettings.micGain ?? 100
+            );
             if (!isMounted || room.state !== 'connected') {
               pipeline.destroy();
               rawMicStream.getTracks().forEach(t => t.stop());

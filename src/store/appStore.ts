@@ -40,6 +40,7 @@ interface VoiceSettings {
   mutedMicAlertEnabled?: boolean;
   autoGainControl: boolean;
   micSensitivity: number;
+  micGain?: number;
   selectedMicrophoneId?: string;
   selectedSpeakerId?: string;
   inputMode?: 'voice_activity' | 'push_to_talk';
@@ -481,7 +482,7 @@ export const useAppStore = create<AppState>((set) => ({
   voiceNetworkStats: DEFAULT_VOICE_NETWORK_STATS,
   isPTTActive: false,
   setIsPTTActive: (active) => set({ isPTTActive: active }),
-  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micSensitivity: 25, inputMode: 'voice_activity' }),
+  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micSensitivity: 25, micGain: 100, inputMode: 'voice_activity' }),
   notificationSettings: safeParse('drocsid-notification-settings', { desktop: true, sounds: true, everyone: true, notifyChatMessages: true, notifyDms: true, notifyMentions: true }),
   mutedServers: safeParse('drocsid-muted-servers', []),
   mutedDms: safeParse('drocsid-muted-dms', []),

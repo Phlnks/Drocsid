@@ -330,6 +330,12 @@ export default function UserSettingsModal({
     }
   }, [voiceSettings.rnnoiseEnabled]);
 
+  useEffect(() => {
+    if (micTestPipelineRef.current) {
+      micTestPipelineRef.current.setGain(voiceSettings.micGain ?? 100);
+    }
+  }, [voiceSettings.micGain]);
+
   const startMicTest = async () => {
     const sessionId = ++micTestSessionRef.current;
     isMicTestWantedRef.current = true;
@@ -355,7 +361,11 @@ export default function UserSettingsModal({
         micTestPipelineRef.current.destroy();
         micTestPipelineRef.current = null;
       }
-      const pipeline = await createNoiseFilterPipeline(stream, voiceSettings.rnnoiseEnabled !== false);
+      const pipeline = await createNoiseFilterPipeline(
+        stream,
+        voiceSettings.rnnoiseEnabled !== false,
+        voiceSettings.micGain ?? 100
+      );
       if (!isMicTestWantedRef.current || sessionId !== micTestSessionRef.current) {
         pipeline.destroy();
         stream.getTracks().forEach((track) => track.stop());
@@ -1405,6 +1415,60 @@ export default function UserSettingsModal({
                     </div>
                   </div>
                   <p className="text-[11px] text-zinc-500">{t("settings.voiceVideo.audioOutputChangeNote")}</p>
+
+                  {(() => {
+                    const micGainValue = voiceSettings.micGain ?? 100;
+                    const isBoosted = micGainValue > 100;
+                    return (
+                      <div className="pt-2.5 border-t border-zinc-800/80 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">
+                            {t("settings.voiceVideo.micGain", "Volume d'entrée (Gain micro)")}
+                          </label>
+                          <div className="flex items-center gap-2">
+                            {micGainValue !== 100 && (
+                              <button
+                                type="button"
+                                onClick={() => setVoiceSettings({ micGain: 100 })}
+                                className="text-[10px] font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+                              >
+                                {t("settings.voiceVideo.resetMicGain", "Réinitialiser (100%)")}
+                              </button>
+                            )}
+                            <span
+                              className={`text-xs font-mono tabular-nums px-2 py-0.5 rounded ${
+                                isBoosted
+                                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                                  : "bg-zinc-800 text-zinc-300"
+                              }`}
+                            >
+                              {micGainValue}%
+                            </span>
+                          </div>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="250"
+                          step="5"
+                          value={micGainValue}
+                          onChange={(e) => setVoiceSettings({ micGain: parseInt(e.target.value, 10) })}
+                          className="w-full h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                        />
+                        <div className="flex justify-between text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                          <span>0%</span>
+                          <span>100% ({t("settings.voiceVideo.micGainNormal", "Normal")})</span>
+                          <span>250% ({t("settings.voiceVideo.micGainBoost", "Boost")})</span>
+                        </div>
+                        <p className="text-[11px] text-zinc-500">
+                          {t(
+                            "settings.voiceVideo.micGainDesc",
+                            "Amplifie le volume de votre microphone avec limiteur anti-saturation intégré. Idéal si votre micro est trop faible."
+                          )}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="bg-zinc-900/55 p-3.5 rounded-xl border border-zinc-700/50 space-y-3">
