@@ -28,6 +28,7 @@ import { cancelOptimisticUpload, retryOptimisticMessage } from '../lib/sendMessa
 import type { PreviewableFileInfo } from '../lib/downloadFile';
 import { isImageAttachment } from '../lib/attachmentUtils';
 import { Tooltip } from './ui/Tooltip';
+import StreamChatHideButton from './ui/StreamChatHideButton';
 
 const INITIAL_FIRST_ITEM_INDEX = 1000000;
 const GAP_QUERY_LIMIT = 150;
@@ -1641,6 +1642,8 @@ export default function DMChatArea() {
                   <Users className="w-5 h-5" />
                 </button>
               </Tooltip>
+
+              <StreamChatHideButton className="p-2" />
             </div>
           </div>
 

@@ -5,6 +5,7 @@ import { useAppStore } from '../store/appStore';
 import { Users, MessageSquare, Check, X, UserPlus, ArrowLeft, Search } from 'lucide-react';
 import UserAvatar from './ui/UserAvatar';
 import { useTranslation } from 'react-i18next';
+import StreamChatHideButton from './ui/StreamChatHideButton';
 
 type Tab = 'online' | 'all' | 'pending' | 'add';
 
@@ -423,6 +424,7 @@ export default function FriendsDashboard() {
             {t('friends.addFriend')}
           </button>
         </div>
+        <StreamChatHideButton className="ml-auto" />
       </div>
 
       {/* Content */}

@@ -29,6 +29,7 @@ import { cancelOptimisticUpload, retryOptimisticMessage } from '../lib/sendMessa
 import type { PreviewableFileInfo } from '../lib/downloadFile';
 import { isImageAttachment } from '../lib/attachmentUtils';
 import { Tooltip } from './ui/Tooltip';
+import StreamChatHideButton from './ui/StreamChatHideButton';
 
 const INITIAL_FIRST_ITEM_INDEX = 1000000;
 const GAP_QUERY_LIMIT = 150;
@@ -1617,17 +1618,21 @@ export default function ChatArea() {
     );
 
     return (
-      <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0">
-        <div className="h-12 border-b border-zinc-700/80 flex items-center px-4 shrink-0 md:hidden">
+      <div className="flex-1 bg-zinc-800 flex flex-col min-w-0 min-h-0 relative">
+        <div className="h-12 border-b border-zinc-700/80 flex items-center justify-between px-4 shrink-0 md:hidden">
           <button
             onClick={() => setIsMobileNavOpen(true)}
-            className="p-1.5 -ml-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors flex items-center gap-2"
+            className="p-1.5 -ml-2 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700/50 rounded-md transition-colors flex items-center gap-2 min-w-0"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5 shrink-0" />
             <span className="text-sm font-medium text-zinc-200 truncate">
               {server?.name || t('channelList.channels', 'Salons')}
             </span>
           </button>
+          <StreamChatHideButton />
+        </div>
+        <div className="hidden md:block absolute top-2.5 right-4 z-10">
+          <StreamChatHideButton />
         </div>
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="max-w-md w-full text-center flex flex-col items-center">
@@ -1829,6 +1834,8 @@ export default function ChatArea() {
                   <Users className="w-5 h-5" />
                 </button>
               </Tooltip>
+
+              <StreamChatHideButton />
             </div>
           </div>
 
