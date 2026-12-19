@@ -263,7 +263,21 @@
       "directoryResetDone": "Dossier des clips réinitialisé par défaut.",
       "directoryError": "Impossible de sélectionner ce dossier.",
       "audioShortcutTitle": "Raccourci clip audio (2 min)",
-      "audioShortcutDesc": "Optionnel : sauvegarde instantanément les 2 dernières minutes même en jeu."
+      "audioShortcutDesc": "Optionnel : sauvegarde instantanément les 2 dernières minutes même en jeu.",
+      "videoBufferTitle": "Activer le buffer vidéo de stream",
+      "videoBufferDesc": "Garde en mémoire les dernières secondes du stream regardé pour clipper les moments forts en vidéo. Désactivable pour préserver CPU/GPU.",
+      "videoDurationTitle": "Durée du buffer vidéo",
+      "videoDurationDesc": "30 s recommandé pour rester sous la limite de 20 Mo du chat.",
+      "videoDurationWarning": "2 min consomment davantage de RAM et dépassent souvent les 20 Mo du chat (conservation locale ou découpe nécessaire).",
+      "videoQualityTitle": "Qualité d'enregistrement vidéo",
+      "videoQualityDesc": "720p / 30 fps est optimisé pour un partage direct dans le chat (≤ 20 Mo).",
+      "videoQuality720p": "720p / 30 fps (chat ≤ 20 Mo)",
+      "videoQualityNative": "Qualité native (local)",
+      "videoIncludeVoiceTitle": "Inclure les voix du salon vocal",
+      "videoIncludeVoiceDesc": "Mixe le son du stream avec les réactions vocales du salon (en respectant les exclusions de voix).",
+      "videoShortcutTitle": "Raccourci clip vidéo",
+      "videoShortcutDesc": "Optionnel : sauvegarde instantanément le stream en mémoire même en jeu.",
+      "folderFallback": "Le dossier configuré est inaccessible. Le dossier par défaut a été utilisé."
     },
     "appearanceSettings": {
       "activeTheme": "THÈME",
@@ -1294,6 +1308,18 @@
     "trimEnd": "Fin",
     "selectedRange": "Sélection",
     "saveTrim": "Enregistrer la découpe",
-    "trimSavedLocal": "Clip découpé enregistré localement."
+    "trimSavedLocal": "Clip découpé enregistré localement.",
+    "clipButtonShort": "Clipper",
+    "clipVideoTooltip": "Clipper les dernières {{duration}}",
+    "videoBufferDisabledTooltip": "Activez le buffer vidéo dans Paramètres → Clips",
+    "videoBufferDisabledNotice": "Activez le buffer vidéo de stream dans Paramètres → Clips pour créer un clip vidéo rétroactif.",
+    "videoNoActiveStream": "Aucun stream actif n’est en cours de mise en mémoire tampon.",
+    "videoTooShort": "Pas encore assez de vidéo en mémoire pour créer un clip.",
+    "videoSavedTitle": "Clip vidéo sauvegardé",
+    "videoTooLargeNotice": "Clip sauvegardé en local ({{size}} — limite chat 20 Mo).",
+    "shortenClip": "Raccourcir",
+    "videoTrimModalTitle": "Aperçu et découpe vidéo",
+    "videoPreviewModalTitle": "Aperçu vidéo",
+    "trimBelowLimitHint": "Raccourcissez la sélection pour passer sous 20 Mo et publier dans le chat."
   }
 }

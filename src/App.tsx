@@ -32,6 +32,7 @@ import { Routes, Route } from 'react-router-dom';
 import DownloadPage from './pages/DownloadPage';
 import { getAudioUrl } from './lib/audioCache';
 import { voiceClipEngine } from './lib/audio/voiceClipEngine';
+import { videoClipEngine } from './lib/video/videoClipEngine';
 import { useTranslation } from 'react-i18next';
 import BrowserDownloadBanner from './components/BrowserDownloadBanner';
 import ElectronVoiceOverlaySync from './components/ElectronVoiceOverlaySync';
@@ -420,6 +421,10 @@ export default function App() {
       void voiceClipEngine.captureAudioClip();
     };
 
+    const handleClipVideo = () => {
+      void videoClipEngine.captureVideoClip();
+    };
+
     const checkShortcut = (
       e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean },
       shortcut: string
@@ -458,6 +463,7 @@ export default function App() {
     let cleanupGlobalInput: (() => void) | undefined;
     let cleanupUiohookStatus: (() => void) | undefined;
     let cleanupClipAudioGlobal: (() => void) | undefined;
+    let cleanupClipVideoGlobal: (() => void) | undefined;
     let isUiohookActive = false;
 
     const electronApi = (window as any).electron;
@@ -483,6 +489,8 @@ export default function App() {
             handlePTTDown();
           } else if (keybinds.clipAudio && checkShortcut(payload, keybinds.clipAudio)) {
             handleClipAudio();
+          } else if (keybinds.clipVideo && checkShortcut(payload, keybinds.clipVideo)) {
+            handleClipVideo();
           }
         } else if (payload.type === 'keyup') {
           const { keybinds, isPTTActive } = useAppStore.getState();
@@ -508,6 +516,8 @@ export default function App() {
             }
           } else if (kb.clipAudio && checkShortcut(fakeEvt, kb.clipAudio)) {
             handleClipAudio();
+          } else if (kb.clipVideo && checkShortcut(fakeEvt, kb.clipVideo)) {
+            handleClipVideo();
           }
         } else if (payload.type === 'mouseup') {
           const { keybinds: kb, isPTTActive } = useAppStore.getState();
@@ -524,12 +534,14 @@ export default function App() {
       electronApi.onToggleDeafen?.(handleToggleDeafen);
       electronApi.onDisconnectVoice?.(handleDisconnectVoice);
       cleanupClipAudioGlobal = electronApi.onClipAudioGlobal?.(handleClipAudio);
+      cleanupClipVideoGlobal = electronApi.onClipVideoGlobal?.(handleClipVideo);
       electronApi.updateShortcuts?.(useAppStore.getState().keybinds);
     } else if (electronApi) {
       electronApi.onToggleMute?.(handleToggleMute);
       electronApi.onToggleDeafen?.(handleToggleDeafen);
       electronApi.onDisconnectVoice?.(handleDisconnectVoice);
       cleanupClipAudioGlobal = electronApi.onClipAudioGlobal?.(handleClipAudio);
+      cleanupClipVideoGlobal = electronApi.onClipVideoGlobal?.(handleClipVideo);
       electronApi.updateShortcuts?.(useAppStore.getState().keybinds);
     }
 
@@ -555,6 +567,10 @@ export default function App() {
         if (inInput && isPrintable) return;
         e.preventDefault();
         handleClipAudio();
+      } else if (keybinds.clipVideo && checkShortcut(e, keybinds.clipVideo)) {
+        if (inInput && isPrintable) return;
+        e.preventDefault();
+        handleClipVideo();
       }
     };
 
@@ -593,6 +609,9 @@ export default function App() {
       } else if (keybinds.clipAudio && checkShortcut({ key: buttonName }, keybinds.clipAudio)) {
         e.preventDefault();
         handleClipAudio();
+      } else if (keybinds.clipVideo && checkShortcut({ key: buttonName }, keybinds.clipVideo)) {
+        e.preventDefault();
+        handleClipVideo();
       }
     };
 
@@ -629,6 +648,7 @@ export default function App() {
       cleanupGlobalInput?.();
       cleanupUiohookStatus?.();
       cleanupClipAudioGlobal?.();
+      cleanupClipVideoGlobal?.();
 
       if (electronApi) {
         electronApi.removeToggleMute?.(handleToggleMute);

@@ -276,6 +276,7 @@ class VoiceClipEngine {
   private isStartingSession = false;
   private isStoppingSession = false;
   private isCapturingClip = false;
+  private externalMixConsumer = false;
 
   private getSampleRate(): number {
     return this.audioContext?.sampleRate || 48000;
@@ -284,7 +285,26 @@ class VoiceClipEngine {
   private isAudioGraphNeeded(): boolean {
     if (!isElectronEnv()) return false;
     if (!this.context.channelId || !this.context.serverId || !this.context.clipsAllowed) return false;
-    return this.context.bufferEnabled || this.isSessionActive();
+    return this.context.bufferEnabled || this.isSessionActive() || this.externalMixConsumer;
+  }
+
+  public async ensureVoiceMixStream(): Promise<MediaStream | null> {
+    if (!isElectronEnv()) return null;
+    if (!this.context.channelId || !this.context.serverId || !this.context.clipsAllowed) return null;
+    this.externalMixConsumer = true;
+    const ready = await this.ensureGraphInitialized();
+    if (!ready || !this.mixDestination) return null;
+    this.applyLocalStream();
+    this.applyRemoteTracks();
+    return this.mixDestination.stream;
+  }
+
+  public setExternalMixConsumer(active: boolean): void {
+    if (this.externalMixConsumer === active) return;
+    this.externalMixConsumer = active;
+    if (!active && !this.isAudioGraphNeeded() && this.audioContext) {
+      this.teardownGraph();
+    }
   }
 
   public isSessionActive(): boolean {

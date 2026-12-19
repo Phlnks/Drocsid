@@ -45,6 +45,10 @@ interface VoiceSettings {
   inputMode?: 'voice_activity' | 'push_to_talk';
   audioClipBufferEnabled?: boolean;
   clipsOptOut?: boolean;
+  videoClipBufferEnabled?: boolean;
+  videoClipDurationSec?: 30 | 60 | 120;
+  videoClipQuality?: '720p30' | 'native';
+  videoClipIncludeVoice?: boolean;
 }
 
 export interface ActiveVoiceRecording {
@@ -55,7 +59,7 @@ export interface ActiveVoiceRecording {
 
 export interface PendingClip {
   id: string;
-  kind: 'audio-clip' | 'session-recording';
+  kind: 'audio-clip' | 'session-recording' | 'video-clip';
   fileName: string;
   filePath: string;
   directory: string;
@@ -67,6 +71,11 @@ export interface PendingClip {
   createdAt: number;
   pcmSnapshot?: Int16Array;
   pcmSampleRate?: number;
+  videoTrimData?: {
+    initSegment: Uint8Array;
+    clusters: Array<{ bytes: Uint8Array; timestampMs: number; hasKeyframe: boolean }>;
+    durationSec: number;
+  };
 }
 
 export function resolveClipsEnabled(
@@ -456,6 +465,10 @@ interface AppState {
   setIsSessionRecordingLocal: (recording: boolean) => void;
   audioClipBufferReady: boolean;
   setAudioClipBufferReady: (ready: boolean) => void;
+  videoClipBufferActive: boolean;
+  setVideoClipBufferActive: (active: boolean) => void;
+  activeClipStreamId: string | null;
+  setActiveClipStreamId: (uid: string | null) => void;
   setGlobalProfile: (profile: any) => void;
   setGlobalProfiles: (profiles: any[]) => void;
   removeGlobalProfile: (userId: string) => void;
@@ -529,7 +542,7 @@ export const useAppStore = create<AppState>((set) => ({
   voiceNetworkStats: DEFAULT_VOICE_NETWORK_STATS,
   isPTTActive: false,
   setIsPTTActive: (active) => set({ isPTTActive: active }),
-  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micGain: 100, inputMode: 'voice_activity', audioClipBufferEnabled: true, clipsOptOut: false }),
+  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micGain: 100, inputMode: 'voice_activity', audioClipBufferEnabled: true, clipsOptOut: false, videoClipBufferEnabled: false, videoClipDurationSec: 30, videoClipQuality: '720p30', videoClipIncludeVoice: true }),
   notificationSettings: safeParse('drocsid-notification-settings', { desktop: true, sounds: true, everyone: true, notifyChatMessages: true, notifyDms: true, notifyMentions: true }),
   mutedServers: safeParse('drocsid-muted-servers', []),
   mutedDms: safeParse('drocsid-muted-dms', []),
@@ -582,6 +595,8 @@ export const useAppStore = create<AppState>((set) => ({
   pendingClip: null,
   isSessionRecordingLocal: false,
   audioClipBufferReady: false,
+  videoClipBufferActive: false,
+  activeClipStreamId: null,
   livekitParticipantIdentities: new Set(),
   speakingUsers: {},
   globalProfiles: {},
@@ -975,6 +990,12 @@ export const useAppStore = create<AppState>((set) => ({
   setIsSessionRecordingLocal: (recording) => set({ isSessionRecordingLocal: recording }),
   setAudioClipBufferReady: (ready) => set((state) => (
     state.audioClipBufferReady === ready ? state : { audioClipBufferReady: ready }
+  )),
+  setVideoClipBufferActive: (active) => set((state) => (
+    state.videoClipBufferActive === active ? state : { videoClipBufferActive: active }
+  )),
+  setActiveClipStreamId: (uid) => set((state) => (
+    state.activeClipStreamId === uid ? state : { activeClipStreamId: uid }
   )),
   setGlobalProfile: (profile: any) => set((state) => ({
     globalProfiles: { ...state.globalProfiles, [profile.id]: profile }

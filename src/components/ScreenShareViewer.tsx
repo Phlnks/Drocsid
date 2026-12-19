@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, ExternalLink, Maximize2, GripHorizontal } from 'lucide-react';
-import { useAppStore } from '../store/appStore';
+import { X, ExternalLink, Maximize2, GripHorizontal, Scissors } from 'lucide-react';
+import { useAppStore, resolveClipsEnabled } from '../store/appStore';
 import { useAuthStore } from '../store/authStore';
 import VideoPlayer from './VideoPlayer';
 import type { RemoteAudioTrack } from 'livekit-client';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../lib/useEscapeKey';
+import { videoClipEngine } from '../lib/video/videoClipEngine';
 
 const PIP_RECT_STORAGE_KEY = 'drocsid-pip-rect';
 const HEADER_HEIGHT = 36;
@@ -142,6 +143,10 @@ function FloatingStreamCard({
   onFocus,
   onPopOut,
   onClose,
+  onClip,
+  canClip,
+  clipDisabled,
+  clipTooltip,
   popOutLabel,
   closeLabel,
 }: {
@@ -158,6 +163,10 @@ function FloatingStreamCard({
   onFocus: () => void;
   onPopOut: () => void;
   onClose: () => void;
+  onClip?: () => void;
+  canClip?: boolean;
+  clipDisabled?: boolean;
+  clipTooltip?: string;
   popOutLabel: string;
   closeLabel: string;
 }) {
@@ -345,6 +354,25 @@ function FloatingStreamCard({
           className="flex items-center gap-1.5 shrink-0"
           onClick={(e) => e.stopPropagation()}
         >
+          {canClip && onClip && (
+            <button
+              type="button"
+              disabled={clipDisabled}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClip();
+              }}
+              className={`p-1 rounded transition-colors ${
+                clipDisabled
+                  ? 'text-zinc-500 opacity-50 cursor-not-allowed'
+                  : 'text-indigo-300 hover:text-white hover:bg-indigo-500/30'
+              }`}
+              title={clipTooltip}
+            >
+              <Scissors className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={(e) => {
@@ -450,6 +478,11 @@ export default function ScreenShareViewer() {
     isStreamVolumeMuted,
     voiceSettings,
     connectedVoiceChannelId,
+    connectedVoiceServerId,
+    serverDataCache,
+    serverChannels,
+    videoClipBufferActive,
+    activeClipStreamId,
     setStreamVolume,
     setIsStreamVolumeMuted,
     setViewingScreenShares,
@@ -457,15 +490,125 @@ export default function ScreenShareViewer() {
     setIsRightSidebarOpen,
   } = useAppStore();
 
+  const isElectron =
+    typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron');
+
   const [poppedOutStreams, setPoppedOutStreams] = useState<Set<string>>(new Set());
+
+  // Resolve server/channel clip permission for the currently connected voice channel
+  let resolvedServerId: string | null = null;
+  let resolvedServer: any = null;
+  let resolvedChannel: any = null;
+  if (connectedVoiceChannelId) {
+    for (const [sid, entry] of Object.entries(serverDataCache) as [string, any][]) {
+      const found = entry?.channels?.find((c: any) => c.id === connectedVoiceChannelId);
+      if (found) {
+        resolvedChannel = found;
+        resolvedServerId = found.server_id || sid;
+        resolvedServer = entry?.server || null;
+        break;
+      }
+    }
+    if (!resolvedChannel) {
+      for (const [sid, chs] of Object.entries(serverChannels) as [string, any[]][]) {
+        const found = (chs || []).find((c: any) => c.id === connectedVoiceChannelId);
+        if (found) {
+          resolvedChannel = found;
+          resolvedServerId = found.server_id || sid;
+          resolvedServer = (serverDataCache as any)[resolvedServerId]?.server || null;
+          break;
+        }
+      }
+    }
+    if (!resolvedServerId && connectedVoiceServerId) {
+      resolvedServerId = connectedVoiceServerId;
+      resolvedServer = (serverDataCache as any)[connectedVoiceServerId]?.server || null;
+    }
+  }
+  const clipsAllowed = Boolean(
+    isElectron &&
+    connectedVoiceChannelId &&
+    resolvedServerId &&
+    resolveClipsEnabled(resolvedServer, resolvedChannel)
+  );
+  const videoBufferEnabled = Boolean(voiceSettings.videoClipBufferEnabled);
+  const videoDurationSec = (voiceSettings.videoClipDurationSec || 30) as 30 | 60 | 120;
+  const videoQuality = (voiceSettings.videoClipQuality || '720p30') as '720p30' | 'native';
+  const videoIncludeVoice = voiceSettings.videoClipIncludeVoice !== false;
+
+  // Determine primary stream to buffer (focused stream has priority, else first viewed stream)
+  const getStreamByUid = (uid: string | null): MediaStream | null => {
+    if (!uid) return null;
+    if (uid === currentUser?.id) return localScreenShareStream;
+    return remoteScreenShares[uid] || null;
+  };
+
+  let primaryClipUid: string | null = null;
+  let primaryClipStream: MediaStream | null = null;
+  if (activeStreamFocus && getStreamByUid(activeStreamFocus)) {
+    primaryClipUid = activeStreamFocus;
+    primaryClipStream = getStreamByUid(activeStreamFocus);
+  } else {
+    for (const uid of Array.from(viewingScreenShares as Set<string>)) {
+      const s = getStreamByUid(uid);
+      if (s) {
+        primaryClipUid = uid;
+        primaryClipStream = s;
+        break;
+      }
+    }
+  }
+  const primaryClipRemoteAudio =
+    primaryClipUid && primaryClipUid !== currentUser?.id
+      ? (remoteScreenShareAudioTracks[primaryClipUid] as RemoteAudioTrack | undefined) || null
+      : null;
+
+  useEffect(() => {
+    if (!isElectron) return;
+    videoClipEngine.updateContext({
+      streamUid: primaryClipUid,
+      stream: primaryClipStream,
+      remoteAudioTrack: primaryClipRemoteAudio,
+      channelId: connectedVoiceChannelId,
+      serverId: resolvedServerId,
+      clipsAllowed,
+      bufferEnabled: videoBufferEnabled,
+      durationSec: videoDurationSec,
+      quality: videoQuality,
+      includeVoice: videoIncludeVoice,
+    });
+  }, [
+    isElectron,
+    primaryClipUid,
+    primaryClipStream,
+    primaryClipRemoteAudio,
+    connectedVoiceChannelId,
+    resolvedServerId,
+    clipsAllowed,
+    videoBufferEnabled,
+    videoDurationSec,
+    videoQuality,
+    videoIncludeVoice,
+  ]);
 
   useEffect(() => {
     if (!connectedVoiceChannelId) {
       setViewingScreenShares(new Set());
       setActiveStreamFocus(null);
       setPoppedOutStreams(new Set());
+      if (isElectron) {
+        videoClipEngine.destroy();
+      }
     }
-  }, [connectedVoiceChannelId, setViewingScreenShares, setActiveStreamFocus]);
+  }, [connectedVoiceChannelId, setViewingScreenShares, setActiveStreamFocus, isElectron]);
+
+  useEffect(() => {
+    return () => {
+      if (isElectron) {
+        videoClipEngine.destroy();
+      }
+    };
+  }, [isElectron]);
 
   const handlePopOut = async (uid: string, stream: MediaStream) => {
     if (!connectedVoiceChannelId) return;
@@ -592,6 +735,19 @@ export default function ScreenShareViewer() {
               setIsRightSidebarOpen(false);
             }}
             onPopOut={() => handlePopOut(uid, stream)}
+            canClip={clipsAllowed && (!videoBufferEnabled || uid === primaryClipUid || activeClipStreamId === uid)}
+            clipDisabled={!videoBufferEnabled || !videoClipBufferActive}
+            clipTooltip={
+              !videoBufferEnabled
+                ? t('clips.videoBufferDisabledTooltip', 'Activez le buffer vidéo dans Paramètres → Clips')
+                : t('clips.clipVideoTooltip', {
+                    duration: videoDurationSec === 120 ? '2 min' : `${videoDurationSec} s`,
+                    defaultValue: 'Clipper les dernières {{duration}}',
+                  })
+            }
+            onClip={() => {
+              void videoClipEngine.captureVideoClip();
+            }}
             onClose={() => {
               setViewingScreenShares(prev => {
                 const next = new Set(prev);

@@ -263,7 +263,21 @@
       "directoryResetDone": "Clips folder reset to default.",
       "directoryError": "Unable to select this folder.",
       "audioShortcutTitle": "Audio clip shortcut (2 min)",
-      "audioShortcutDesc": "Optional: instantly saves the last 2 minutes even while in-game."
+      "audioShortcutDesc": "Optional: instantly saves the last 2 minutes even while in-game.",
+      "videoBufferTitle": "Enable stream video buffer",
+      "videoBufferDesc": "Keeps the last seconds of the watched stream in memory so you can clip highlights as video. Disable to save CPU/GPU.",
+      "videoDurationTitle": "Video buffer duration",
+      "videoDurationDesc": "30 s recommended to stay under the 20 MB chat upload limit.",
+      "videoDurationWarning": "2 min uses more RAM and often exceeds the 20 MB chat limit (local save or trimming required).",
+      "videoQualityTitle": "Video recording quality",
+      "videoQualityDesc": "720p / 30 fps is optimized for direct chat sharing (≤ 20 MB).",
+      "videoQuality720p": "720p / 30 fps (chat ≤ 20 MB)",
+      "videoQualityNative": "Native quality (local)",
+      "videoIncludeVoiceTitle": "Include voice channel audio",
+      "videoIncludeVoiceDesc": "Mixes stream audio with voice reactions from the channel (respecting voice opt-outs).",
+      "videoShortcutTitle": "Video clip shortcut",
+      "videoShortcutDesc": "Optional: instantly saves the buffered stream even while in-game.",
+      "folderFallback": "Configured folder is inaccessible. The default folder was used."
     },
     "appearanceSettings": {
       "activeTheme": "THEME",
@@ -1294,6 +1308,18 @@
     "trimEnd": "End",
     "selectedRange": "Selection",
     "saveTrim": "Save trim",
-    "trimSavedLocal": "Trimmed clip saved locally."
+    "trimSavedLocal": "Trimmed clip saved locally.",
+    "clipButtonShort": "Clip",
+    "clipVideoTooltip": "Clip the last {{duration}}",
+    "videoBufferDisabledTooltip": "Enable the video buffer in Settings → Clips",
+    "videoBufferDisabledNotice": "Enable the stream video buffer in Settings → Clips to create a retroactive video clip.",
+    "videoNoActiveStream": "No active stream is currently being buffered.",
+    "videoTooShort": "Not enough video buffered yet to create a clip.",
+    "videoSavedTitle": "Video clip saved",
+    "videoTooLargeNotice": "Clip saved locally ({{size}} — 20 MB chat limit).",
+    "shortenClip": "Trim clip",
+    "videoTrimModalTitle": "Video preview and trim",
+    "videoPreviewModalTitle": "Video preview",
+    "trimBelowLimitHint": "Shorten the selection to drop below 20 MB and publish to chat."
   }
 }

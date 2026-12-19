@@ -11,6 +11,7 @@ import {
   Hash,
   Play,
   Pause,
+  Film,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -23,6 +24,7 @@ import {
   formatClipDuration,
   MAX_CHAT_CLIP_BYTES,
 } from '../../lib/audio/voiceClipEngine';
+import { buildPlayableWebm } from '../../lib/video/webmRingBuffer';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { supabase } from '../../supabase';
 
@@ -65,6 +67,7 @@ export default function ClipReadyToast() {
   const [trimEnd, setTrimEnd] = useState(0);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const cachedTextChannels = useMemo<TextChannelOption[]>(() => {
@@ -124,7 +127,7 @@ export default function ClipReadyToast() {
     }
   }, [pendingClip?.id]);
 
-  // Manage object URL for audio preview
+  // Manage object URL for audio/video preview
   useEffect(() => {
     if (!pendingClip?.blob) {
       setPreviewUrl(null);
@@ -155,15 +158,18 @@ export default function ClipReadyToast() {
     return () => window.clearInterval(timer);
   }, [pendingClip?.id, isPaused, isTrimmerOpen, isPublishing]);
 
-  // Sync audio playback bounds during trim preview
+  const isVideo = pendingClip?.kind === 'video-clip';
+  const isSession = pendingClip?.kind === 'session-recording';
+
+  // Sync media playback bounds during trim preview
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !isTrimmerOpen) return;
+    const media = isVideo ? videoRef.current : audioRef.current;
+    if (!media || !isTrimmerOpen) return;
 
     const handleTimeUpdate = () => {
-      if (trimEnd > 0 && audio.currentTime >= trimEnd) {
-        audio.pause();
-        audio.currentTime = trimStart;
+      if (trimEnd > 0 && media.currentTime >= trimEnd) {
+        media.pause();
+        media.currentTime = trimStart;
         setIsPlayingPreview(false);
       }
     };
@@ -171,32 +177,77 @@ export default function ClipReadyToast() {
     const handlePause = () => setIsPlayingPreview(false);
     const handlePlay = () => setIsPlayingPreview(true);
 
-    audio.addEventListener('timeupdate', handleTimeUpdate);
-    audio.addEventListener('ended', handleEnded);
-    audio.addEventListener('pause', handlePause);
-    audio.addEventListener('play', handlePlay);
+    media.addEventListener('timeupdate', handleTimeUpdate);
+    media.addEventListener('ended', handleEnded);
+    media.addEventListener('pause', handlePause);
+    media.addEventListener('play', handlePlay);
     return () => {
-      audio.removeEventListener('timeupdate', handleTimeUpdate);
-      audio.removeEventListener('ended', handleEnded);
-      audio.removeEventListener('pause', handlePause);
-      audio.removeEventListener('play', handlePlay);
+      media.removeEventListener('timeupdate', handleTimeUpdate);
+      media.removeEventListener('ended', handleEnded);
+      media.removeEventListener('pause', handlePause);
+      media.removeEventListener('play', handlePlay);
     };
-  }, [isTrimmerOpen, trimStart, trimEnd, previewUrl]);
+  }, [isTrimmerOpen, isVideo, trimStart, trimEnd, previewUrl]);
 
   useEscapeKey(isTrimmerOpen, () => setIsTrimmerOpen(false), 60);
 
+  // Instant size estimate for video cluster trimming (linear interpolation across clusters)
+  const estimatedVideoTrimBytes = useMemo(() => {
+    if (!pendingClip?.videoTrimData) return pendingClip?.sizeBytes || 0;
+    const { clusters, initSegment } = pendingClip.videoTrimData;
+    if (clusters.length === 0) return pendingClip.sizeBytes;
+    const firstTs = clusters[0].timestampMs;
+    const targetStartMs = firstTs + Math.max(0, trimStart * 1000);
+    const targetEndMs = firstTs + Math.max(0, trimEnd * 1000);
+    let startIdx = -1;
+    for (let i = 0; i < clusters.length; i++) {
+      if (clusters[i].hasKeyframe && clusters[i].timestampMs <= targetStartMs) {
+        startIdx = i;
+      }
+      if (clusters[i].timestampMs > targetStartMs && startIdx >= 0) break;
+    }
+    if (startIdx < 0) startIdx = 0;
+    let endIdx = clusters.length - 1;
+    for (let i = startIdx; i < clusters.length; i++) {
+      if (clusters[i].timestampMs >= targetEndMs) {
+        endIdx = i;
+        break;
+      }
+    }
+    let total = initSegment.byteLength + 16;
+    for (let i = startIdx; i <= endIdx; i++) {
+      total += clusters[i].bytes.byteLength + 12;
+    }
+    return total;
+  }, [pendingClip?.videoTrimData, pendingClip?.sizeBytes, trimStart, trimEnd]);
+
   if (!pendingClip) return null;
 
-  const canTrim = Boolean(
-    pendingClip.pcmSnapshot && pendingClip.pcmSampleRate && pendingClip.durationSec > 1
+  const canTrimAudio = Boolean(
+    !isVideo && pendingClip.pcmSnapshot && pendingClip.pcmSampleRate && pendingClip.durationSec > 1
   );
+  const canTrimVideo = Boolean(
+    isVideo &&
+    pendingClip.videoTrimData &&
+    pendingClip.videoTrimData.clusters.length > 1 &&
+    pendingClip.durationSec > 2
+  );
+  const canTrim = canTrimAudio || canTrimVideo;
+
   const trimmedDurationSec = canTrim
-    ? Math.max(0.1, trimEnd - trimStart)
+    ? Math.max(0.5, trimEnd - trimStart)
     : pendingClip.durationSec;
   const isTrimModified = canTrim && (trimStart > 0.05 || trimEnd < pendingClip.durationSec - 0.05);
-  const estimatedSizeBytes = isTrimModified && pendingClip.pcmSampleRate
-    ? Math.round(trimmedDurationSec * pendingClip.pcmSampleRate * 2) + 44
+
+  const estimatedSizeBytes = isTrimModified
+    ? isVideo
+      ? estimatedVideoTrimBytes
+      : pendingClip.pcmSampleRate
+        ? Math.round(trimmedDurationSec * pendingClip.pcmSampleRate * 2) + 44
+        : pendingClip.sizeBytes
     : pendingClip.sizeBytes;
+
+  const isOriginalTooLarge = pendingClip.sizeBytes > MAX_CHAT_CLIP_BYTES;
   const isTooLargeForChat = estimatedSizeBytes > MAX_CHAT_CLIP_BYTES;
   const canPublish = Boolean(
     user && selectedChannelId && pendingClip.blob && !isTooLargeForChat && !isPublishing
@@ -224,7 +275,40 @@ export default function ClipReadyToast() {
   } | null> => {
     if (!pendingClip) return null;
 
-    if (isTrimModified && pendingClip.pcmSnapshot && pendingClip.pcmSampleRate) {
+    if (isTrimModified && isVideo && pendingClip.videoTrimData) {
+      const built = buildPlayableWebm(
+        pendingClip.videoTrimData.initSegment,
+        pendingClip.videoTrimData.clusters,
+        trimStart,
+        trimEnd
+      );
+      if (!built) return null;
+      const baseName = pendingClip.fileName.replace(/\.webm$/i, '');
+      const trimmedName = `${baseName}-trim.webm`;
+      let finalPath = pendingClip.filePath;
+
+      if (saveTrimmedLocally && window.electron?.saveClipFile) {
+        const saved = await window.electron.saveClipFile({
+          fileName: trimmedName,
+          buffer: built.bytes,
+        });
+        if (saved?.ok && saved.filePath) {
+          finalPath = saved.filePath;
+        }
+      }
+
+      const file = new File([built.blob], trimmedName, { type: 'video/webm' });
+      return {
+        file,
+        durationSec: built.durationSec,
+        sizeBytes: built.blob.size,
+        filePath: finalPath,
+        fileName: trimmedName,
+        blob: built.blob,
+      };
+    }
+
+    if (isTrimModified && !isVideo && pendingClip.pcmSnapshot && pendingClip.pcmSampleRate) {
       const { wavBytes, blob, durationSec } = encodePcmRangeToWav(
         pendingClip.pcmSnapshot,
         pendingClip.pcmSampleRate,
@@ -257,8 +341,9 @@ export default function ClipReadyToast() {
     }
 
     if (!pendingClip.blob) return null;
+    const defaultMime = isVideo ? 'video/webm' : 'audio/wav';
     const file = new File([pendingClip.blob], pendingClip.fileName, {
-      type: pendingClip.blob.type || 'audio/wav',
+      type: pendingClip.blob.type || defaultMime,
     });
     return {
       file,
@@ -271,7 +356,7 @@ export default function ClipReadyToast() {
   };
 
   const handleSaveTrimLocal = async () => {
-    if (!isTrimModified || !pendingClip.pcmSnapshot || !pendingClip.pcmSampleRate) return;
+    if (!isTrimModified) return;
     setIsSavingTrim(true);
     try {
       const result = await buildActiveFile(true);
@@ -285,6 +370,7 @@ export default function ClipReadyToast() {
           durationSec: result.durationSec,
           pcmSnapshot: undefined,
           pcmSampleRate: undefined,
+          videoTrimData: undefined,
         });
         addNotification(
           t('clips.trimSavedLocal', 'Clip découpé enregistré localement.'),
@@ -335,7 +421,7 @@ export default function ClipReadyToast() {
         users: cachedMembers,
         textToSend: '',
         files: [active.file],
-        forcedType: 'audio',
+        forcedType: isVideo ? 'video' : 'audio',
         t,
       });
 
@@ -360,20 +446,19 @@ export default function ClipReadyToast() {
   };
 
   const togglePreviewPlay = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const media = isVideo ? videoRef.current : audioRef.current;
+    if (!media) return;
     if (isPlayingPreview) {
-      audio.pause();
+      media.pause();
     } else {
-      if (audio.currentTime < trimStart || audio.currentTime >= trimEnd - 0.05) {
-        audio.currentTime = trimStart;
+      if (media.currentTime < trimStart || media.currentTime >= trimEnd - 0.05) {
+        media.currentTime = trimStart;
       }
-      audio.play().catch(() => {});
+      media.play().catch(() => {});
     }
   };
 
   const progressPct = Math.max(0, Math.min(100, (secondsLeft / COUNTDOWN_SECONDS) * 100));
-  const isSession = pendingClip.kind === 'session-recording';
 
   return (
     <>
@@ -389,7 +474,7 @@ export default function ClipReadyToast() {
             onMouseLeave={() => setIsPaused(false)}
             onFocusCapture={() => setIsPaused(true)}
             onBlurCapture={() => setIsPaused(false)}
-            className="fixed bottom-4 right-4 z-[9990] w-[340px] max-w-[calc(100vw-2rem)] rounded-xl bg-zinc-900 border border-zinc-700/80 shadow-2xl overflow-hidden text-zinc-100"
+            className="fixed bottom-4 right-4 z-[9990] w-[350px] max-w-[calc(100vw-2rem)] rounded-xl bg-zinc-900 border border-zinc-700/80 shadow-2xl overflow-hidden text-zinc-100"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2">
@@ -399,16 +484,26 @@ export default function ClipReadyToast() {
                     'w-8 h-8 rounded-lg flex items-center justify-center shrink-0',
                     isSession
                       ? 'bg-red-500/15 text-red-400 border border-red-500/25'
-                      : 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/25'
+                      : isVideo
+                        ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/25'
+                        : 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/25'
                   )}
                 >
-                  {isSession ? <Radio className="w-4 h-4" /> : <Scissors className="w-4 h-4" />}
+                  {isSession ? (
+                    <Radio className="w-4 h-4" />
+                  ) : isVideo ? (
+                    <Film className="w-4 h-4" />
+                  ) : (
+                    <Scissors className="w-4 h-4" />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="text-sm font-semibold leading-tight truncate">
                     {isSession
                       ? t('clips.sessionSavedTitle', 'Session enregistrée')
-                      : t('clips.clipSavedTitle', 'Clip audio sauvegardé')}
+                      : isVideo
+                        ? t('clips.videoSavedTitle', 'Clip vidéo sauvegardé')
+                        : t('clips.clipSavedTitle', 'Clip audio sauvegardé')}
                   </div>
                   <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 mt-0.5 tabular-nums">
                     <span>{formatClipDuration(pendingClip.durationSec)}</span>
@@ -431,12 +526,17 @@ export default function ClipReadyToast() {
               </button>
             </div>
 
-            {/* Destination channel selector */}
+            {/* Destination channel selector OR > 20 MB warning */}
             <div className="px-3.5 pb-2.5 space-y-2">
-              {isTooLargeForChat ? (
+              {isOriginalTooLarge ? (
                 <div className="flex items-start gap-2 rounded-lg bg-amber-500/10 border border-amber-500/25 px-2.5 py-2 text-[11px] text-amber-200">
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <span>{t('clips.tooLargeForChat', 'Ce fichier dépasse 20 Mo et reste enregistré en local.')}</span>
+                  <span>
+                    {t('clips.videoTooLargeNotice', {
+                      size: formatClipBytes(pendingClip.sizeBytes),
+                      defaultValue: 'Clip sauvegardé en local ({{size}} — limite chat 20 Mo).',
+                    })}
+                  </span>
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -469,25 +569,38 @@ export default function ClipReadyToast() {
                   <button
                     type="button"
                     onClick={() => setIsTrimmerOpen(true)}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition-colors flex items-center justify-center gap-1.5"
+                    className={clsx(
+                      'flex-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5',
+                      isOriginalTooLarge && canTrim
+                        ? 'bg-indigo-600 hover:bg-indigo-500 text-white font-semibold'
+                        : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                    )}
                   >
                     <Scissors className="w-3.5 h-3.5" />
-                    {canTrim
-                      ? t('clips.previewTrim', 'Aperçu / Couper')
-                      : t('clips.preview', 'Aperçu')}
+                    {isOriginalTooLarge && canTrim
+                      ? t('clips.shortenClip', 'Raccourcir')
+                      : canTrim
+                        ? t('clips.previewTrim', 'Aperçu / Couper')
+                        : t('clips.preview', 'Aperçu')}
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={handleOpenFolder}
-                  className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-zinc-100 transition-colors shrink-0"
-                  title={t('settings.clips.openFolder', 'Ouvrir')}
+                  className={clsx(
+                    'rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-zinc-100 transition-colors flex items-center justify-center gap-1.5',
+                    isOriginalTooLarge ? 'flex-1 px-2.5 py-1.5 text-xs font-medium' : 'p-1.5 shrink-0'
+                  )}
+                  title={t('settings.clips.openDirectory', 'Ouvrir le dossier')}
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
+                  {isOriginalTooLarge && (
+                    <span>{t('settings.clips.openDirectory', 'Ouvrir le dossier')}</span>
+                  )}
                 </button>
 
-                {!isTooLargeForChat && (
+                {!isOriginalTooLarge && (
                   <button
                     type="button"
                     onClick={handlePublish}
@@ -542,7 +655,7 @@ export default function ClipReadyToast() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[9995] bg-black/70 flex items-center justify-center p-4"
+            className="fixed inset-0 z-[9995] bg-black/75 flex items-center justify-center p-4"
             onClick={() => setIsTrimmerOpen(false)}
           >
             <motion.div
@@ -550,15 +663,26 @@ export default function ClipReadyToast() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700/80 shadow-2xl overflow-hidden text-zinc-100"
+              className={clsx(
+                'w-full rounded-xl bg-zinc-900 border border-zinc-700/80 shadow-2xl overflow-hidden text-zinc-100',
+                isVideo ? 'max-w-2xl' : 'max-w-md'
+              )}
             >
               <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Scissors className="w-4 h-4 text-indigo-400 shrink-0" />
+                  {isVideo ? (
+                    <Film className="w-4 h-4 text-indigo-400 shrink-0" />
+                  ) : (
+                    <Scissors className="w-4 h-4 text-indigo-400 shrink-0" />
+                  )}
                   <h3 className="text-sm font-semibold truncate">
-                    {canTrim
-                      ? t('clips.trimModalTitle', 'Aperçu et découpe audio')
-                      : t('clips.previewModalTitle', 'Aperçu audio')}
+                    {isVideo
+                      ? canTrim
+                        ? t('clips.videoTrimModalTitle', 'Aperçu et découpe vidéo')
+                        : t('clips.videoPreviewModalTitle', 'Aperçu vidéo')
+                      : canTrim
+                        ? t('clips.trimModalTitle', 'Aperçu et découpe audio')
+                        : t('clips.previewModalTitle', 'Aperçu audio')}
                   </h3>
                 </div>
                 <button
@@ -575,7 +699,19 @@ export default function ClipReadyToast() {
                   {pendingClip.fileName}
                 </div>
 
-                {previewUrl && (
+                {previewUrl && isVideo && (
+                  <div className="bg-black border border-zinc-800 rounded-lg overflow-hidden">
+                    <video
+                      ref={videoRef}
+                      src={previewUrl}
+                      controls
+                      playsInline
+                      className="w-full max-h-[320px] object-contain bg-black"
+                    />
+                  </div>
+                )}
+
+                {previewUrl && !isVideo && (
                   <div className="flex items-center gap-3 bg-zinc-950 border border-zinc-800 rounded-lg p-3">
                     <button
                       type="button"
@@ -609,12 +745,13 @@ export default function ClipReadyToast() {
                       type="range"
                       min={0}
                       max={Math.max(0.5, Number(pendingClip.durationSec.toFixed(1)))}
-                      step={0.1}
+                      step={0.5}
                       value={trimStart}
                       onChange={(e) => {
                         const val = Number(e.target.value);
-                        setTrimStart(Math.min(val, trimEnd - 0.5));
-                        if (audioRef.current) audioRef.current.currentTime = val;
+                        setTrimStart(Math.min(val, trimEnd - 1));
+                        const media = isVideo ? videoRef.current : audioRef.current;
+                        if (media) media.currentTime = val;
                       }}
                       className="w-full accent-indigo-500"
                     />
@@ -629,21 +766,35 @@ export default function ClipReadyToast() {
                       type="range"
                       min={0}
                       max={Math.max(0.5, Number(pendingClip.durationSec.toFixed(1)))}
-                      step={0.1}
+                      step={0.5}
                       value={trimEnd}
                       onChange={(e) => {
                         const val = Number(e.target.value);
-                        setTrimEnd(Math.max(val, trimStart + 0.5));
+                        setTrimEnd(Math.max(val, trimStart + 1));
                       }}
                       className="w-full accent-indigo-500"
                     />
 
                     <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1 border-t border-zinc-800">
                       <span>{t('clips.selectedRange', 'Sélection')}</span>
-                      <span className="font-mono tabular-nums text-indigo-300">
-                        {formatClipDuration(trimmedDurationSec)} • {formatClipBytes(estimatedSizeBytes)}
+                      <span
+                        className={clsx(
+                          'font-mono tabular-nums',
+                          isTooLargeForChat ? 'text-amber-300' : 'text-indigo-300'
+                        )}
+                      >
+                        {formatClipDuration(trimmedDurationSec)} • ~{formatClipBytes(estimatedSizeBytes)}
                       </span>
                     </div>
+
+                    {isTooLargeForChat && (
+                      <div className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {t('clips.trimBelowLimitHint', 'Raccourcissez la sélection pour passer sous 20 Mo et publier dans le chat.')}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 

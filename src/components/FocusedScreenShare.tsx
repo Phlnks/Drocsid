@@ -1,12 +1,13 @@
 import { useEffect } from 'react';
-import { useAppStore } from '../store/appStore';
+import { useAppStore, resolveClipsEnabled } from '../store/appStore';
 import { useAuthStore } from '../store/authStore';
 import VideoPlayer from './VideoPlayer';
-import { Minimize2, X, Columns2, Rows2, MessageSquare, PanelRightClose, PanelBottomClose } from 'lucide-react';
+import { Minimize2, X, Columns2, Rows2, MessageSquare, PanelRightClose, PanelBottomClose, Scissors } from 'lucide-react';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from './ui/Tooltip';
+import { videoClipEngine } from '../lib/video/videoClipEngine';
 
 export default function FocusedScreenShare() {
   const { t } = useTranslation();
@@ -28,7 +29,54 @@ export default function FocusedScreenShare() {
     setStreamSplitLayout,
     globalProfiles,
     ensureProfilesLoaded,
+    connectedVoiceChannelId,
+    connectedVoiceServerId,
+    serverDataCache,
+    serverChannels,
+    voiceSettings,
+    videoClipBufferActive,
   } = useAppStore();
+
+  const isElectron =
+    typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron');
+
+  let resolvedServerId: string | null = null;
+  let resolvedServer: any = null;
+  let resolvedChannel: any = null;
+  if (connectedVoiceChannelId) {
+    for (const [sid, entry] of Object.entries(serverDataCache) as [string, any][]) {
+      const found = entry?.channels?.find((c: any) => c.id === connectedVoiceChannelId);
+      if (found) {
+        resolvedChannel = found;
+        resolvedServerId = found.server_id || sid;
+        resolvedServer = entry?.server || null;
+        break;
+      }
+    }
+    if (!resolvedChannel) {
+      for (const [sid, chs] of Object.entries(serverChannels) as [string, any[]][]) {
+        const found = (chs || []).find((c: any) => c.id === connectedVoiceChannelId);
+        if (found) {
+          resolvedChannel = found;
+          resolvedServerId = found.server_id || sid;
+          resolvedServer = (serverDataCache as any)[resolvedServerId]?.server || null;
+          break;
+        }
+      }
+    }
+    if (!resolvedServerId && connectedVoiceServerId) {
+      resolvedServerId = connectedVoiceServerId;
+      resolvedServer = (serverDataCache as any)[connectedVoiceServerId]?.server || null;
+    }
+  }
+  const clipsAllowed = Boolean(
+    isElectron &&
+    connectedVoiceChannelId &&
+    resolvedServerId &&
+    resolveClipsEnabled(resolvedServer, resolvedChannel)
+  );
+  const videoBufferEnabled = Boolean(voiceSettings.videoClipBufferEnabled);
+  const videoDurationSec = (voiceSettings.videoClipDurationSec || 30) as 30 | 60 | 120;
 
   const isOwnStream = activeStreamFocus === currentUser?.id;
 
@@ -102,6 +150,37 @@ export default function FocusedScreenShare() {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {clipsAllowed && (
+            <Tooltip
+              content={
+                !videoBufferEnabled
+                  ? t('clips.videoBufferDisabledTooltip', 'Activez le buffer vidéo dans Paramètres → Clips')
+                  : t('clips.clipVideoTooltip', {
+                      duration: videoDurationSec === 120 ? '2 min' : `${videoDurationSec} s`,
+                      defaultValue: 'Clipper les dernières {{duration}}',
+                    })
+              }
+              side="bottom"
+            >
+              <button
+                type="button"
+                disabled={!videoBufferEnabled || !videoClipBufferActive}
+                onClick={() => {
+                  void videoClipEngine.captureVideoClip();
+                }}
+                className={clsx(
+                  'hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border backdrop-blur-sm transition-colors',
+                  videoBufferEnabled && videoClipBufferActive
+                    ? 'bg-indigo-600/85 border-indigo-400/60 text-white hover:bg-indigo-500'
+                    : 'bg-black/55 border-white/10 text-zinc-400 opacity-60 cursor-not-allowed'
+                )}
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">{t('clips.clipButtonShort', 'Clipper')}</span>
+              </button>
+            </Tooltip>
+          )}
+
           {/* Disposition vue scindée (desktop) */}
           <div className="hidden md:flex items-center bg-black/55 border border-white/10 rounded-full p-0.5 backdrop-blur-sm">
             <Tooltip content={t('voice.splitHorizontal', 'Vue scindée côte à côte (chat à droite)')} side="bottom">

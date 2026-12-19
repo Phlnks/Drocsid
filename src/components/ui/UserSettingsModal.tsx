@@ -1775,6 +1775,90 @@ export default function UserSettingsModal({
                       onChange={(checked) => setVoiceSettings({ audioClipBufferEnabled: checked })}
                     />
 
+                    <ToggleRow
+                      title={t("settings.clips.videoBufferTitle", "Activer le buffer vidéo de stream")}
+                      description={t(
+                        "settings.clips.videoBufferDesc",
+                        "Garde en mémoire les dernières secondes du stream regardé pour clipper les moments forts en vidéo. Désactivable pour préserver CPU/GPU."
+                      )}
+                      checked={Boolean(voiceSettings.videoClipBufferEnabled)}
+                      onChange={(checked) => setVoiceSettings({ videoClipBufferEnabled: checked })}
+                    />
+
+                    {Boolean(voiceSettings.videoClipBufferEnabled) && (
+                      <>
+                        <div className="p-3.5 space-y-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm text-zinc-200 font-medium">
+                                {t("settings.clips.videoDurationTitle", "Durée du buffer vidéo")}
+                              </div>
+                              <div className="text-[11px] text-zinc-400">
+                                {t("settings.clips.videoDurationDesc", "30 s recommandé pour rester sous la limite de 20 Mo du chat.")}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 bg-zinc-800/80 border border-zinc-700/70 rounded-lg p-0.5 shrink-0">
+                              {([30, 60, 120] as const).map((sec) => {
+                                const active = (voiceSettings.videoClipDurationSec || 30) === sec;
+                                return (
+                                  <button
+                                    key={sec}
+                                    type="button"
+                                    onClick={() => setVoiceSettings({ videoClipDurationSec: sec })}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                                      active
+                                        ? "bg-indigo-500 text-white"
+                                        : "text-zinc-300 hover:text-white hover:bg-zinc-700/70"
+                                    }`}
+                                  >
+                                    {sec === 120 ? "2 min" : `${sec} s`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                          {(voiceSettings.videoClipDurationSec || 30) === 120 && (
+                            <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                              {t("settings.clips.videoDurationWarning", "2 min consomment davantage de RAM et dépassent souvent les 20 Mo du chat (conservation locale ou découpe nécessaire).")}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm text-zinc-200 font-medium">
+                              {t("settings.clips.videoQualityTitle", "Qualité d'enregistrement vidéo")}
+                            </div>
+                            <div className="text-[11px] text-zinc-400">
+                              {t("settings.clips.videoQualityDesc", "720p / 30 fps est optimisé pour un partage direct dans le chat (≤ 20 Mo).")}
+                            </div>
+                          </div>
+                          <select
+                            value={voiceSettings.videoClipQuality || "720p30"}
+                            onChange={(e) => setVoiceSettings({ videoClipQuality: e.target.value as "720p30" | "native" })}
+                            className="bg-zinc-800 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-500 shrink-0"
+                          >
+                            <option value="720p30">
+                              {t("settings.clips.videoQuality720p", "720p / 30 fps (chat ≤ 20 Mo)")}
+                            </option>
+                            <option value="native">
+                              {t("settings.clips.videoQualityNative", "Qualité native (local)")}
+                            </option>
+                          </select>
+                        </div>
+
+                        <ToggleRow
+                          title={t("settings.clips.videoIncludeVoiceTitle", "Inclure les voix du salon vocal")}
+                          description={t(
+                            "settings.clips.videoIncludeVoiceDesc",
+                            "Mixe le son du stream avec les réactions vocales du salon (en respectant les exclusions de voix)."
+                          )}
+                          checked={voiceSettings.videoClipIncludeVoice !== false}
+                          onChange={(checked) => setVoiceSettings({ videoClipIncludeVoice: checked })}
+                        />
+                      </>
+                    )}
+
                     <div className="p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -1855,6 +1939,46 @@ export default function UserSettingsModal({
                           <button
                             type="button"
                             onClick={() => setKeybinds({ clipAudio: "" })}
+                            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
+                            title={t("common.clear", "Effacer")}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-zinc-200">
+                          {t("settings.clips.videoShortcutTitle", "Raccourci clip vidéo")}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {t("settings.clips.videoShortcutDesc", "Optionnel : sauvegarde instantanément le stream en mémoire même en jeu.")}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="text"
+                          readOnly
+                          placeholder={t("settings.keybindsSettings.clickToBind", "Appuyer sur une touche...")}
+                          value={keybinds.clipVideo || ""}
+                          className="sm:w-44 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white outline-none focus:border-indigo-500 cursor-pointer"
+                          onKeyDown={(e) => captureKeybind(e, "clipVideo", true)}
+                          onMouseDown={(e) => {
+                            const buttonMap: Record<number, string> = { 1: "Mouse Middle", 3: "Mouse Back", 4: "Mouse Forward" };
+                            const btn = buttonMap[e.button];
+                            if (btn) {
+                              e.preventDefault();
+                              setKeybinds({ clipVideo: btn });
+                            }
+                          }}
+                          onContextMenu={(e) => e.preventDefault()}
+                        />
+                        {keybinds.clipVideo && (
+                          <button
+                            type="button"
+                            onClick={() => setKeybinds({ clipVideo: "" })}
                             className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
                             title={t("common.clear", "Effacer")}
                           >
@@ -2328,6 +2452,48 @@ export default function UserSettingsModal({
                           <button
                             type="button"
                             onClick={() => setKeybinds({ clipAudio: "" })}
+                            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
+                            title={t("common.clear", "Effacer")}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {(window as any).electron && (
+                    <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-zinc-200">
+                          {t("settings.clips.videoShortcutTitle", "Raccourci clip vidéo")}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {t("settings.clips.videoShortcutDesc", "Optionnel : sauvegarde instantanément le stream en mémoire même en jeu.")}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="text"
+                          readOnly
+                          placeholder={t("settings.keybindsSettings.clickToBind", "Appuyer sur une touche...")}
+                          value={keybinds.clipVideo || ""}
+                          className="sm:w-44 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white outline-none focus:border-indigo-500 cursor-pointer"
+                          onKeyDown={(e) => captureKeybind(e, "clipVideo", true)}
+                          onMouseDown={(e) => {
+                            const buttonMap: Record<number, string> = { 1: "Mouse Middle", 3: "Mouse Back", 4: "Mouse Forward" };
+                            const btn = buttonMap[e.button];
+                            if (btn) {
+                              e.preventDefault();
+                              setKeybinds({ clipVideo: btn });
+                            }
+                          }}
+                          onContextMenu={(e) => e.preventDefault()}
+                        />
+                        {keybinds.clipVideo && (
+                          <button
+                            type="button"
+                            onClick={() => setKeybinds({ clipVideo: "" })}
                             className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
                             title={t("common.clear", "Effacer")}
                           >
