@@ -60,6 +60,7 @@ CREATE TABLE public.servers (
   custom_emojis jsonb DEFAULT '[]'::jsonb,
   soundboard_sounds jsonb DEFAULT '[]'::jsonb,
   default_role_id uuid,
+  clips_enabled boolean DEFAULT true,
   CONSTRAINT servers_pkey PRIMARY KEY (id)
 );
 
@@ -80,6 +81,7 @@ CREATE TABLE public.channels (
   created_at timestamp with time zone DEFAULT now(),
   last_message_at timestamp with time zone,
   "order" integer DEFAULT 0,
+  clips_enabled boolean DEFAULT NULL,
   CONSTRAINT channels_pkey PRIMARY KEY (id)
 );
 

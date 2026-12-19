@@ -1,13 +1,14 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
-import { useAppStore } from '../store/appStore';
-import { PhoneOff, Mic, MicOff, SignalHigh, SignalMedium, SignalLow, SignalZero, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, AudioLines } from 'lucide-react';
+import { useAppStore, resolveClipsEnabled } from '../store/appStore';
+import { PhoneOff, Mic, MicOff, SignalHigh, SignalMedium, SignalLow, SignalZero, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, AudioLines, Scissors, Disc, Square } from 'lucide-react';
 import { playDisconnectSound, playMuteSound, playUnmuteSound, playDeafenSound, playUndeafenSound, playScreenShareStartSound, playScreenShareStopSound } from '../lib/sounds';
 import clsx from 'clsx';
 import ScreenSharePickerModal from './ui/ScreenSharePickerModal';
 import SoundboardPicker from './SoundboardPicker';
 import socket from '../lib/socket';
+import { voiceClipEngine } from '../lib/audio/voiceClipEngine';
 import { useTranslation } from 'react-i18next';
 import { type DesktopSourceInfo } from '../vite-env';
 import { useInstanceStore } from '../store/instanceStore';
@@ -76,6 +77,37 @@ export default function VoicePanel() {
 
   const voiceParticipantsMap = useAppStore(state => state.voiceParticipants);
   const voiceParticipants = voiceParticipantsMap[connectedVoiceChannelId || ''] || [];
+  const activeRecording = useAppStore(state =>
+    connectedVoiceChannelId ? state.activeVoiceRecordings[connectedVoiceChannelId] || null : null
+  );
+  const isSessionRecordingLocal = useAppStore(state => state.isSessionRecordingLocal);
+  const serverDataCache = useAppStore(state => state.serverDataCache);
+  const serverChannels = useAppStore(state => state.serverChannels);
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!activeRecording?.startedAt) {
+      setRecordingElapsedSec(0);
+      return;
+    }
+    const startMs = new Date(activeRecording.startedAt).getTime();
+    const tick = () => {
+      if (!Number.isFinite(startMs)) {
+        setRecordingElapsedSec(0);
+        return;
+      }
+      setRecordingElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    };
+    tick();
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [activeRecording?.startedAt]);
+
+  const formatRecDuration = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
 
   // ─── Vidéo locale keep-alive ───────────────────────────────────────────────
   useEffect(() => {
@@ -617,6 +649,55 @@ export default function VoicePanel() {
 
   const isAfk = channelName.endsWith(' [AFK]');
   const displayChannelName = isAfk ? channelName.replace(' [AFK]', '') : channelName;
+
+  const resolvedServerForClips = targetServerId ? (serverDataCache as any)[targetServerId]?.server || null : null;
+  const resolvedChannelForClips = (() => {
+    if (!connectedVoiceChannelId) return null;
+    if (targetServerId) {
+      const fromCache = (serverDataCache as any)[targetServerId]?.channels?.find((c: any) => c.id === connectedVoiceChannelId);
+      if (fromCache) return fromCache;
+      const fromMap = (serverChannels as any)[targetServerId]?.find((c: any) => c.id === connectedVoiceChannelId);
+      if (fromMap) return fromMap;
+    }
+    return null;
+  })();
+  const isClipsAllowed = Boolean(
+    isElectron &&
+    !isCall &&
+    !isAfk &&
+    targetServerId &&
+    resolveClipsEnabled(resolvedServerForClips, resolvedChannelForClips)
+  );
+  const isRecordingOwner = Boolean(
+    isSessionRecordingLocal || (activeRecording && currentUser && activeRecording.userId === currentUser.id)
+  );
+  const isRecordingByOther = Boolean(
+    activeRecording && currentUser && activeRecording.userId !== currentUser.id
+  );
+  const isClipBufferEnabled = voiceSettings?.audioClipBufferEnabled !== false;
+
+  const handleCaptureAudioClip = () => {
+    void voiceClipEngine.captureAudioClip();
+  };
+
+  const handleToggleSessionRecording = () => {
+    if (isRecordingOwner) {
+      void voiceClipEngine.stopSessionRecording({ reason: 'manual' });
+    } else if (!isRecordingByOther && connectedVoiceChannelId && targetServerId) {
+      const { currentUserProfile } = useAuthStore.getState();
+      const userName =
+        currentUserProfile?.username ||
+        currentUserProfile?.display_name ||
+        (currentUser as any)?.user_metadata?.username ||
+        currentUser?.email?.split('@')[0] ||
+        'Utilisateur';
+      void voiceClipEngine.startSessionRecording({
+        channelId: connectedVoiceChannelId,
+        serverId: targetServerId,
+        userName,
+      });
+    }
+  };
     const getShareStatusMeta = () => {
     if (!isScreenSharing) return null;
 
@@ -828,6 +909,26 @@ export default function VoicePanel() {
         </Tooltip>
       </div>
 
+      {/* Bannière d'enregistrement de session actif (visible Web & Electron) */}
+      {activeRecording && (
+        <div className="px-2">
+          <div className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 bg-red-500/15 text-red-300 rounded-md text-xs font-medium border border-red-500/30">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
+              <span className="truncate">
+                {t('voice.recordingInProgress', {
+                  name: activeRecording.userName,
+                  defaultValue: 'REC • {{name}}',
+                })}
+              </span>
+            </div>
+            <span className="font-mono tabular-nums text-[11px] text-red-200 shrink-0">
+              {formatRecDuration(recordingElapsedSec)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Bannière "Stream en pause" — visible seulement sur Electron (fenêtre minimisée) */}
       {isElectron && isScreenSharing && isStreamPaused && (
         <div className="px-2">
@@ -961,6 +1062,63 @@ export default function VoicePanel() {
           className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors ${showSoundboard ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'}`}>
           <Volume2 className="w-4 h-4" />
         </button>
+
+        {isClipsAllowed && (
+          <>
+            <Tooltip
+              content={
+                isClipBufferEnabled
+                  ? t('clips.clipButtonTooltip', 'Clipper les 2 dernières minutes')
+                  : t('clips.bufferDisabledTooltip', 'Tampon audio désactivé dans Paramètres → Clips')
+              }
+              side="top"
+            >
+              <button
+                type="button"
+                onClick={handleCaptureAudioClip}
+                disabled={!isClipBufferEnabled}
+                className={clsx(
+                  'hidden md:flex flex-1 items-center justify-center py-1.5 rounded-md transition-colors',
+                  isClipBufferEnabled
+                    ? 'bg-zinc-800 text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200'
+                    : 'bg-zinc-800/50 text-zinc-500 opacity-50 cursor-not-allowed'
+                )}
+              >
+                <Scissors className="w-4 h-4" />
+              </button>
+            </Tooltip>
+
+            <Tooltip
+              content={
+                isRecordingOwner
+                  ? t('clips.stopRecordingTooltip', 'Arrêter l’enregistrement de la session')
+                  : isRecordingByOther
+                    ? t('clips.alreadyRecording', {
+                        name: activeRecording?.userName || '...',
+                        defaultValue: '{{name}} enregistre déjà ce salon vocal.',
+                      })
+                    : t('clips.startRecordingTooltip', 'Enregistrer la session (max 1 h)')
+              }
+              side="top"
+            >
+              <button
+                type="button"
+                onClick={handleToggleSessionRecording}
+                disabled={isRecordingByOther}
+                className={clsx(
+                  'hidden md:flex flex-1 items-center justify-center py-1.5 rounded-md transition-colors',
+                  isRecordingOwner
+                    ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/40 animate-pulse'
+                    : isRecordingByOther
+                      ? 'bg-zinc-800/50 text-zinc-500 opacity-50 cursor-not-allowed'
+                      : 'bg-zinc-800 text-zinc-300 hover:bg-red-500/15 hover:text-red-300'
+                )}
+              >
+                {isRecordingOwner ? <Square className="w-3.5 h-3.5 fill-current" /> : <Disc className="w-4 h-4" />}
+              </button>
+            </Tooltip>
+          </>
+        )}
 
         <button onClick={handleDisconnect}
           className="flex-1 md:hidden flex items-center justify-center py-1.5 bg-red-500/10 hover:bg-red-500/20 rounded-md text-red-500 transition-colors">

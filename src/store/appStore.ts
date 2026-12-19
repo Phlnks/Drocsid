@@ -43,6 +43,43 @@ interface VoiceSettings {
   selectedMicrophoneId?: string;
   selectedSpeakerId?: string;
   inputMode?: 'voice_activity' | 'push_to_talk';
+  audioClipBufferEnabled?: boolean;
+  clipsOptOut?: boolean;
+}
+
+export interface ActiveVoiceRecording {
+  userId: string;
+  userName: string;
+  startedAt: string;
+}
+
+export interface PendingClip {
+  id: string;
+  kind: 'audio-clip' | 'session-recording';
+  fileName: string;
+  filePath: string;
+  directory: string;
+  blob: Blob | null;
+  sizeBytes: number;
+  durationSec: number;
+  serverId: string;
+  channelId: string;
+  createdAt: number;
+  pcmSnapshot?: Int16Array;
+  pcmSampleRate?: number;
+}
+
+export function resolveClipsEnabled(
+  server?: { clips_enabled?: boolean | null } | null,
+  channel?: { clips_enabled?: boolean | null } | null
+): boolean {
+  if (channel && typeof channel.clips_enabled === 'boolean') {
+    return channel.clips_enabled;
+  }
+  if (server && typeof server.clips_enabled === 'boolean') {
+    return server.clips_enabled;
+  }
+  return true;
 }
 
 interface ScreenShareQuality {
@@ -104,6 +141,8 @@ interface Keybinds {
   mute: string;
   deafen: string;
   pushToTalk: string;
+  clipAudio?: string;
+  clipVideo?: string;
 }
 
 export interface Notification {
@@ -112,13 +151,14 @@ export interface Notification {
   message: string;
 }
 
-interface VoiceParticipant {
+export interface VoiceParticipant {
   id: string;
   name: string;
   avatarUrl?: string;
   isMuted: boolean;
   isDeafened?: boolean;
   isStreaming: boolean;
+  clipsOptOut?: boolean;
   joinedAt: string;
 }
 
@@ -408,6 +448,14 @@ interface AppState {
   applySavedCustomTheme: (slotIndex: number) => void;
   setOnlineUserIds: (ids: string[]) => void;
   setVoiceParticipants: (channelId: string, participants: VoiceParticipant[]) => void;
+  activeVoiceRecordings: Record<string, ActiveVoiceRecording | null>;
+  setActiveVoiceRecording: (channelId: string, recording: ActiveVoiceRecording | null) => void;
+  pendingClip: PendingClip | null;
+  setPendingClip: (clip: PendingClip | null) => void;
+  isSessionRecordingLocal: boolean;
+  setIsSessionRecordingLocal: (recording: boolean) => void;
+  audioClipBufferReady: boolean;
+  setAudioClipBufferReady: (ready: boolean) => void;
   setGlobalProfile: (profile: any) => void;
   setGlobalProfiles: (profiles: any[]) => void;
   removeGlobalProfile: (userId: string) => void;
@@ -481,7 +529,7 @@ export const useAppStore = create<AppState>((set) => ({
   voiceNetworkStats: DEFAULT_VOICE_NETWORK_STATS,
   isPTTActive: false,
   setIsPTTActive: (active) => set({ isPTTActive: active }),
-  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micGain: 100, inputMode: 'voice_activity' }),
+  voiceSettings: safeParse('drocsid-voice-settings', { echoCancellation: true, noiseSuppression: true, rnnoiseEnabled: true, mutedMicAlertEnabled: true, autoGainControl: true, micGain: 100, inputMode: 'voice_activity', audioClipBufferEnabled: true, clipsOptOut: false }),
   notificationSettings: safeParse('drocsid-notification-settings', { desktop: true, sounds: true, everyone: true, notifyChatMessages: true, notifyDms: true, notifyMentions: true }),
   mutedServers: safeParse('drocsid-muted-servers', []),
   mutedDms: safeParse('drocsid-muted-dms', []),
@@ -530,6 +578,10 @@ export const useAppStore = create<AppState>((set) => ({
   })(),
   onlineUserIds: [],
   voiceParticipants: {},
+  activeVoiceRecordings: {},
+  pendingClip: null,
+  isSessionRecordingLocal: false,
+  audioClipBufferReady: false,
   livekitParticipantIdentities: new Set(),
   speakingUsers: {},
   globalProfiles: {},
@@ -553,7 +605,7 @@ export const useAppStore = create<AppState>((set) => ({
     serverId: null,
     initialTab: null
   },
-  keybinds: safeParse('drocsid-keybinds', { mute: 'CommandOrControl+Shift+M', deafen: 'CommandOrControl+Shift+D', pushToTalk: '' }),
+  keybinds: safeParse('drocsid-keybinds', { mute: 'CommandOrControl+Shift+M', deafen: 'CommandOrControl+Shift+D', pushToTalk: '', clipAudio: '', clipVideo: '' }),
   appSettings: {
     launchAtStartup: false,
     dateFormat: 'dd/MM/yyyy',
@@ -869,6 +921,7 @@ export const useAppStore = create<AppState>((set) => ({
         isStreaming: Boolean(prev.isStreaming || p.isStreaming),
         isMuted: Boolean(p.isMuted ?? prev.isMuted),
         isDeafened: Boolean(p.isDeafened ?? prev.isDeafened),
+        clipsOptOut: Boolean(p.clipsOptOut ?? prev.clipsOptOut),
       });
     }
   }
@@ -904,6 +957,25 @@ export const useAppStore = create<AppState>((set) => ({
     }
   };
 }),
+  setActiveVoiceRecording: (channelId, recording) => set((state) => {
+    const prev = state.activeVoiceRecordings[channelId] || null;
+    if (
+      prev?.userId === recording?.userId &&
+      prev?.startedAt === recording?.startedAt &&
+      prev?.userName === recording?.userName
+    ) {
+      return state;
+    }
+    const next = { ...state.activeVoiceRecordings };
+    if (recording) next[channelId] = recording;
+    else delete next[channelId];
+    return { activeVoiceRecordings: next };
+  }),
+  setPendingClip: (clip) => set({ pendingClip: clip }),
+  setIsSessionRecordingLocal: (recording) => set({ isSessionRecordingLocal: recording }),
+  setAudioClipBufferReady: (ready) => set((state) => (
+    state.audioClipBufferReady === ready ? state : { audioClipBufferReady: ready }
+  )),
   setGlobalProfile: (profile: any) => set((state) => ({
     globalProfiles: { ...state.globalProfiles, [profile.id]: profile }
   })),

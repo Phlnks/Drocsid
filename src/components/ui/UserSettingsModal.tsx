@@ -24,6 +24,7 @@ import {
   Pencil,
   Check,
   Sparkles,
+  FolderOpen,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import type { UpdaterStatusData } from "../../vite-env";
@@ -186,6 +187,12 @@ export default function UserSettingsModal({
 
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [clipsDirInfo, setClipsDirInfo] = useState<{
+    directory: string;
+    defaultDirectory: string;
+    isDefault: boolean;
+  } | null>(null);
+  const [isUpdatingClipsDir, setIsUpdatingClipsDir] = useState(false);
 
   const [electronVersion, setElectronVersion] = useState<string>(APP_VERSION);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatusData | null>(null);
@@ -260,6 +267,71 @@ export default function UserSettingsModal({
       cancelled = true;
     };
   }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "voice") return;
+    const electronApi = window.electron;
+    if (!electronApi?.getClipsDirectory) return;
+    let cancelled = false;
+    electronApi.getClipsDirectory().then((res) => {
+      if (cancelled || !res?.ok || !res.directory) return;
+      setClipsDirInfo({
+        directory: res.directory,
+        defaultDirectory: res.defaultDirectory || res.directory,
+        isDefault: Boolean(res.isDefault),
+      });
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab]);
+
+  const handleSelectClipsDirectory = async () => {
+    const electronApi = window.electron;
+    if (!electronApi?.selectClipsDirectory) return;
+    setIsUpdatingClipsDir(true);
+    try {
+      const res = await electronApi.selectClipsDirectory();
+      if (res?.canceled) return;
+      if (res?.ok && res.directory) {
+        setClipsDirInfo({
+          directory: res.directory,
+          defaultDirectory: res.defaultDirectory || clipsDirInfo?.defaultDirectory || res.directory,
+          isDefault: false,
+        });
+        addNotification(t("settings.clips.directoryUpdated", "Dossier d'enregistrement des clips mis à jour."), "success");
+      } else {
+        addNotification(res?.error || t("settings.clips.directoryError", "Impossible de sélectionner ce dossier."), "error");
+      }
+    } finally {
+      setIsUpdatingClipsDir(false);
+    }
+  };
+
+  const handleResetClipsDirectory = async () => {
+    const electronApi = window.electron;
+    if (!electronApi?.resetClipsDirectory) return;
+    setIsUpdatingClipsDir(true);
+    try {
+      const res = await electronApi.resetClipsDirectory();
+      if (res?.ok && res.directory) {
+        setClipsDirInfo({
+          directory: res.directory,
+          defaultDirectory: res.defaultDirectory || res.directory,
+          isDefault: true,
+        });
+        addNotification(t("settings.clips.directoryResetDone", "Dossier des clips réinitialisé par défaut."), "success");
+      }
+    } finally {
+      setIsUpdatingClipsDir(false);
+    }
+  };
+
+  const handleOpenClipsDirectory = async () => {
+    const electronApi = window.electron;
+    if (!electronApi?.openClipsDirectory) return;
+    await electronApi.openClipsDirectory(clipsDirInfo?.directory);
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -692,7 +764,7 @@ export default function UserSettingsModal({
 
   const captureKeybind = (
     e: React.KeyboardEvent<HTMLInputElement>,
-    field: "mute" | "deafen" | "pushToTalk",
+    field: "mute" | "deafen" | "pushToTalk" | "clipAudio" | "clipVideo",
     allowModifierOnly = false
   ) => {
     e.preventDefault();
@@ -1675,7 +1747,124 @@ export default function UserSettingsModal({
                     checked={voiceSettings.mutedMicAlertEnabled !== false}
                     onChange={(checked) => setVoiceSettings({ mutedMicAlertEnabled: checked })}
                   />
+                  <ToggleRow
+                    title={t("settings.clips.optOutTitle", "Exclure ma voix des clips des autres")}
+                    description={t(
+                      "settings.clips.optOutDesc",
+                      "Lorsqu'activé, votre piste audio est automatiquement retirée des clips et enregistrements réalisés par les autres membres."
+                    )}
+                    checked={Boolean(voiceSettings.clipsOptOut)}
+                    onChange={(checked) => setVoiceSettings({ clipsOptOut: checked })}
+                  />
                 </div>
+
+                {(window as any).electron && (
+                  <div className="bg-zinc-900/55 rounded-xl border border-zinc-700/50 overflow-hidden divide-y divide-zinc-800/80">
+                    <div className="px-3.5 py-2.5 bg-zinc-900/60">
+                      <h3 className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                        {t("settings.clips.sectionTitle", "Clips & Enregistrements")}
+                      </h3>
+                    </div>
+                    <ToggleRow
+                      title={t("settings.clips.audioBufferTitle", "Activer le buffer audio (2 min)")}
+                      description={t(
+                        "settings.clips.audioBufferDesc",
+                        "Conserve les 2 dernières minutes audio en mémoire (~11,5 Mo de RAM) pour clipper instantanément les moments forts."
+                      )}
+                      checked={voiceSettings.audioClipBufferEnabled !== false}
+                      onChange={(checked) => setVoiceSettings({ audioClipBufferEnabled: checked })}
+                    />
+
+                    <div className="p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm text-zinc-200 font-medium">
+                            {t("settings.clips.directoryLabel", "Dossier d'enregistrement local")}
+                          </div>
+                          <div className="text-[11px] text-zinc-400">
+                            {t("settings.clips.directoryDesc", "Emplacement où vos clips audio, vidéo et enregistrements de session (1 h max) sont sauvegardés.")}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-zinc-800/90 border border-zinc-700 text-xs font-mono text-zinc-200 truncate" title={clipsDirInfo?.directory || ""}>
+                          {clipsDirInfo?.directory || t("settings.clips.directoryDefaultPlaceholder", "Documents/Drocsid Clips")}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isUpdatingClipsDir}
+                            onClick={handleSelectClipsDirectory}
+                            className="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-medium transition-colors"
+                          >
+                            {t("settings.clips.changeDirectory", "Changer")}
+                          </button>
+                          <Tooltip content={t("settings.clips.openDirectory", "Ouvrir le dossier")} side="top">
+                            <button
+                              type="button"
+                              onClick={handleOpenClipsDirectory}
+                              className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 transition-colors"
+                            >
+                              <FolderOpen className="w-4 h-4" />
+                            </button>
+                          </Tooltip>
+                          {clipsDirInfo && !clipsDirInfo.isDefault && (
+                            <Tooltip content={t("settings.clips.resetDirectory", "Réinitialiser par défaut")} side="top">
+                              <button
+                                type="button"
+                                disabled={isUpdatingClipsDir}
+                                onClick={handleResetClipsDirectory}
+                                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 transition-colors disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                            </Tooltip>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-zinc-200">
+                          {t("settings.clips.audioShortcutTitle", "Raccourci clip audio (2 min)")}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {t("settings.clips.audioShortcutDesc", "Optionnel : sauvegarde instantanément les 2 dernières minutes même en jeu.")}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="text"
+                          readOnly
+                          placeholder={t("settings.keybindsSettings.clickToBind", "Appuyer sur une touche...")}
+                          value={keybinds.clipAudio || ""}
+                          className="sm:w-44 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white outline-none focus:border-indigo-500 cursor-pointer"
+                          onKeyDown={(e) => captureKeybind(e, "clipAudio", true)}
+                          onMouseDown={(e) => {
+                            const buttonMap: Record<number, string> = { 1: "Mouse Middle", 3: "Mouse Back", 4: "Mouse Forward" };
+                            const btn = buttonMap[e.button];
+                            if (btn) {
+                              e.preventDefault();
+                              setKeybinds({ clipAudio: btn });
+                            }
+                          }}
+                          onContextMenu={(e) => e.preventDefault()}
+                        />
+                        {keybinds.clipAudio && (
+                          <button
+                            type="button"
+                            onClick={() => setKeybinds({ clipAudio: "" })}
+                            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
+                            title={t("common.clear", "Effacer")}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {(window as any).electron && (
                   <div className="bg-zinc-900/55 rounded-xl border border-zinc-700/50 overflow-hidden divide-y divide-zinc-800/80">
@@ -2106,6 +2295,48 @@ export default function UserSettingsModal({
                       onContextMenu={(e) => e.preventDefault()}
                     />
                   </div>
+
+                  {(window as any).electron && (
+                    <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-zinc-200">
+                          {t("settings.clips.audioShortcutTitle", "Raccourci clip audio (2 min)")}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {t("settings.clips.audioShortcutDesc", "Optionnel : sauvegarde instantanément les 2 dernières minutes même en jeu.")}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="text"
+                          readOnly
+                          placeholder={t("settings.keybindsSettings.clickToBind", "Appuyer sur une touche...")}
+                          value={keybinds.clipAudio || ""}
+                          className="sm:w-44 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white outline-none focus:border-indigo-500 cursor-pointer"
+                          onKeyDown={(e) => captureKeybind(e, "clipAudio", true)}
+                          onMouseDown={(e) => {
+                            const buttonMap: Record<number, string> = { 1: "Mouse Middle", 3: "Mouse Back", 4: "Mouse Forward" };
+                            const btn = buttonMap[e.button];
+                            if (btn) {
+                              e.preventDefault();
+                              setKeybinds({ clipAudio: btn });
+                            }
+                          }}
+                          onContextMenu={(e) => e.preventDefault()}
+                        />
+                        {keybinds.clipAudio && (
+                          <button
+                            type="button"
+                            onClick={() => setKeybinds({ clipAudio: "" })}
+                            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
+                            title={t("common.clear", "Effacer")}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

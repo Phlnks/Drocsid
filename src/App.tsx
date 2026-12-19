@@ -31,6 +31,7 @@ import {
 import { Routes, Route } from 'react-router-dom';
 import DownloadPage from './pages/DownloadPage';
 import { getAudioUrl } from './lib/audioCache';
+import { voiceClipEngine } from './lib/audio/voiceClipEngine';
 import { useTranslation } from 'react-i18next';
 import BrowserDownloadBanner from './components/BrowserDownloadBanner';
 import ElectronVoiceOverlaySync from './components/ElectronVoiceOverlaySync';
@@ -415,6 +416,10 @@ export default function App() {
       }
     };
 
+    const handleClipAudio = () => {
+      void voiceClipEngine.captureAudioClip();
+    };
+
     const checkShortcut = (
       e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean },
       shortcut: string
@@ -452,6 +457,7 @@ export default function App() {
 
     let cleanupGlobalInput: (() => void) | undefined;
     let cleanupUiohookStatus: (() => void) | undefined;
+    let cleanupClipAudioGlobal: (() => void) | undefined;
     let isUiohookActive = false;
 
     const electronApi = (window as any).electron;
@@ -475,6 +481,8 @@ export default function App() {
             handleToggleDeafen();
           } else if (checkShortcut(payload, keybinds.pushToTalk)) {
             handlePTTDown();
+          } else if (keybinds.clipAudio && checkShortcut(payload, keybinds.clipAudio)) {
+            handleClipAudio();
           }
         } else if (payload.type === 'keyup') {
           const { keybinds, isPTTActive } = useAppStore.getState();
@@ -498,6 +506,8 @@ export default function App() {
               playPTTActivateSound();
               useAppStore.getState().setIsPTTActive(true);
             }
+          } else if (kb.clipAudio && checkShortcut(fakeEvt, kb.clipAudio)) {
+            handleClipAudio();
           }
         } else if (payload.type === 'mouseup') {
           const { keybinds: kb, isPTTActive } = useAppStore.getState();
@@ -513,11 +523,13 @@ export default function App() {
       electronApi.onToggleMute?.(handleToggleMute);
       electronApi.onToggleDeafen?.(handleToggleDeafen);
       electronApi.onDisconnectVoice?.(handleDisconnectVoice);
+      cleanupClipAudioGlobal = electronApi.onClipAudioGlobal?.(handleClipAudio);
       electronApi.updateShortcuts?.(useAppStore.getState().keybinds);
     } else if (electronApi) {
       electronApi.onToggleMute?.(handleToggleMute);
       electronApi.onToggleDeafen?.(handleToggleDeafen);
       electronApi.onDisconnectVoice?.(handleDisconnectVoice);
+      cleanupClipAudioGlobal = electronApi.onClipAudioGlobal?.(handleClipAudio);
       electronApi.updateShortcuts?.(useAppStore.getState().keybinds);
     }
 
@@ -539,6 +551,10 @@ export default function App() {
       } else if (checkShortcut(e, keybinds.pushToTalk)) {
         if (inInput && isPrintable) return;
         handlePTTDown();
+      } else if (keybinds.clipAudio && checkShortcut(e, keybinds.clipAudio)) {
+        if (inInput && isPrintable) return;
+        e.preventDefault();
+        handleClipAudio();
       }
     };
 
@@ -574,6 +590,9 @@ export default function App() {
         handleToggleDeafen();
       } else if (checkShortcut({ key: buttonName }, keybinds.pushToTalk)) {
         handlePTTDown();
+      } else if (keybinds.clipAudio && checkShortcut({ key: buttonName }, keybinds.clipAudio)) {
+        e.preventDefault();
+        handleClipAudio();
       }
     };
 
@@ -609,6 +628,7 @@ export default function App() {
     return () => {
       cleanupGlobalInput?.();
       cleanupUiohookStatus?.();
+      cleanupClipAudioGlobal?.();
 
       if (electronApi) {
         electronApi.removeToggleMute?.(handleToggleMute);
@@ -680,12 +700,19 @@ export default function App() {
       }
     };
 
+    const handleVoiceRecordingUpdate = (data: { channelId: string; recording: any }) => {
+      if (data?.channelId) {
+        useAppStore.getState().setActiveVoiceRecording(data.channelId, data.recording || null);
+      }
+    };
+
     const handleGlobalAnnouncement = (announcement: any) => {
       useAppStore.getState().setGlobalAnnouncement(announcement || null);
     };
 
     socket.on('online-users', handleOnlineUsers);
     socket.on('voice-participants-update', handleVoiceParticipantsUpdate);
+    socket.on('voice-recording-updated', handleVoiceRecordingUpdate);
     socket.on('global-announcement', handleGlobalAnnouncement);
 
     const pendingInvite = getPendingInvite();
@@ -699,6 +726,7 @@ export default function App() {
       socket.off('connect', handleConnect);
       socket.off('online-users', handleOnlineUsers);
       socket.off('voice-participants-update', handleVoiceParticipantsUpdate);
+      socket.off('voice-recording-updated', handleVoiceRecordingUpdate);
       socket.off('global-announcement', handleGlobalAnnouncement);
     };
   }, [userId, setOnlineUserIds, addNotification, t, joinServerWithInvite]);

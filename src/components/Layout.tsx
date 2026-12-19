@@ -19,6 +19,7 @@ import ServerDataPreloader from './ServerDataPreloader';
 import socket from '../lib/socket';
 import UserControlPanel from './UserControlPanel';
 import VoicePanel from './VoicePanel';
+import ClipReadyToast from './ui/ClipReadyToast';
 import UpdateNotification from './UpdateNotification';
 import MutedMicAlert from './MutedMicAlert';
 import QuickSwitcherModal from './QuickSwitcherModal';
@@ -126,6 +127,7 @@ export default function Layout() {
       <MobileVoiceControl />
       <UpdateNotification />
       <MutedMicAlert />
+      <ClipReadyToast />
       
       {/* Navigation (ServerList + ChannelList/DMSidebar) */}
       <div className={`flex flex-col h-full w-full md:w-[312px] bg-zinc-950 flex-shrink-0 border-r border-zinc-800/50 pb-[60px] md:pb-0 ${isMobileNavOpen ? 'flex' : 'hidden'} md:flex`}>

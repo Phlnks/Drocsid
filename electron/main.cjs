@@ -503,6 +503,8 @@ function applyGlobalShortcutFallback() {
 
   tryRegister(latestShortcuts?.mute, 'toggle-mute-global');
   tryRegister(latestShortcuts?.deafen, 'toggle-deafen-global');
+  tryRegister(latestShortcuts?.clipAudio, 'clip-audio-global');
+  tryRegister(latestShortcuts?.clipVideo, 'clip-video-global');
 }
 
 ipcMain.handle('is-uiohook-available', () => uiohookAvailable);
@@ -837,6 +839,177 @@ ipcMain.on('remove-storage-key', (event, key) => {
   const data = readStorage();
   delete data[key];
   writeStorageDebounced();
+});
+
+// ─── Clips & Session Recordings (Local Storage + Progressive Write) ─────────
+const CLIPS_DIR_STORAGE_KEY = 'drocsid-clips-directory';
+const activeClipWriteStreams = new Map();
+let clipStreamSeq = 1;
+
+function getDefaultClipsDirectory() {
+  try {
+    return path.join(app.getPath('documents'), 'Drocsid Clips');
+  } catch {
+    return path.join(app.getPath('userData'), 'Clips');
+  }
+}
+
+function isDirectoryWritable(dirPath) {
+  try {
+    if (!dirPath || typeof dirPath !== 'string') return false;
+    fs.mkdirSync(dirPath, { recursive: true });
+    const probePath = path.join(dirPath, `.drocsid-write-test-${Date.now()}`);
+    fs.writeFileSync(probePath, 'ok');
+    fs.unlinkSync(probePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveActiveClipsDirectory() {
+  const defaultDir = getDefaultClipsDirectory();
+  const data = readStorage();
+  const customDir = typeof data[CLIPS_DIR_STORAGE_KEY] === 'string' ? data[CLIPS_DIR_STORAGE_KEY].trim() : '';
+  if (customDir && isDirectoryWritable(customDir)) {
+    return { directory: customDir, defaultDirectory: defaultDir, isDefault: false, fellBack: false };
+  }
+  fs.mkdirSync(defaultDir, { recursive: true });
+  return {
+    directory: defaultDir,
+    defaultDirectory: defaultDir,
+    isDefault: true,
+    fellBack: Boolean(customDir),
+  };
+}
+
+function sanitizeClipFileName(fileName, fallbackExt = '.webm') {
+  const base = path.basename(String(fileName || 'drocsid-clip'));
+  const cleaned = base.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').trim();
+  if (!cleaned) return `drocsid-clip-${Date.now()}${fallbackExt}`;
+  return cleaned;
+}
+
+ipcMain.handle('clips:get-directory', () => {
+  try {
+    const resolved = resolveActiveClipsDirectory();
+    return { ok: true, ...resolved };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Unable to access clips directory' };
+  }
+});
+
+ipcMain.handle('clips:select-directory', async () => {
+  try {
+    const current = resolveActiveClipsDirectory();
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Choisir le dossier des clips Drocsid',
+      defaultPath: current.directory,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { ok: false, canceled: true, directory: current.directory };
+    }
+    const chosen = result.filePaths[0];
+    if (!isDirectoryWritable(chosen)) {
+      return { ok: false, error: 'Dossier non accessible en écriture', directory: current.directory };
+    }
+    const data = readStorage();
+    data[CLIPS_DIR_STORAGE_KEY] = chosen;
+    writeStorageDebounced();
+    return { ok: true, directory: chosen, defaultDirectory: current.defaultDirectory, isDefault: false };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Selection failed' };
+  }
+});
+
+ipcMain.handle('clips:reset-directory', () => {
+  try {
+    const data = readStorage();
+    delete data[CLIPS_DIR_STORAGE_KEY];
+    writeStorageDebounced();
+    const defaultDir = getDefaultClipsDirectory();
+    fs.mkdirSync(defaultDir, { recursive: true });
+    return { ok: true, directory: defaultDir, defaultDirectory: defaultDir, isDefault: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Reset failed' };
+  }
+});
+
+ipcMain.handle('clips:open-directory', async (_event, targetDir) => {
+  try {
+    const resolved = resolveActiveClipsDirectory();
+    const dirToOpen =
+      typeof targetDir === 'string' && targetDir.trim() && fs.existsSync(targetDir.trim())
+        ? targetDir.trim()
+        : resolved.directory;
+    fs.mkdirSync(dirToOpen, { recursive: true });
+    const errMsg = await shell.openPath(dirToOpen);
+    if (errMsg) return { ok: false, error: errMsg };
+    return { ok: true, directory: dirToOpen };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Open failed' };
+  }
+});
+
+ipcMain.handle('clips:save-file', async (_event, { fileName, buffer }) => {
+  try {
+    const resolved = resolveActiveClipsDirectory();
+    const safeName = sanitizeClipFileName(fileName);
+    const fullPath = path.join(resolved.directory, safeName);
+    const nodeBuffer = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    await fs.promises.writeFile(fullPath, nodeBuffer);
+    return { ok: true, filePath: fullPath, directory: resolved.directory, size: nodeBuffer.length, fellBack: resolved.fellBack };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Write failed' };
+  }
+});
+
+ipcMain.handle('clips:start-stream-write', (_event, { fileName }) => {
+  try {
+    const resolved = resolveActiveClipsDirectory();
+    const safeName = sanitizeClipFileName(fileName);
+    const fullPath = path.join(resolved.directory, safeName);
+    const writeStream = fs.createWriteStream(fullPath, { flags: 'w' });
+    const streamId = `clip_stream_${clipStreamSeq++}_${Date.now()}`;
+    activeClipWriteStreams.set(streamId, { writeStream, filePath: fullPath, bytesWritten: 0 });
+    return { ok: true, streamId, filePath: fullPath, directory: resolved.directory, fellBack: resolved.fellBack };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Stream open failed' };
+  }
+});
+
+ipcMain.handle('clips:write-stream-chunk', async (_event, { streamId, chunk }) => {
+  const entry = activeClipWriteStreams.get(streamId);
+  if (!entry) return { ok: false, error: 'Stream not found' };
+  try {
+    const nodeBuffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    await new Promise((resolve, reject) => {
+      entry.writeStream.write(nodeBuffer, (err) => (err ? reject(err) : resolve()));
+    });
+    entry.bytesWritten += nodeBuffer.length;
+    return { ok: true, bytesWritten: entry.bytesWritten };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Chunk write failed' };
+  }
+});
+
+ipcMain.handle('clips:finish-stream-write', async (_event, { streamId, discard }) => {
+  const entry = activeClipWriteStreams.get(streamId);
+  if (!entry) return { ok: false, error: 'Stream not found' };
+  activeClipWriteStreams.delete(streamId);
+  try {
+    await new Promise((resolve) => entry.writeStream.end(() => resolve()));
+    if (discard) {
+      try {
+        if (fs.existsSync(entry.filePath)) fs.unlinkSync(entry.filePath);
+      } catch {}
+      return { ok: true, discarded: true };
+    }
+    return { ok: true, filePath: entry.filePath, bytesWritten: entry.bytesWritten };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Stream close failed' };
+  }
 });
 
 // ─── Auto-Updater (GitHub Releases via electron-updater) ───────────────────
@@ -1953,6 +2126,15 @@ app.on('will-quit', () => {
   } catch (e) {
     console.error('[LoopbackTest] Erreur cleanup will-quit:', e);
   }
+
+  try {
+    activeClipWriteStreams.forEach((entry) => {
+      try {
+        entry.writeStream.end();
+      } catch {}
+    });
+    activeClipWriteStreams.clear();
+  } catch (e) {}
 
   dispose().catch((e) => {
     console.error('[LiveKitAppAudio] dispose error:', e);

@@ -34,6 +34,7 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
   const [serverName, setServerName] = useState(server?.name || '');
   const [iconUrl, setIconUrl] = useState(server?.icon_url || '');
   const [defaultRoleId, setDefaultRoleId] = useState<string | null>(server?.default_role_id || null);
+  const [clipsEnabled, setClipsEnabled] = useState<boolean>(server?.clips_enabled !== false);
   const [customEmojis, setCustomEmojis] = useState<{name: string, url: string}[]>(server?.custom_emojis || []);
   const [soundboardSounds, setSoundboardSounds] = useState<{name: string, emoji: string, url: string}[]>(server?.soundboard_sounds || []);
   const [isSaving, setIsSaving] = useState(false);
@@ -89,6 +90,7 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
       setServerName(server.name);
       setIconUrl(server.icon_url || '');
       setDefaultRoleId(server.default_role_id || null);
+      setClipsEnabled(server.clips_enabled !== false);
       setCustomEmojis(server.custom_emojis || []);
     }
   }, [server]);
@@ -260,20 +262,45 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
     audio.onended = () => setCurrentAudio(null);
   };
 
+  const isMissingClipsColumnError = (err: any) => {
+    const msg = String(err?.message || err?.details || '').toLowerCase();
+    return msg.includes('clips_enabled') && (msg.includes('column') || msg.includes('schema cache'));
+  };
+
   const handleUpdateServer = async () => {
     if (!serverName.trim()) return;
     setIsSaving(true);
     try {
-      const { error } = await supabase.from('servers').update({ 
-        name: serverName, 
+      const basePayload = {
+        name: serverName,
         icon_url: iconUrl,
-        default_role_id: defaultRoleId
-      }).eq('id', server.id);
-      
+        default_role_id: defaultRoleId,
+      };
+      let { error } = await supabase
+        .from('servers')
+        .update({ ...basePayload, clips_enabled: clipsEnabled })
+        .eq('id', server.id);
+
+      let missingCol = false;
+      if (error && isMissingClipsColumnError(error)) {
+        missingCol = true;
+        const retry = await supabase.from('servers').update(basePayload).eq('id', server.id);
+        error = retry.error;
+      }
+
       if (error) throw error;
 
+      useAppStore.getState().patchServerInCache?.(server.id, {
+        ...basePayload,
+        ...(missingCol ? {} : { clips_enabled: clipsEnabled }),
+      });
+
       logAction('server_update', t('serverSettings.serverUpdatedLog'));
-      addNotification(t('common.savedSuccessfully'), "success");
+      if (missingCol) {
+        addNotification(t('serverSettings.clipsMigrationRequired', "Serveur mis à jour. Exécutez la migration SQL clips_enabled pour enregistrer le droit aux clips."), "info");
+      } else {
+        addNotification(t('common.savedSuccessfully'), "success");
+      }
     } catch (error: any) {
       console.error("Error updating server:", error);
       addNotification(t('errors.updateFailed'), "error");
@@ -624,11 +651,32 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
       const cleanName = editingChannel.name.replace(' [AFK]', '');
       const dbName = isAfk ? `${cleanName} [AFK]` : cleanName;
 
-      await supabase.from('channels').update({
+      const baseChannelUpdate = {
         name: dbName,
         type: dbType,
-        category_id: editingChannel.category_id || null
-      }).eq('id', editingChannel.id);
+        category_id: editingChannel.category_id || null,
+      };
+      const channelClipsValue: boolean | null =
+        editingChannel.clips_enabled === true
+          ? true
+          : editingChannel.clips_enabled === false
+            ? false
+            : null;
+
+      let { error: chanErr } = await supabase
+        .from('channels')
+        .update({ ...baseChannelUpdate, clips_enabled: channelClipsValue })
+        .eq('id', editingChannel.id);
+
+      if (chanErr && isMissingClipsColumnError(chanErr)) {
+        const retry = await supabase
+          .from('channels')
+          .update(baseChannelUpdate)
+          .eq('id', editingChannel.id);
+        chanErr = retry.error;
+        addNotification(t('serverSettings.clipsMigrationRequired', "Salon mis à jour. Exécutez la migration SQL clips_enabled pour enregistrer le droit aux clips."), "info");
+      }
+      if (chanErr) throw chanErr;
       
       // Update role permissions if edited
       if (editingChannel.rolePermissions) {
@@ -1056,6 +1104,34 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
                     </select>
                   </div>
                   
+                  <div className="p-4 bg-zinc-900/60 border border-zinc-700/50 rounded-lg flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-100">
+                        {t('serverSettings.clipsEnabledTitle', 'Autoriser les clips et enregistrements')}
+                      </div>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        {t('serverSettings.clipsEnabledDesc', 'Permet aux membres sur l’application PC d’enregistrer des clips (2 min) et des sessions (1 h max) dans les salons vocaux. Chaque salon vocal peut surcharger ce réglage.')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clipsEnabled}
+                      onClick={() => setClipsEnabled(!clipsEnabled)}
+                      className={clsx(
+                        'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
+                        clipsEnabled ? 'bg-indigo-500' : 'bg-zinc-700'
+                      )}
+                    >
+                      <span
+                        className={clsx(
+                          'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                          clipsEnabled ? 'translate-x-5' : 'translate-x-0'
+                        )}
+                      />
+                    </button>
+                  </div>
+
                   <div className="flex items-center gap-4">
                     <button
                       onClick={handleUpdateServer}
@@ -1289,6 +1365,51 @@ export default function ServerSettingsModal({ isOpen, onClose, server, initialTa
                           ))}
                         </select>
                       </div>
+
+                      {(editingChannel.displayType === 'VOICE' || (!editingChannel.displayType && editingChannel.type === 'VOICE')) && (
+                        <div className="p-3.5 bg-zinc-900/50 rounded-lg border border-zinc-700/50 space-y-2.5">
+                          <div>
+                            <div className="text-sm font-medium text-zinc-200">
+                              {t('serverSettings.channelClipsTitle', 'Clips & enregistrements dans ce salon')}
+                            </div>
+                            <div className="text-xs text-zinc-400">
+                              {t('serverSettings.channelClipsDesc', 'Par défaut, ce salon hérite du réglage global du serveur.')}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            {([
+                              { value: null, label: t('serverSettings.channelClipsInherit', 'Hériter') },
+                              { value: true, label: t('serverSettings.channelClipsAllow', 'Autorisé') },
+                              { value: false, label: t('serverSettings.channelClipsDeny', 'Interdit') },
+                            ] as const).map((opt) => {
+                              const currentVal =
+                                editingChannel.clips_enabled === true
+                                  ? true
+                                  : editingChannel.clips_enabled === false
+                                    ? false
+                                    : null;
+                              const isActive = currentVal === opt.value;
+                              return (
+                                <button
+                                  key={String(opt.value)}
+                                  type="button"
+                                  onClick={() => setEditingChannel({ ...editingChannel, clips_enabled: opt.value })}
+                                  className={clsx(
+                                    'py-2 px-3 rounded-md text-xs font-medium border transition-colors',
+                                    isActive
+                                      ? opt.value === false
+                                        ? 'bg-red-500/15 border-red-500/50 text-red-300'
+                                        : 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
+                                      : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="pt-4 border-t border-zinc-700/50">
                         <h3 className="text-lg font-bold text-zinc-100 mb-4">{t('serverSettings.permissions', 'Permissions du salon')}</h3>

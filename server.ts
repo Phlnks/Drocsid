@@ -1510,6 +1510,24 @@ async function startServer() {
   const onlineUsers = new Map<string, Set<string>>();
   const voiceRooms = new Map<string, Map<string, any>>();
   const socketVoiceMap = new Map<string, { userId: string; channelId: string }>();
+  const activeChannelRecordings = new Map<
+    string,
+    { userId: string; userName: string; startedAt: string; socketId: string }
+  >();
+
+  const serializeRecording = (
+    rec?: { userId: string; userName: string; startedAt: string; socketId: string } | null
+  ) => (rec ? { userId: rec.userId, userName: rec.userName, startedAt: rec.startedAt } : null);
+
+  const releaseChannelRecording = (channelId: string, onlyForUserId?: string, onlyForSocketId?: string) => {
+    const rec = activeChannelRecordings.get(channelId);
+    if (!rec) return false;
+    if (onlyForUserId && rec.userId !== onlyForUserId) return false;
+    if (onlyForSocketId && rec.socketId !== onlyForSocketId) return false;
+    activeChannelRecordings.delete(channelId);
+    io.emit("voice-recording-updated", { channelId, recording: null });
+    return true;
+  };
 
   const webhookReceiver = new WebhookReceiver(
     process.env.LIVEKIT_API_KEY || "",
@@ -1581,6 +1599,7 @@ async function startServer() {
         
         if (event.event === "room_finished" || (voiceRooms.has(roomName) && voiceRooms.get(roomName)?.size === 0)) {
            voiceRooms.delete(roomName);
+           releaseChannelRecording(roomName);
         }
       }
 
@@ -1641,6 +1660,13 @@ async function startServer() {
       });
     });
 
+    activeChannelRecordings.forEach((rec, channelId) => {
+      socket.emit("voice-recording-updated", {
+        channelId,
+        recording: serializeRecording(rec),
+      });
+    });
+
     socket.emit("global-announcement", activeGlobalAnnouncement);
 
     const ensureChannelAccess = async (channelId: unknown): Promise<boolean> => {
@@ -1675,6 +1701,13 @@ async function startServer() {
         });
       });
 
+      activeChannelRecordings.forEach((rec, channelId) => {
+        socket.emit("voice-recording-updated", {
+          channelId,
+          recording: serializeRecording(rec),
+        });
+      });
+
       socket.emit("global-announcement", activeGlobalAnnouncement);
     });
 
@@ -1682,6 +1715,7 @@ async function startServer() {
       const room = voiceRooms.get(channelId);
       if (!room || room.size === 0) {
         voiceRooms.delete(channelId);
+        releaseChannelRecording(channelId);
       }
     };
 
@@ -1695,6 +1729,7 @@ async function startServer() {
       for (const [otherChannelId, participantsMap] of voiceRooms.entries()) {
         if (otherChannelId !== channelId && participantsMap.has(currentUserId)) {
           participantsMap.delete(currentUserId);
+          releaseChannelRecording(otherChannelId, currentUserId);
           io.emit("voice-participants-update", {
             channelId: otherChannelId,
             participants: Array.from(participantsMap.values()),
@@ -1725,6 +1760,14 @@ async function startServer() {
         channelId,
         participants: Array.from(room.values()),
       });
+
+      const activeRec = activeChannelRecordings.get(channelId);
+      if (activeRec) {
+        socket.emit("voice-recording-updated", {
+          channelId,
+          recording: serializeRecording(activeRec),
+        });
+      }
     });
 
     socket.on("leave-voice-channel", async (data) => {
@@ -1735,6 +1778,7 @@ async function startServer() {
       if (existingVoice && existingVoice.channelId === channelId) {
         socketVoiceMap.delete(socket.id);
       }
+      releaseChannelRecording(channelId, currentUserId);
       voiceRooms.get(channelId)?.delete(currentUserId);
       const room = voiceRooms.get(channelId);
       if (room) {
@@ -1772,6 +1816,79 @@ async function startServer() {
           participants: Array.from(participantsMap.values()),
         });
       });
+      activeChannelRecordings.forEach((rec, channelId) => {
+        socket.emit("voice-recording-updated", {
+          channelId,
+          recording: serializeRecording(rec),
+        });
+      });
+    });
+
+    socket.on("start-voice-recording", async (data, ack) => {
+      const channelId = data?.channelId;
+      const requestedName =
+        typeof data?.userName === "string" && data.userName.trim()
+          ? data.userName.trim().slice(0, 64)
+          : "Utilisateur";
+      const respond = (payload: any) => {
+        if (typeof ack === "function") ack(payload);
+      };
+
+      if (!channelId || typeof channelId !== "string") {
+        return respond({ ok: false, error: "invalid_channel" });
+      }
+      if (!(await ensureChannelAccess(channelId))) {
+        return respond({ ok: false, error: "forbidden" });
+      }
+
+      const room = voiceRooms.get(channelId);
+      if (!room || !room.has(currentUserId)) {
+        return respond({ ok: false, error: "not_in_channel" });
+      }
+
+      const existing = activeChannelRecordings.get(channelId);
+      if (existing) {
+        return respond({
+          ok: false,
+          error: "already_recording",
+          recording: serializeRecording(existing),
+        });
+      }
+
+      const memberState = room.get(currentUserId);
+      const rec = {
+        userId: currentUserId,
+        userName: memberState?.name || requestedName,
+        startedAt: new Date().toISOString(),
+        socketId: socket.id,
+      };
+      activeChannelRecordings.set(channelId, rec);
+      const serialized = serializeRecording(rec);
+      io.emit("voice-recording-updated", { channelId, recording: serialized });
+      return respond({ ok: true, recording: serialized });
+    });
+
+    socket.on("stop-voice-recording", async (data, ack) => {
+      const channelId = data?.channelId;
+      const respond = (payload: any) => {
+        if (typeof ack === "function") ack(payload);
+      };
+      if (!channelId || typeof channelId !== "string") {
+        return respond({ ok: false, error: "invalid_channel" });
+      }
+      const existing = activeChannelRecordings.get(channelId);
+      if (!existing) {
+        return respond({ ok: true, recording: null });
+      }
+      if (existing.userId !== currentUserId) {
+        return respond({
+          ok: false,
+          error: "not_owner",
+          recording: serializeRecording(existing),
+        });
+      }
+      releaseChannelRecording(channelId, currentUserId);
+      return respond({ ok: true, recording: null });
     });
 
     socket.on("join-channel", async (channelId) => {
@@ -1950,6 +2067,7 @@ async function startServer() {
               voiceRooms.forEach(async (participantsMap, channelId) => {
                 if (participantsMap.has(disconnectedUserId)) {
                   participantsMap.delete(disconnectedUserId);
+                  releaseChannelRecording(channelId, disconnectedUserId);
                   io.emit("voice-participants-update", {
                     channelId,
                     participants: Array.from(participantsMap.values()),

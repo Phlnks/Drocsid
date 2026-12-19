@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
-import { useAppStore, type VoiceNetworkQuality } from '../store/appStore';
+import { useAppStore, resolveClipsEnabled, type VoiceNetworkQuality } from '../store/appStore';
 import { useInstanceStore } from '../store/instanceStore';
 import { playConnectSound, playDisconnectSound, playScreenShareStartSound, playMuteSound, playUnmuteSound, playDeafenSound, playUndeafenSound } from '../lib/sounds';
 import socket from '../lib/socket';
 import { Room, RoomEvent, Participant, RemoteTrackPublication, RemoteTrack, Track, LocalTrack, LocalVideoTrack, LocalAudioTrack, ConnectionQuality } from 'livekit-client';
 import { createNoiseFilterPipeline, NoiseFilterPipeline } from '../lib/audio/noiseFilter';
 import { createVoiceActivityMeter } from '../lib/audio/voiceActivity';
+import { voiceClipEngine } from '../lib/audio/voiceClipEngine';
 
 
 import { RemoteAudioTrack } from 'livekit-client';
@@ -320,6 +321,9 @@ export default function WebRTCManager() {
   const prevVoiceChannelRef = useRef<string | null>(null);
   const voiceParticipantsMap = useAppStore(state => state.voiceParticipants);
   const voiceParticipants = voiceParticipantsMap[connectedVoiceChannelId || ''] || [];
+  const serverDataCache = useAppStore(state => state.serverDataCache);
+  const serverChannels = useAppStore(state => state.serverChannels);
+  const connectedVoiceServerId = useAppStore(state => state.connectedVoiceServerId);
 
   const [remoteTracks, setRemoteTracks] = useState<Map<string, RemoteAudioTrack>>(new Map());
 
@@ -486,7 +490,11 @@ export default function WebRTCManager() {
 		  socket.emit('voice-state-update', {
 			channelId: connectedVoiceChannelId,
 			userId: currentUser.id,
-			updates: { isMuted: isVoiceMuted, isDeafened },
+			updates: {
+			  isMuted: isVoiceMuted,
+			  isDeafened,
+			  clipsOptOut: Boolean(voiceSettings.clipsOptOut),
+			},
 		  });
 		}
 
@@ -587,6 +595,17 @@ export default function WebRTCManager() {
       noiseFilterPipelineRef.current.setEnabled(voiceSettings.rnnoiseEnabled !== false);
     }
   }, [voiceSettings.rnnoiseEnabled]);
+
+  // ─── Sync clipsOptOut flag to voice room participants ──────────────────────
+  useEffect(() => {
+    if (connectedVoiceChannelId && currentUser) {
+      socket.emit('voice-state-update', {
+        channelId: connectedVoiceChannelId,
+        userId: currentUser.id,
+        updates: { clipsOptOut: Boolean(voiceSettings.clipsOptOut) },
+      });
+    }
+  }, [voiceSettings.clipsOptOut, connectedVoiceChannelId, currentUser]);
 
   // ─── Dynamic update of Microphone Input Gain ───────────────────────────────
   useEffect(() => {
@@ -700,6 +719,7 @@ export default function WebRTCManager() {
           useAppStore.getState().voiceSettings.micGain ?? 100
         );
         noiseFilterPipelineRef.current = pipeline;
+        voiceClipEngine.syncLocalStream(pipeline.outputStream);
         const audioTrackToPublish = pipeline.outputTrack;
 
         const lp = room.localParticipant;
@@ -1536,6 +1556,7 @@ export default function WebRTCManager() {
               currentSettings.micGain ?? 100
             );
             noiseFilterPipelineRef.current = pipeline;
+            voiceClipEngine.syncLocalStream(pipeline.outputStream);
 
             await setupLocalAnalyser(pipeline);
             const audioTrack = pipeline.outputTrack;
@@ -1626,6 +1647,7 @@ export default function WebRTCManager() {
               isMuted: useAppStore.getState().isVoiceMuted,
               isDeafened: useAppStore.getState().isDeafened,
               isStreaming: useAppStore.getState().isScreenSharing,
+              clipsOptOut: Boolean(useAppStore.getState().voiceSettings.clipsOptOut),
               joinedAt: new Date().toISOString()
             }
           });
@@ -1711,6 +1733,7 @@ export default function WebRTCManager() {
               return;
             }
             noiseFilterPipelineRef.current = pipeline;
+            voiceClipEngine.syncLocalStream(pipeline.outputStream);
 
             await setupLocalAnalyser(pipeline);
             if (!isMounted || room.state !== 'connected') {
@@ -1828,6 +1851,8 @@ export default function WebRTCManager() {
           noiseGateCtxRef.current.close().catch(() => {});
           noiseGateCtxRef.current = null;
         }
+        voiceClipEngine.syncLocalStream(null);
+        voiceClipEngine.destroy();
       }
 
       if (roomRef.current) { 
@@ -1872,6 +1897,90 @@ export default function WebRTCManager() {
     });
   }, [viewingScreenShares, isScreenSharing, connectedVoiceChannelId, currentUser]);
 
+  // ─── Sync Electron Audio Clip & Session Engine ─────────────────────────────
+  useEffect(() => {
+    const isElectronEnv =
+      typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron');
+    if (!isElectronEnv) return;
+
+    let resolvedServerId: string | null = null;
+    let resolvedServer: any = null;
+    let resolvedChannel: any = null;
+
+    if (connectedVoiceChannelId) {
+      for (const [sid, entry] of Object.entries(serverDataCache) as [string, any][]) {
+        const found = entry?.channels?.find((c: any) => c.id === connectedVoiceChannelId);
+        if (found) {
+          resolvedChannel = found;
+          resolvedServerId = found.server_id || sid;
+          resolvedServer = entry?.server || null;
+          break;
+        }
+      }
+      if (!resolvedChannel) {
+        for (const [sid, chs] of Object.entries(serverChannels) as [string, any[]][]) {
+          const found = (chs || []).find((c: any) => c.id === connectedVoiceChannelId);
+          if (found) {
+            resolvedChannel = found;
+            resolvedServerId = found.server_id || sid;
+            resolvedServer = (serverDataCache as any)[resolvedServerId]?.server || null;
+            break;
+          }
+        }
+      }
+      if (!resolvedServerId && connectedVoiceServerId) {
+        resolvedServerId = connectedVoiceServerId;
+        resolvedServer = (serverDataCache as any)[connectedVoiceServerId]?.server || null;
+      }
+    }
+
+    const clipsAllowed = Boolean(
+      connectedVoiceChannelId &&
+      resolvedServerId &&
+      resolveClipsEnabled(resolvedServer, resolvedChannel)
+    );
+
+    const isPttMode = voiceSettings.inputMode === 'push_to_talk';
+    const localPttBlocked = isPttMode && !isPTTActive;
+    const { currentUserProfile } = useAuthStore.getState();
+    const userName =
+      currentUserProfile?.username ||
+      currentUserProfile?.display_name ||
+      currentUser?.user_metadata?.username ||
+      currentUser?.email?.split('@')[0] ||
+      'Utilisateur';
+
+    voiceClipEngine.updateContext({
+      channelId: connectedVoiceChannelId,
+      serverId: resolvedServerId,
+      clipsAllowed,
+      bufferEnabled: voiceSettings.audioClipBufferEnabled !== false,
+      localOptOut: Boolean(voiceSettings.clipsOptOut),
+      localMuted: Boolean(isVoiceMuted),
+      localDeafened: Boolean(isDeafened),
+      localPttBlocked,
+      userId: currentUser?.id || null,
+      userName,
+    });
+    voiceClipEngine.syncLocalStream(
+      noiseFilterPipelineRef.current?.outputStream || rawMicStreamRef.current || null
+    );
+    voiceClipEngine.syncRemoteTracks(remoteTracks, voiceParticipants);
+  }, [
+    connectedVoiceChannelId,
+    connectedVoiceServerId,
+    serverDataCache,
+    serverChannels,
+    voiceSettings.audioClipBufferEnabled,
+    voiceSettings.clipsOptOut,
+    voiceSettings.inputMode,
+    isVoiceMuted,
+    isDeafened,
+    isPTTActive,
+    currentUser,
+    remoteTracks,
+    voiceParticipants,
+  ]);
 
 	return (
 	  <>

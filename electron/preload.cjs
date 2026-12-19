@@ -14,6 +14,16 @@ contextBridge.exposeInMainWorld('electron', {
   removeToggleDeafen: (callback) => ipcRenderer.removeListener('toggle-deafen-global', callback),
   onDisconnectVoice: (callback) => ipcRenderer.on('disconnect-voice-global', callback),
   removeDisconnectVoice: (callback) => ipcRenderer.removeListener('disconnect-voice-global', callback),
+  onClipAudioGlobal: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('clip-audio-global', handler);
+    return () => ipcRenderer.removeListener('clip-audio-global', handler);
+  },
+  onClipVideoGlobal: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('clip-video-global', handler);
+    return () => ipcRenderer.removeListener('clip-video-global', handler);
+  },
   updateShortcuts: (shortcuts) => ipcRenderer.send('update-shortcuts', shortcuts),
   updateTray: (state) => ipcRenderer.send('tray-update', state),
   updateVoiceOverlay: (payload) => ipcRenderer.send('voice-overlay:update', payload),
@@ -49,6 +59,16 @@ contextBridge.exposeInMainWorld('electron', {
   getSavedStorage: () => ipcRenderer.invoke('get-saved-storage'),
   saveStorageKey: (key, value) => ipcRenderer.send('save-storage-key', { key, value }),
   removeStorageKey: (key) => ipcRenderer.send('remove-storage-key', key),
+
+  // Clips & session recording local filesystem helpers
+  getClipsDirectory: () => ipcRenderer.invoke('clips:get-directory'),
+  selectClipsDirectory: () => ipcRenderer.invoke('clips:select-directory'),
+  resetClipsDirectory: () => ipcRenderer.invoke('clips:reset-directory'),
+  openClipsDirectory: (dirPath) => ipcRenderer.invoke('clips:open-directory', dirPath),
+  saveClipFile: (payload) => ipcRenderer.invoke('clips:save-file', payload),
+  startClipStreamWrite: (payload) => ipcRenderer.invoke('clips:start-stream-write', payload),
+  writeClipStreamChunk: (payload) => ipcRenderer.invoke('clips:write-stream-chunk', payload),
+  finishClipStreamWrite: (payload) => ipcRenderer.invoke('clips:finish-stream-write', payload),
 
   // File download helper
   downloadFile: (payload) => ipcRenderer.invoke('download-file', payload),

@@ -64,6 +64,8 @@ declare global {
       removeToggleDeafen: (callback: () => void) => void;
       onDisconnectVoice: (callback: () => void) => void;
       removeDisconnectVoice: (callback: () => void) => void;
+      onClipAudioGlobal?: (callback: () => void) => () => void;
+      onClipVideoGlobal?: (callback: () => void) => () => void;
       updateShortcuts: (shortcuts: any) => void;
       updateTray: (state: any) => void;
       updateVoiceOverlay?: (payload: {
@@ -97,6 +99,16 @@ declare global {
       launchLoopbackTest: (pid: number, outputPath?: string) => Promise<LoopbackTestStatusResponse>;
       stopLoopbackTest: () => Promise<LoopbackTestStatusResponse>;
       getLoopbackTestStatus: () => Promise<LoopbackTestStatusResponse>;
+
+      // Clips & session recording local filesystem helpers
+      getClipsDirectory?: () => Promise<{ ok: boolean; directory?: string; defaultDirectory?: string; isDefault?: boolean; fellBack?: boolean; error?: string }>;
+      selectClipsDirectory?: () => Promise<{ ok: boolean; directory?: string; defaultDirectory?: string; isDefault?: boolean; canceled?: boolean; error?: string }>;
+      resetClipsDirectory?: () => Promise<{ ok: boolean; directory?: string; defaultDirectory?: string; isDefault?: boolean; error?: string }>;
+      openClipsDirectory?: (dirPath?: string) => Promise<{ ok: boolean; directory?: string; error?: string }>;
+      saveClipFile?: (payload: { fileName: string; buffer: ArrayBuffer | Uint8Array }) => Promise<{ ok: boolean; filePath?: string; directory?: string; size?: number; fellBack?: boolean; error?: string }>;
+      startClipStreamWrite?: (payload: { fileName: string }) => Promise<{ ok: boolean; streamId?: string; filePath?: string; directory?: string; fellBack?: boolean; error?: string }>;
+      writeClipStreamChunk?: (payload: { streamId: string; chunk: ArrayBuffer | Uint8Array }) => Promise<{ ok: boolean; bytesWritten?: number; error?: string }>;
+      finishClipStreamWrite?: (payload: { streamId: string; discard?: boolean }) => Promise<{ ok: boolean; filePath?: string; bytesWritten?: number; discarded?: boolean; error?: string }>;
 
       // File download and clipboard helpers
       downloadFile?: (payload: { url: string; fileName: string }) => Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }>;
