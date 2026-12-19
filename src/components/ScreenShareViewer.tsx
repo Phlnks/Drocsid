@@ -357,14 +357,13 @@ function FloatingStreamCard({
           {canClip && onClip && (
             <button
               type="button"
-              disabled={clipDisabled}
               onClick={(e) => {
                 e.stopPropagation();
                 onClip();
               }}
               className={`p-1 rounded transition-colors ${
                 clipDisabled
-                  ? 'text-zinc-500 opacity-50 cursor-not-allowed'
+                  ? 'text-zinc-500 opacity-70 hover:text-zinc-300 hover:bg-zinc-700/60'
                   : 'text-indigo-300 hover:text-white hover:bg-indigo-500/30'
               }`}
               title={clipTooltip}

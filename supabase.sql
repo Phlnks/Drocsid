@@ -5,6 +5,8 @@
 -- toutes les tables pour garantir une structure parfaite. 
 -- Ne l'exécutez pas si vous avez des données de production importantes 
 -- sans avoir fait de sauvegarde !
+-- Pour une instance déjà en production (ex: ajout des clips), utilisez
+-- le script idempotent : scripts/migration_clips.sql
 -- ==========================================
 
 -- 1. Enable les extensions nécessaires
@@ -48,6 +50,7 @@ CREATE TABLE public.profiles (
   can_create_servers boolean DEFAULT false, -- Réservé aux admins by default
   max_servers integer DEFAULT 1,
   email text,
+  voice_state jsonb DEFAULT NULL,
   CONSTRAINT profiles_pkey PRIMARY KEY (id)
 );
 
@@ -60,7 +63,7 @@ CREATE TABLE public.servers (
   custom_emojis jsonb DEFAULT '[]'::jsonb,
   soundboard_sounds jsonb DEFAULT '[]'::jsonb,
   default_role_id uuid,
-  clips_enabled boolean DEFAULT true,
+  clips_enabled boolean DEFAULT true, -- Activation globale des clips & enregistrements (défaut: true)
   CONSTRAINT servers_pkey PRIMARY KEY (id)
 );
 
@@ -81,7 +84,7 @@ CREATE TABLE public.channels (
   created_at timestamp with time zone DEFAULT now(),
   last_message_at timestamp with time zone,
   "order" integer DEFAULT 0,
-  clips_enabled boolean DEFAULT NULL,
+  clips_enabled boolean DEFAULT NULL, -- NULL = hérite du serveur, true = autorisé, false = interdit
   CONSTRAINT channels_pkey PRIMARY KEY (id)
 );
 
@@ -91,6 +94,7 @@ CREATE TABLE public.dms (
   created_at timestamp with time zone DEFAULT now(),
   updated_at timestamp with time zone DEFAULT now(),
   last_message_at timestamp with time zone,
+  type text DEFAULT 'dm'::text CHECK (type = ANY (ARRAY['dm'::text, 'group'::text])),
   CONSTRAINT dms_pkey PRIMARY KEY (id)
 );
 

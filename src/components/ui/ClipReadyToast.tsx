@@ -80,9 +80,9 @@ export default function ClipReadyToast() {
         ? fromMap
         : [];
     return source
-      .filter((c: any) => c && (c.type === 'text' || !c.type))
-      .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
-      .map((c: any) => ({ id: c.id, name: c.name, position: c.position }));
+      .filter((c: any) => c && (!c.type || String(c.type).toUpperCase() === 'TEXT'))
+      .sort((a: any, b: any) => (a.order ?? a.position ?? 0) - (b.order ?? b.position ?? 0))
+      .map((c: any) => ({ id: c.id, name: c.name, position: c.order ?? c.position ?? 0 }));
   }, [pendingClip?.serverId, serverDataCache, serverChannels]);
 
   const textChannels = cachedTextChannels.length > 0 ? cachedTextChannels : fallbackChannels;
@@ -108,16 +108,21 @@ export default function ClipReadyToast() {
     if (cachedTextChannels.length > 0) {
       setSelectedChannelId(pickDefaultTextChannel(cachedTextChannels));
     } else if (pendingClip.serverId) {
+      setSelectedChannelId('');
       let cancelled = false;
       supabase
         .from('channels')
-        .select('id, name, type, position')
+        .select('id, name, type, "order"')
         .eq('server_id', pendingClip.serverId)
-        .eq('type', 'text')
-        .order('position', { ascending: true })
-        .then(({ data }) => {
+        .eq('type', 'TEXT')
+        .order('order', { ascending: true })
+        .then(({ data, error }) => {
+          if (error) {
+            console.warn('[ClipReadyToast] Failed to load text channels:', error);
+            return;
+          }
           if (cancelled || !data) return;
-          const mapped = data.map((c: any) => ({ id: c.id, name: c.name, position: c.position }));
+          const mapped = data.map((c: any) => ({ id: c.id, name: c.name, position: c.order ?? 0 }));
           setFallbackChannels(mapped);
           setSelectedChannelId(pickDefaultTextChannel(mapped));
         });
@@ -126,6 +131,14 @@ export default function ClipReadyToast() {
       };
     }
   }, [pendingClip?.id]);
+
+  // Auto-select default text channel if list populates after toast mount
+  useEffect(() => {
+    if (!pendingClip || textChannels.length === 0) return;
+    if (!selectedChannelId || !textChannels.some((c) => c.id === selectedChannelId)) {
+      setSelectedChannelId(pickDefaultTextChannel(textChannels));
+    }
+  }, [pendingClip?.id, textChannels, selectedChannelId]);
 
   // Manage object URL for audio/video preview
   useEffect(() => {
@@ -551,10 +564,12 @@ export default function ClipReadyToast() {
                     className="w-full bg-zinc-950 border border-zinc-700/80 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"
                   >
                     {textChannels.length === 0 ? (
-                      <option value="">{t('clips.noTextChannels', 'Aucun salon texte')}</option>
+                      <option value="" className="bg-zinc-950 text-zinc-400">
+                        {t('clips.noTextChannels', 'Aucun salon texte')}
+                      </option>
                     ) : (
                       textChannels.map((ch) => (
-                        <option key={ch.id} value={ch.id}>
+                        <option key={ch.id} value={ch.id} className="bg-zinc-950 text-zinc-100">
                           #{ch.name}
                         </option>
                       ))
@@ -605,6 +620,11 @@ export default function ClipReadyToast() {
                     type="button"
                     onClick={handlePublish}
                     disabled={!canPublish}
+                    title={
+                      !selectedChannelId
+                        ? t('clips.noTextChannels', 'Aucun salon texte')
+                        : undefined
+                    }
                     className="flex-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors flex items-center justify-center gap-1.5"
                   >
                     <Send className="w-3.5 h-3.5" />

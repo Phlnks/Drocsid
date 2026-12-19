@@ -324,14 +324,17 @@ function rebaseClusterTimestamp(clusterBytes: Uint8Array, newTimestampMs: number
 }
 
 /**
- * Replaces or inserts a Duration (float64 BE) inside the Info element of the initSegment
- * so `<video>` players immediately display the clip's duration and allow accurate seeking.
+ * Replaces or inserts a Duration (float64 BE) inside the Info element of a WebM header/file
+ * so Windows Explorer, VLC, and `<audio>`/`<video>` players immediately display the exact duration.
  */
 function patchInitSegmentDuration(initSegment: Uint8Array, durationMs: number): Uint8Array {
   const infoPos = findElementId(initSegment, 0, ID_INFO);
   if (infoPos < 0) return initSegment;
   const infoSize = readVintSize(initSegment, infoPos + 4);
   if (!infoSize || infoSize.unknown) return initSegment;
+
+  const timecodeScaleNs = parseTimecodeScale(initSegment);
+  const durationUnits = Math.max(0, (durationMs * 1_000_000) / (timecodeScaleNs || 1_000_000));
 
   const infoPayloadStart = infoPos + 4 + infoSize.length;
   const infoPayloadEnd = Math.min(initSegment.length, infoPayloadStart + infoSize.size);
@@ -350,9 +353,9 @@ function patchInitSegmentDuration(initSegment: Uint8Array, durationMs: number): 
       const cloned = initSegment.slice();
       const view = new DataView(cloned.buffer, cloned.byteOffset, cloned.byteLength);
       if (csize.size === 8) {
-        view.setFloat64(pStart, Math.max(0, durationMs), false);
+        view.setFloat64(pStart, durationUnits, false);
       } else {
-        view.setFloat32(pStart, Math.max(0, durationMs), false);
+        view.setFloat32(pStart, durationUnits, false);
       }
       return cloned;
     }
@@ -366,7 +369,7 @@ function patchInitSegmentDuration(initSegment: Uint8Array, durationMs: number): 
   durEl[0] = 0x44;
   durEl[1] = 0x89;
   durEl[2] = 0x88;
-  new DataView(durEl.buffer).setFloat64(3, Math.max(0, durationMs), false);
+  new DataView(durEl.buffer).setFloat64(3, durationUnits, false);
 
   const newInfoSizeVal = infoSize.size + durEl.length;
   // Encode new Info size in 4 bytes (0x10xxxxxx) to safely fit any size up to 256MB
@@ -392,6 +395,40 @@ function patchInitSegmentDuration(initSegment: Uint8Array, durationMs: number): 
   out.set(durEl, pos); pos += durEl.length;
   out.set(suffix, pos);
   return out;
+}
+
+/**
+ * Patches the WebM Duration metadata (`Segment -> Info -> Duration`) on a complete WebM file buffer.
+ * Also handles Segment size adjustment if the Segment header uses a fixed (non-unknown) size.
+ */
+export function patchWebmDuration(bytes: Uint8Array, durationMs: number): Uint8Array {
+  if (!bytes || bytes.length < 32 || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return bytes;
+  }
+  const patched = patchInitSegmentDuration(bytes, durationMs);
+  const delta = patched.length - bytes.length;
+  if (delta <= 0) return patched;
+
+  // If Segment (0x18538067) has a known size, increment it by delta so strict parsers remain valid
+  const segPos = findElementId(patched, 0, 0x18538067);
+  if (segPos >= 0) {
+    const segSize = readVintSize(patched, segPos + 4);
+    if (segSize && !segSize.unknown && segSize.length >= 1 && segSize.length <= 8) {
+      const nextSize = segSize.size + delta;
+      const maxVal = Math.pow(2, 7 * segSize.length) - 2;
+      if (nextSize <= maxVal) {
+        const sizeOffset = segPos + 4;
+        const marker = 1 << (8 - segSize.length);
+        let rem = nextSize;
+        for (let i = segSize.length - 1; i >= 0; i--) {
+          patched[sizeOffset + i] = rem & 0xff;
+          rem = Math.floor(rem / 256);
+        }
+        patched[sizeOffset] = (patched[sizeOffset] & (marker - 1)) | marker;
+      }
+    }
+  }
+  return patched;
 }
 
 /**

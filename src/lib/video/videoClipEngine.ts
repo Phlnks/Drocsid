@@ -362,8 +362,10 @@ class VideoClipEngine {
       const mimeType = chooseVideoMimeType(Boolean(mixedAudioTrack));
       const recorderOptions: MediaRecorderOptions = {
         videoBitsPerSecond: ctx.quality === '720p30' ? BITRATE_720P30_BPS : BITRATE_NATIVE_BPS,
-        audioBitsPerSecond: AUDIO_BITRATE_BPS,
       };
+      if (mixedAudioTrack) {
+        recorderOptions.audioBitsPerSecond = AUDIO_BITRATE_BPS;
+      }
       if (mimeType) recorderOptions.mimeType = mimeType;
 
       const segmenter = new WebmStreamSegmenter({
@@ -378,7 +380,13 @@ class VideoClipEngine {
       });
       this.segmenter = segmenter;
 
-      const recorder = new MediaRecorder(combinedStream, recorderOptions);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(combinedStream, recorderOptions);
+      } catch (recOptErr) {
+        console.warn('[VideoClipEngine] MediaRecorder options rejected, falling back to defaults:', recOptErr);
+        recorder = new MediaRecorder(combinedStream);
+      }
       this.recorder = recorder;
 
       recorder.ondataavailable = (event) => {
@@ -408,6 +416,10 @@ class VideoClipEngine {
       useAppStore.getState().setActiveClipStreamId(ctx.streamUid);
     } catch (err) {
       console.error('[VideoClipEngine] Failed to start video clip buffer:', err);
+      useAppStore.getState().addNotification(
+        i18n.t('clips.recorderUnavailable', 'L’enregistrement audio n’est pas disponible sur cet appareil.'),
+        'error'
+      );
       if (mySeq === this.startSeq) {
         this.teardownPipeline();
       }

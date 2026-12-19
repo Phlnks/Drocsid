@@ -2,6 +2,7 @@ import type { RemoteAudioTrack } from 'livekit-client';
 import i18n from '../../i18n';
 import socket from '../socket';
 import { useAppStore, type ActiveVoiceRecording, type VoiceParticipant } from '../../store/appStore';
+import { patchWebmDuration } from '../video/webmRingBuffer';
 
 const RING_BUFFER_SECONDS = 120;
 const EXPORT_WAV_SAMPLE_RATE = 16000;
@@ -1135,17 +1136,40 @@ class VoiceClipEngine {
       }
 
       if (!discard && finishRes?.ok && serverId && channelId) {
-        const finalSize = finishRes.bytesWritten || bytesWritten;
-        const durationSec = Math.max(1, Math.round((Date.now() - startedAtMs) / 1000));
-        const blob = !overflow && finalChunks.length > 0
+        const durationMs = Math.max(500, Date.now() - startedAtMs);
+        const durationSec = Math.max(1, Math.round(durationMs / 1000));
+        let finalSize = finishRes.bytesWritten || bytesWritten;
+        let finalPath = finishRes.filePath || filePath;
+        let blob: Blob | null = !overflow && finalChunks.length > 0
           ? new Blob(finalChunks, { type: mimeType })
           : null;
+
+        // Patch WebM Info.Duration so Windows Explorer and players show the exact duration
+        if (blob && mimeType.includes('webm')) {
+          try {
+            const rawBytes = new Uint8Array(await blob.arrayBuffer());
+            const patchedBytes = patchWebmDuration(rawBytes, durationMs);
+            if (patchedBytes !== rawBytes) {
+              blob = new Blob([patchedBytes.slice()], { type: mimeType });
+              const rewriteRes = await window.electron?.saveClipFile?.({
+                fileName,
+                buffer: patchedBytes,
+              });
+              if (rewriteRes?.ok) {
+                finalSize = rewriteRes.size || patchedBytes.byteLength;
+                if (rewriteRes.filePath) finalPath = rewriteRes.filePath;
+              }
+            }
+          } catch (patchErr) {
+            console.warn('[VoiceClipEngine] Could not patch WebM duration header:', patchErr);
+          }
+        }
 
         store.setPendingClip({
           id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           kind: 'session-recording',
           fileName,
-          filePath: finishRes.filePath || filePath,
+          filePath: finalPath,
           directory,
           blob,
           sizeBytes: finalSize,

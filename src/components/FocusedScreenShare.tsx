@@ -164,7 +164,6 @@ export default function FocusedScreenShare() {
             >
               <button
                 type="button"
-                disabled={!videoBufferEnabled || !videoClipBufferActive}
                 onClick={() => {
                   void videoClipEngine.captureVideoClip();
                 }}
@@ -172,7 +171,7 @@ export default function FocusedScreenShare() {
                   'hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium border backdrop-blur-sm transition-colors',
                   videoBufferEnabled && videoClipBufferActive
                     ? 'bg-indigo-600/85 border-indigo-400/60 text-white hover:bg-indigo-500'
-                    : 'bg-black/55 border-white/10 text-zinc-400 opacity-60 cursor-not-allowed'
+                    : 'bg-black/55 border-white/10 text-zinc-400 hover:text-zinc-200 hover:bg-black/80'
                 )}
               >
                 <Scissors className="w-3.5 h-3.5" />
