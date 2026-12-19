@@ -103,6 +103,7 @@ export default function VideoPlayer({
     let cancelled = false;
     let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
     let watchdogInterval: ReturnType<typeof setInterval> | null = null;
+    let rebindRafId: number | null = null;
 
     const updateHasAudio = () => {
       if (cancelled) return;
@@ -138,7 +139,9 @@ export default function VideoPlayer({
       } else {
         // Force un rebind propre en cas de track gelée
         el.srcObject = null;
-        requestAnimationFrame(() => {
+        if (rebindRafId !== null) cancelAnimationFrame(rebindRafId);
+        rebindRafId = requestAnimationFrame(() => {
+          rebindRafId = null;
           if (cancelled || !videoRef.current) return;
           videoRef.current.srcObject = stream;
           safePlay();
@@ -217,6 +220,10 @@ export default function VideoPlayer({
       cancelled = true;
       if (fallbackTimeout) clearTimeout(fallbackTimeout);
       if (watchdogInterval) clearInterval(watchdogInterval);
+      if (rebindRafId !== null) {
+        cancelAnimationFrame(rebindRafId);
+        rebindRafId = null;
+      }
 
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('canplay', handleCanPlay);
@@ -227,12 +234,11 @@ export default function VideoPlayer({
         videoTrack.removeEventListener('unmute', handleVideoTrackUnmute);
       }
 
-      if (videoRef.current) {
-        videoRef.current.pause();
-        videoRef.current.srcObject = null;
-        videoRef.current.removeAttribute('src');
-        videoRef.current.load();
-      }
+      video.muted = true;
+      video.pause();
+      video.srcObject = null;
+      video.removeAttribute('src');
+      video.load();
     };
   }, [stream, muted]); // ← Volume retiré des dépendances intentionnellement
 

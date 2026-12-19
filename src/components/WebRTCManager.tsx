@@ -1464,9 +1464,16 @@ export default function WebRTCManager() {
 
 		room.on(RoomEvent.ParticipantDisconnected, p => {
 		  if (p.identity?.endsWith('-appaudio')) {
+			const ownerId = p.identity.replace(/-appaudio$/, '');
 			console.log('[StreamAudio:room] appaudio publisher disconnected', {
 			  identity: p.identity,
-			  ownerId: p.identity.replace(/-appaudio$/, ''),
+			  ownerId,
+			});
+			setRemoteScreenShareAudioTracks(prev => {
+			  if (!prev[ownerId]) return prev;
+			  const next = { ...prev };
+			  delete next[ownerId];
+			  return next;
 			});
 			return;
 		  }

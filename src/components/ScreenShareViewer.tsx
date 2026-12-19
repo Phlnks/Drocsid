@@ -97,9 +97,16 @@ function StreamAudioPlayer({
     });
 
     return () => {
-      track.detach(el);
+      el.muted = true;
+      try {
+        track.detach(el);
+      } catch {
+        // Ignore detach errors if track already ended
+      }
       el.pause();
       el.srcObject = null;
+      el.removeAttribute('src');
+      el.load();
       audioRef.current = null;
     };
   }, [ownerId, track]);
@@ -493,6 +500,7 @@ export default function ScreenShareViewer() {
     typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron');
 
   const [poppedOutStreams, setPoppedOutStreams] = useState<Set<string>>(new Set());
+  const pipWindowsRef = useRef<Map<string, { win: Window; video: HTMLVideoElement }>>(new Map());
 
   // Resolve server/channel clip permission for the currently connected voice channel
   let resolvedServerId: string | null = null;
@@ -609,11 +617,54 @@ export default function ScreenShareViewer() {
     };
   }, [isElectron]);
 
+  const closePipWindow = (uid: string) => {
+    const entry = pipWindowsRef.current.get(uid);
+    if (!entry) return;
+    pipWindowsRef.current.delete(uid);
+    try {
+      entry.video.muted = true;
+      entry.video.pause();
+      entry.video.srcObject = null;
+      entry.video.removeAttribute('src');
+      entry.video.load();
+    } catch {
+      // Ignore cleanup errors on closing PiP window
+    }
+    try {
+      if (!entry.win.closed) entry.win.close();
+    } catch {
+      // Ignore close errors
+    }
+  };
+
+  useEffect(() => {
+    for (const uid of Array.from(pipWindowsRef.current.keys())) {
+      if (!connectedVoiceChannelId || !viewingScreenShares.has(uid)) {
+        closePipWindow(uid);
+        setPoppedOutStreams((prev) => {
+          if (!prev.has(uid)) return prev;
+          const next = new Set(prev);
+          next.delete(uid);
+          return next;
+        });
+      }
+    }
+  }, [connectedVoiceChannelId, viewingScreenShares]);
+
+  useEffect(() => {
+    return () => {
+      for (const uid of Array.from(pipWindowsRef.current.keys())) {
+        closePipWindow(uid);
+      }
+    };
+  }, []);
+
   const handlePopOut = async (uid: string, stream: MediaStream) => {
     if (!connectedVoiceChannelId) return;
 
     if ('documentPictureInPicture' in window) {
       try {
+        closePipWindow(uid);
         const pipWindow = await (window as any).documentPictureInPicture.requestWindow({
           width: 800,
           height: 600,
@@ -640,10 +691,16 @@ export default function ScreenShareViewer() {
         pipWindow.document.body.style.backgroundColor = '#000';
         pipWindow.document.body.appendChild(wrapper);
 
+        pipWindowsRef.current.set(uid, { win: pipWindow, video });
         setPoppedOutStreams(prev => new Set(prev).add(uid));
 
         pipWindow.addEventListener('pagehide', () => {
+          pipWindowsRef.current.delete(uid);
+          video.muted = true;
+          video.pause();
           video.srcObject = null;
+          video.removeAttribute('src');
+          video.load();
           setPoppedOutStreams(prev => {
             const next = new Set(prev);
             next.delete(uid);
