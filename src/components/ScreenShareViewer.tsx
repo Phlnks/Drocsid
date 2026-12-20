@@ -3,6 +3,7 @@ import { X, ExternalLink, Maximize2, GripHorizontal, Scissors } from 'lucide-rea
 import { useAppStore, resolveClipsEnabled } from '../store/appStore';
 import { useAuthStore } from '../store/authStore';
 import VideoPlayer from './VideoPlayer';
+import StreamPausedOverlay from './StreamPausedOverlay';
 import type { RemoteAudioTrack } from 'livekit-client';
 import { useTranslation } from 'react-i18next';
 import { useEscapeKey } from '../lib/useEscapeKey';
@@ -142,6 +143,7 @@ function FloatingStreamCard({
   index,
   title,
   isOwnStream,
+  isPaused,
   hasSeparateRemoteAudio,
   streamVolume,
   isMuted,
@@ -162,6 +164,7 @@ function FloatingStreamCard({
   index: number;
   title: string;
   isOwnStream: boolean;
+  isPaused?: boolean;
   hasSeparateRemoteAudio: boolean;
   streamVolume: number;
   isMuted: boolean;
@@ -430,6 +433,7 @@ function FloatingStreamCard({
           onToggleMuted={onToggleMuted}
           showFullscreenButton={true}
         />
+        {isPaused && <StreamPausedOverlay isOwnStream={isOwnStream} compact />}
       </div>
 
       {/* Poignées de redimensionnement */}
@@ -489,6 +493,8 @@ export default function ScreenShareViewer() {
     serverChannels,
     videoClipBufferActive,
     activeClipStreamId,
+    isLocalStreamPaused,
+    voiceParticipants,
     setStreamVolume,
     setIsStreamVolumeMuted,
     setViewingScreenShares,
@@ -772,6 +778,12 @@ export default function ScreenShareViewer() {
       {visibleFloatingStreams.map(([uid, stream], idx) => {
         const isOwnStream = uid === currentUser?.id;
         const hasSeparateRemoteAudio = !isOwnStream && !!remoteScreenShareAudioTracks[uid];
+        const streamOwnerParticipant = connectedVoiceChannelId
+          ? (voiceParticipants[connectedVoiceChannelId] || []).find((p: any) => p.id === uid)
+          : null;
+        const isPaused = isOwnStream
+          ? isLocalStreamPaused
+          : Boolean(streamOwnerParticipant?.isStreamPaused);
 
         return (
           <FloatingStreamCard
@@ -781,6 +793,7 @@ export default function ScreenShareViewer() {
             index={idx}
             title={isOwnStream ? t('voice.yourScreenShare') : t('voice.screenShare')}
             isOwnStream={isOwnStream}
+            isPaused={isPaused}
             hasSeparateRemoteAudio={hasSeparateRemoteAudio}
             streamVolume={streamVolume}
             isMuted={isStreamVolumeMuted}
@@ -847,6 +860,12 @@ export default function ScreenShareViewer() {
 
               const isOwnStream = uid === currentUser?.id;
               const hasSeparateRemoteAudio = !isOwnStream && !!remoteScreenShareAudioTracks[uid];
+              const streamOwnerParticipant = connectedVoiceChannelId
+                ? (voiceParticipants[connectedVoiceChannelId] || []).find((p: any) => p.id === uid)
+                : null;
+              const isPaused = isOwnStream
+                ? isLocalStreamPaused
+                : Boolean(streamOwnerParticipant?.isStreamPaused);
 
               return (
                 <div
@@ -873,6 +892,7 @@ export default function ScreenShareViewer() {
                     onVolumeChange={setStreamVolume}
                     onToggleMuted={() => setIsStreamVolumeMuted(!isStreamVolumeMuted)}
                   />
+                  {isPaused && <StreamPausedOverlay isOwnStream={isOwnStream} compact />}
                 </div>
               );
             })}

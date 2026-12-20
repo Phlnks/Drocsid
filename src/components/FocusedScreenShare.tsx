@@ -8,6 +8,7 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from './ui/Tooltip';
 import { videoClipEngine } from '../lib/video/videoClipEngine';
+import StreamPausedOverlay from './StreamPausedOverlay';
 
 export default function FocusedScreenShare() {
   const { t } = useTranslation();
@@ -35,6 +36,8 @@ export default function FocusedScreenShare() {
     serverChannels,
     voiceSettings,
     videoClipBufferActive,
+    isLocalStreamPaused,
+    voiceParticipants,
   } = useAppStore();
 
   const isElectron =
@@ -88,6 +91,13 @@ export default function FocusedScreenShare() {
     !!activeStreamFocus &&
     !isOwnStream &&
     !!remoteScreenShareAudioTracks[activeStreamFocus];
+
+  const streamOwnerParticipant = connectedVoiceChannelId && activeStreamFocus
+    ? (voiceParticipants[connectedVoiceChannelId] || []).find((p: any) => p.id === activeStreamFocus)
+    : null;
+  const isStreamOwnerPaused = isOwnStream
+    ? isLocalStreamPaused
+    : Boolean(streamOwnerParticipant?.isStreamPaused);
 
   useEffect(() => {
     if (activeStreamFocus && activeStreamFocus !== currentUser?.id && !globalProfiles[activeStreamFocus]) {
@@ -301,6 +311,7 @@ export default function FocusedScreenShare() {
           showFullscreenButton={true}
           allowDoubleClickFullscreen={true}
         />
+        {isStreamOwnerPaused && <StreamPausedOverlay isOwnStream={isOwnStream} />}
       </div>
     </div>
   );

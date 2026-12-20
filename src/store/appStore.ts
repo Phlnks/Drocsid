@@ -19,7 +19,7 @@ function participantsSig(arr: any[] | undefined): string {
       const viewing = Array.isArray(p.viewingStreams)
         ? [...p.viewingStreams].map(String).sort().join(',')
         : '';
-      return `${p.id}:${p.isMuted ? 1 : 0}:${p.isDeafened ? 1 : 0}:${p.isStreaming ? 1 : 0}:${p.clipsOptOut ? 1 : 0}:${viewing}`;
+      return `${p.id}:${p.isMuted ? 1 : 0}:${p.isDeafened ? 1 : 0}:${p.isStreaming ? 1 : 0}:${p.isStreamPaused ? 1 : 0}:${p.clipsOptOut ? 1 : 0}:${viewing}`;
     })
     .sort()
     .join('|');
@@ -350,6 +350,7 @@ interface AppState {
   channelNotifPrefs: Record<string, NotificationLevel>;
   keybinds: Keybinds;
   isScreenSharing: boolean;
+  isLocalStreamPaused: boolean;
   screenShareQuality: ScreenShareQuality | null;
   localScreenShareStream: MediaStream | null;
   
@@ -439,6 +440,7 @@ interface AppState {
   toggleMuteDm: (dmId: string) => void;
   setKeybinds: (keybinds: Partial<Keybinds>) => void;
   setIsScreenSharing: (isSharing: boolean) => void;
+  setIsLocalStreamPaused: (paused: boolean) => void;
   setScreenShareQuality: (quality: ScreenShareQuality | null) => void;
   setLocalScreenShareStream: (stream: MediaStream | null) => void;
   setRemoteScreenShares: (shares: Record<string, MediaStream> | ((prev: Record<string, MediaStream>) => Record<string, MediaStream>)) => void;
@@ -554,6 +556,7 @@ export const useAppStore = create<AppState>((set) => ({
   serverNotifPrefs: loadInitialServerNotifPrefs(),
   channelNotifPrefs: safeParse('drocsid-channel-notif-prefs', {}),
   isScreenSharing: false,
+  isLocalStreamPaused: false,
   screenShareQuality: null,
   localScreenShareStream: null,
 
@@ -797,7 +800,11 @@ export const useAppStore = create<AppState>((set) => ({
     
     return { keybinds: newKeybinds };
   }),
-  setIsScreenSharing: (isSharing) => set({ isScreenSharing: isSharing }),
+  setIsScreenSharing: (isSharing) => set((state) => ({
+    isScreenSharing: isSharing,
+    isLocalStreamPaused: isSharing ? state.isLocalStreamPaused : false,
+  })),
+  setIsLocalStreamPaused: (paused) => set({ isLocalStreamPaused: paused }),
   setScreenShareQuality: (quality) => set({ screenShareQuality: quality }),
   setLocalScreenShareStream: (stream) => set((state) => {
     if (stream === null && state.localScreenShareStream) {

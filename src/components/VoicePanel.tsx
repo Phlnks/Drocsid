@@ -281,6 +281,36 @@ export default function VoicePanel() {
     };
   }, [isElectron, isScreenSharing, isStreamPaused, activeShareSource?.type, activeShareSource?.hwnd, activeShareSource?.id, localScreenShareStream]);
 
+  // ─── Sync état pause / fenêtre réduite vers le store (diffusé aux viewers) ─
+  useEffect(() => {
+    const { setIsLocalStreamPaused } = useAppStore.getState();
+    const shouldPause = Boolean(isElectron && isScreenSharing && (isStreamPaused || isWindowFrozen));
+
+    if (!shouldPause) {
+      setIsLocalStreamPaused(false);
+      return;
+    }
+
+    if (isStreamPaused) {
+      setIsLocalStreamPaused(true);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      useAppStore.getState().setIsLocalStreamPaused(true);
+    }, 600);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isElectron, isScreenSharing, isStreamPaused, isWindowFrozen]);
+
+  useEffect(() => {
+    return () => {
+      useAppStore.getState().setIsLocalStreamPaused(false);
+    };
+  }, []);
+
   // ─── Infos channel ─────────────────────────────────────────────────────────
   useEffect(() => {
     if (!connectedVoiceChannelId || !currentUser) return;

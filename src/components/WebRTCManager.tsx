@@ -92,6 +92,7 @@ export default function WebRTCManager() {
 	  isPTTActive,
 	  setConnectedVoiceChannelId,
 	  isScreenSharing,
+	  isLocalStreamPaused,
 	  setIsScreenSharing,
 	  screenShareQuality,
 	  localScreenShareStream,
@@ -1777,6 +1778,7 @@ export default function WebRTCManager() {
               isMuted: useAppStore.getState().isVoiceMuted,
               isDeafened: useAppStore.getState().isDeafened,
               isStreaming: useAppStore.getState().isScreenSharing,
+              isStreamPaused: Boolean(useAppStore.getState().isScreenSharing && useAppStore.getState().isLocalStreamPaused),
               viewingStreams: Array.from(useAppStore.getState().viewingScreenShares),
               clipsOptOut: Boolean(useAppStore.getState().voiceSettings.clipsOptOut),
               joinedAt: new Date().toISOString()
@@ -2024,9 +2026,13 @@ export default function WebRTCManager() {
     socket.emit('voice-state-update', {
       channelId: connectedVoiceChannelId,
       userId: currentUser.id,
-      updates: { viewingStreams: Array.from(viewingScreenShares), isStreaming: isScreenSharing }
+      updates: {
+        viewingStreams: Array.from(viewingScreenShares),
+        isStreaming: isScreenSharing,
+        isStreamPaused: Boolean(isScreenSharing && isLocalStreamPaused),
+      }
     });
-  }, [viewingScreenShares, isScreenSharing, connectedVoiceChannelId, currentUser]);
+  }, [viewingScreenShares, isScreenSharing, isLocalStreamPaused, connectedVoiceChannelId, currentUser]);
 
   // ─── Sync Electron Audio Clip & Session Engine ─────────────────────────────
   useEffect(() => {
