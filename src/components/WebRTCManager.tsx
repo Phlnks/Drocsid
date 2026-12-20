@@ -114,6 +114,7 @@ export default function WebRTCManager() {
   // Refs pour les tracks publiées — vidéo ET audio du screen share
   const publishedScreenTrackRef = useRef<LocalVideoTrack | null>(null);
   const publishedScreenAudioTrackRef = useRef<LocalAudioTrack | null>(null);
+  const screenShareOpQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isElectron = navigator.userAgent.toLowerCase().includes('electron');
 
   const noiseGateCtxRef = useRef<AudioContext | null>(null);
@@ -815,26 +816,34 @@ export default function WebRTCManager() {
   }, [voiceSettings.selectedSpeakerId]);
 
 
-  // Screen share publish vidéo / audio
+  // Screen share publish vidéo / audio (file séquentielle pour éviter toute course unpublish/publish)
   useEffect(() => {
     if (!connectedVoiceChannelId || !currentUser || !connectedRoom || connectedRoom.state !== 'connected') return;
 
     let cancelled = false;
+    const targetStream = localScreenShareStream;
+    const targetShareSource = activeShareSource;
+    const targetHasAudio = screenShareHasAudio;
+
     const updateScreenshare = async () => {
       try {
+        if (connectedRoom.state !== 'connected') return;
         const participant = connectedRoom.localParticipant;
-        if (!participant || cancelled) return;
+        if (!participant) return;
 
-        if (localScreenShareStream) {
-          const videoTrack = localScreenShareStream.getVideoTracks()[0];
-          const browserScreenAudioTrack = localScreenShareStream.getAudioTracks()[0];
+        if (targetStream) {
+          // Ne pas publier un flux déjà remplacé pendant l'attente dans la file
+          if (cancelled) return;
+
+          const videoTrack = targetStream.getVideoTracks()[0];
+          const browserScreenAudioTrack = targetStream.getAudioTracks()[0];
 
           const isNativeWindowAppAudio =
-            activeShareSource?.type === 'window';
+            targetShareSource?.type === 'window';
 
           const shouldPublishBrowserScreenAudio =
             !isNativeWindowAppAudio &&
-            !!screenShareHasAudio &&
+            !!targetHasAudio &&
             !!browserScreenAudioTrack;
 
           // Vidéo
@@ -845,10 +854,18 @@ export default function WebRTCManager() {
                 console.log('[WebRTC] Screen video track replaced (hot swap)');
               } catch (e) {
                 console.warn('[WebRTC] replaceTrack failed, republishing video', e);
-                await participant.unpublishTrack(publishedScreenTrackRef.current);
+                const oldTrack = publishedScreenTrackRef.current;
                 publishedScreenTrackRef.current = null;
+                (useAppStore.getState() as any).publishedScreenTrack = null;
+                await participant.unpublishTrack(oldTrack).catch((unpubErr) => {
+                  console.warn('[WebRTC] unpublish old screen track failed:', unpubErr);
+                });
+
+                if (cancelled || connectedRoom.state !== 'connected') return;
 
                 const lvt = new LocalVideoTrack(videoTrack, undefined, false);
+                publishedScreenTrackRef.current = lvt;
+                (useAppStore.getState() as any).publishedScreenTrack = lvt;
                 await participant.publishTrack(lvt, {
                   name: 'screen',
                   source: Track.Source.ScreenShare,
@@ -859,76 +876,103 @@ export default function WebRTCManager() {
                     priority: 'high',
                   },
                 });
-
-                publishedScreenTrackRef.current = lvt;
-                (useAppStore.getState() as any).publishedScreenTrack = lvt;
               }
             } else {
               const lvt = new LocalVideoTrack(videoTrack, undefined, false);
-              await participant.publishTrack(lvt, {
-                name: 'screen',
-                source: Track.Source.ScreenShare,
-                simulcast: false,
-                videoEncoding: {
-                  maxBitrate: 3000000,
-                  maxFramerate: 60,
-                  priority: 'high',
-                },
-              });
-
               publishedScreenTrackRef.current = lvt;
               (useAppStore.getState() as any).publishedScreenTrack = lvt;
-              console.log('[WebRTC] Screen video track published');
+              try {
+                await participant.publishTrack(lvt, {
+                  name: 'screen',
+                  source: Track.Source.ScreenShare,
+                  simulcast: false,
+                  videoEncoding: {
+                    maxBitrate: 3000000,
+                    maxFramerate: 60,
+                    priority: 'high',
+                  },
+                });
+                console.log('[WebRTC] Screen video track published');
+              } catch (pubErr) {
+                if (publishedScreenTrackRef.current === lvt) {
+                  publishedScreenTrackRef.current = null;
+                  (useAppStore.getState() as any).publishedScreenTrack = null;
+                }
+                throw pubErr;
+              }
             }
           }
+
+          if (cancelled || connectedRoom.state !== 'connected') return;
 
           // Audio navigateur / desktop classique
           if (shouldPublishBrowserScreenAudio && browserScreenAudioTrack) {
             if (!publishedScreenAudioTrackRef.current) {
+              const lat = new LocalAudioTrack(browserScreenAudioTrack, undefined, false);
+              publishedScreenAudioTrackRef.current = lat;
               try {
-                const lat = new LocalAudioTrack(browserScreenAudioTrack, undefined, false);
                 await participant.publishTrack(lat, {
                   name: 'screen-audio',
                   source: Track.Source.ScreenShareAudio,
                 });
-
-                publishedScreenAudioTrackRef.current = lat;
                 console.log('[WebRTC] Screen audio track published');
               } catch (e) {
+                if (publishedScreenAudioTrackRef.current === lat) {
+                  publishedScreenAudioTrackRef.current = null;
+                }
                 console.warn('[WebRTC] Screen audio publish failed', e);
               }
             }
           } else if (publishedScreenAudioTrackRef.current) {
+            const oldAudio = publishedScreenAudioTrackRef.current;
             try {
-              await participant.unpublishTrack(publishedScreenAudioTrackRef.current);
-              publishedScreenAudioTrackRef.current = null;
+              await participant.unpublishTrack(oldAudio);
               console.log('[WebRTC] Screen audio unpublished');
             } catch (e) {
               console.warn('[WebRTC] Screen audio unpublish failed', e);
+            } finally {
+              if (publishedScreenAudioTrackRef.current === oldAudio) {
+                publishedScreenAudioTrackRef.current = null;
+              }
             }
           }
         } else {
-          // Arrêt du partage
+          // Arrêt du partage : attendre la dépublication complète avant toute nouvelle publication
+          const videoTracksToUnpublish = new Set<LocalTrack>();
           if (publishedScreenTrackRef.current) {
-            participant.getTrackPublications().forEach((pub) => {
-              if (pub.source === Track.Source.ScreenShare && pub.track) {
-                participant.unpublishTrack(pub.track as LocalTrack);
-              }
-            });
+            videoTracksToUnpublish.add(publishedScreenTrackRef.current);
+          }
+          participant.getTrackPublications().forEach((pub) => {
+            if (pub.source === Track.Source.ScreenShare && pub.track) {
+              videoTracksToUnpublish.add(pub.track as LocalTrack);
+            }
+          });
 
+          if (videoTracksToUnpublish.size > 0) {
+            await Promise.allSettled(
+              Array.from(videoTracksToUnpublish).map((t) => participant.unpublishTrack(t))
+            );
             publishedScreenTrackRef.current = null;
             (useAppStore.getState() as any).publishedScreenTrack = null;
             console.log('[WebRTC] Screen video track unpublished');
           }
 
+          const audioTracksToUnpublish = new Set<LocalTrack>();
           if (publishedScreenAudioTrackRef.current) {
-            try {
-              await participant.unpublishTrack(publishedScreenAudioTrackRef.current);
-              publishedScreenAudioTrackRef.current = null;
-              console.log('[WebRTC] Screen audio track unpublished');
-            } catch (e) {
-              console.warn('[WebRTC] Screen audio unpublish failed', e);
+            audioTracksToUnpublish.add(publishedScreenAudioTrackRef.current);
+          }
+          participant.getTrackPublications().forEach((pub) => {
+            if (pub.source === Track.Source.ScreenShareAudio && pub.track) {
+              audioTracksToUnpublish.add(pub.track as LocalTrack);
             }
+          });
+
+          if (audioTracksToUnpublish.size > 0) {
+            await Promise.allSettled(
+              Array.from(audioTracksToUnpublish).map((t) => participant.unpublishTrack(t))
+            );
+            publishedScreenAudioTrackRef.current = null;
+            console.log('[WebRTC] Screen audio track unpublished');
           }
         }
       } catch (e) {
@@ -936,7 +980,10 @@ export default function WebRTCManager() {
       }
     };
 
-    updateScreenshare();
+    screenShareOpQueueRef.current = screenShareOpQueueRef.current
+      .catch(() => {})
+      .then(updateScreenshare);
+
     return () => {
       cancelled = true;
     };
@@ -1009,18 +1056,21 @@ export default function WebRTCManager() {
   }, [connectedVoiceChannelId, currentUser]);
 
 
-  // ─── Sync remote streams / participants ────────────────────────────────────
+  // ─── Sync local screen share viewing state ─────────────────────────────────
+  // LiveKit (TrackUnsubscribed / ParticipantDisconnected) est la source de vérité
+  // pour les flux distants afin d'éviter qu'un flag Socket tardif n'écrase un nouveau stream.
   useEffect(() => {
-    voiceParticipants.forEach(p => {
-      const isMe = p.id === currentUser?.id;
-      const isStillStreaming = isMe ? isScreenSharing : p.isStreaming;
-      if (!isStillStreaming) {
-        setRemoteScreenShares(prev => { if (!prev[p.id]) return prev; const m = { ...prev }; delete m[p.id]; return m; });
-        setViewingScreenShares(prev => { if (!prev.has(p.id)) return prev; const n = new Set(prev); n.delete(p.id); return n; });
-        if (useAppStore.getState().activeStreamFocus === p.id) setActiveStreamFocus(null);
-      }
+    if (!currentUser?.id || isScreenSharing) return;
+    setViewingScreenShares(prev => {
+      if (!prev.has(currentUser.id)) return prev;
+      const n = new Set(prev);
+      n.delete(currentUser.id);
+      return n;
     });
-  }, [voiceParticipants, currentUser, isScreenSharing, setRemoteScreenShares, setViewingScreenShares, setActiveStreamFocus]);
+    if (useAppStore.getState().activeStreamFocus === currentUser.id) {
+      setActiveStreamFocus(null);
+    }
+  }, [currentUser?.id, isScreenSharing, setViewingScreenShares, setActiveStreamFocus]);
 
 
   // ─── Écouter TrackMuted/TrackUnmuted LiveKit côté spectateurs ─────────────
@@ -1381,24 +1431,25 @@ export default function WebRTCManager() {
 		  
           if (track.kind === Track.Kind.Video && track.source === Track.Source.ScreenShare) {
             // ✅ Toujours créer un nouveau MediaStream pour forcer le re-render du VideoPlayer
-            // Récupérer les éventuelles audio tracks déjà présentes dans l'ancien stream
+            // Conserver uniquement les audio tracks encore actives
             const existing = useAppStore.getState().remoteScreenShares[participant.identity];
-            const audioTracks = existing ? existing.getAudioTracks() : [];
+            const audioTracks = existing
+              ? existing.getAudioTracks().filter(t => t.readyState === 'live')
+              : [];
             const stream = new MediaStream([track.mediaStreamTrack, ...audioTracks]);
             setRemoteScreenShares(prev => ({ ...prev, [participant.identity]: stream }));
 
           } else if (track.kind === Track.Kind.Audio && track.source === Track.Source.ScreenShareAudio) {
             const existing = useAppStore.getState().remoteScreenShares[participant.identity];
             if (existing) {
-              // ✅ Nouveau MediaStream avec vidéo + audio pour forcer le re-render
-              const videoTracks = existing.getVideoTracks();
+              // ✅ Nouveau MediaStream avec vidéo active + audio pour forcer le re-render
+              const videoTracks = existing.getVideoTracks().filter(t => t.readyState === 'live');
               const stream = new MediaStream([...videoTracks, track.mediaStreamTrack]);
               setRemoteScreenShares(prev => ({ ...prev, [participant.identity]: stream }));
             } else {
               // Audio arrivé avant la vidéo — stocker temporairement
               const stream = new MediaStream([track.mediaStreamTrack]);
               setRemoteScreenShares(prev => ({ ...prev, [participant.identity]: stream }));
-            
             }
             console.log(`[WebRTC] Screen share audio merged into video stream for ${participant.identity}`);
 
@@ -1423,6 +1474,15 @@ export default function WebRTCManager() {
 				});
 
 				setRemoteScreenShareAudioTracks(prev => {
+				  const current = prev[ownerId];
+				  if (!current) return prev;
+				  if (
+					current.mediaStreamTrack?.id &&
+					track.mediaStreamTrack?.id &&
+					current.mediaStreamTrack.id !== track.mediaStreamTrack.id
+				  ) {
+					return prev;
+				  }
 				  const next = { ...prev };
 				  delete next[ownerId];
 				  return next;
@@ -1431,18 +1491,54 @@ export default function WebRTCManager() {
 				return;
 			  }
 			
-          if (track.kind === Track.Kind.Video) {
-            setRemoteScreenShares(prev => { const map = { ...prev }; delete map[participant.identity]; return map; });
-            useAppStore.getState().setViewingScreenShares(prev => { const next = new Set(prev); next.delete(participant.identity); return next; });
-            if (useAppStore.getState().activeStreamFocus === participant.identity) useAppStore.getState().setActiveStreamFocus(null);
+          if (track.kind === Track.Kind.Video && track.source === Track.Source.ScreenShare) {
+            const existing = useAppStore.getState().remoteScreenShares[participant.identity];
+            const currentVideo = existing?.getVideoTracks()[0];
+            if (currentVideo && currentVideo.id !== track.mediaStreamTrack.id) {
+              console.log('[WebRTC] Ignoring stale ScreenShare TrackUnsubscribed for', participant.identity, {
+                unsubscribedId: track.mediaStreamTrack.id,
+                currentId: currentVideo.id,
+              });
+              return;
+            }
+
+            setRemoteScreenShares(prev => {
+              const current = prev[participant.identity];
+              if (!current) return prev;
+              const videoInPrev = current.getVideoTracks()[0];
+              if (videoInPrev && videoInPrev.id !== track.mediaStreamTrack.id) return prev;
+              const map = { ...prev };
+              delete map[participant.identity];
+              return map;
+            });
+            useAppStore.getState().setViewingScreenShares(prev => {
+              if (!prev.has(participant.identity)) return prev;
+              const next = new Set(prev);
+              next.delete(participant.identity);
+              return next;
+            });
+            if (useAppStore.getState().activeStreamFocus === participant.identity) {
+              useAppStore.getState().setActiveStreamFocus(null);
+            }
 
           } else if (track.kind === Track.Kind.Audio && track.source === Track.Source.ScreenShareAudio) {
-            // ✅ Retirer la track audio du stream vidéo combiné
-            const existing = useAppStore.getState().remoteScreenShares[participant.identity];
-            if (existing) {
-              existing.removeTrack(track.mediaStreamTrack);
-              setRemoteScreenShares(prev => ({ ...prev, [participant.identity]: existing }));
-            }
+            setRemoteScreenShares(prev => {
+              const existing = prev[participant.identity];
+              if (!existing) return prev;
+              const hasMatchingAudio = existing.getAudioTracks().some(t => t.id === track.mediaStreamTrack.id);
+              if (!hasMatchingAudio) return prev;
+              const remainingVideo = existing.getVideoTracks();
+              const remainingAudio = existing.getAudioTracks().filter(t => t.id !== track.mediaStreamTrack.id);
+              if (remainingVideo.length === 0 && remainingAudio.length === 0) {
+                const map = { ...prev };
+                delete map[participant.identity];
+                return map;
+              }
+              return {
+                ...prev,
+                [participant.identity]: new MediaStream([...remainingVideo, ...remainingAudio]),
+              };
+            });
 
           } else if (track.kind === Track.Kind.Audio) {
             console.warn('[LK 4] 📤 Micro retiré | from:', participant.identity);
@@ -1481,6 +1577,33 @@ export default function WebRTCManager() {
 		  console.warn('[LK 7] Participant parti:', p.identity);
 		  if (p.identity) {
 		    useAppStore.getState().setUserSpeaking(p.identity, false);
+		    setRemoteTracks(prev => {
+		      if (!prev.has(p.identity)) return prev;
+		      const map = new Map(prev);
+		      map.delete(p.identity);
+		      return map;
+		    });
+		    setRemoteScreenShares(prev => {
+		      if (!prev[p.identity]) return prev;
+		      const map = { ...prev };
+		      delete map[p.identity];
+		      return map;
+		    });
+		    setRemoteScreenShareAudioTracks(prev => {
+		      if (!prev[p.identity]) return prev;
+		      const next = { ...prev };
+		      delete next[p.identity];
+		      return next;
+		    });
+		    useAppStore.getState().setViewingScreenShares(prev => {
+		      if (!prev.has(p.identity)) return prev;
+		      const next = new Set(prev);
+		      next.delete(p.identity);
+		      return next;
+		    });
+		    if (useAppStore.getState().activeStreamFocus === p.identity) {
+		      useAppStore.getState().setActiveStreamFocus(null);
+		    }
 		  }
 		});
 

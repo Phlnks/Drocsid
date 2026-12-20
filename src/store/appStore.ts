@@ -804,12 +804,7 @@ export const useAppStore = create<AppState>((set) => ({
   }),
   setRemoteScreenShares: (shares) => set((state) => {
     const newShares = typeof shares === 'function' ? shares(state.remoteScreenShares) : shares;
-    // Clean up removed remote streams
-    Object.keys(state.remoteScreenShares).forEach(uid => {
-      if (!newShares[uid] && state.remoteScreenShares[uid]) {
-        state.remoteScreenShares[uid].getTracks().forEach(track => track.stop());
-      }
-    });
+    // Do NOT call track.stop() on remote WebRTC tracks — LiveKit owns their lifecycle.
     return { remoteScreenShares: newShares };
   }),
   setRemoteScreenShareAudioTracks: (tracks) => set((state) => ({
