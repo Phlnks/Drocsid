@@ -15,7 +15,12 @@ function safeParse<T>(key: string, fallback: T): T {
 function participantsSig(arr: any[] | undefined): string {
   if (!arr || arr.length === 0) return '';
   return arr
-    .map(p => `${p.id}:${p.isMuted ? 1 : 0}:${p.isDeafened ? 1 : 0}:${p.isStreaming ? 1 : 0}`)
+    .map((p) => {
+      const viewing = Array.isArray(p.viewingStreams)
+        ? [...p.viewingStreams].map(String).sort().join(',')
+        : '';
+      return `${p.id}:${p.isMuted ? 1 : 0}:${p.isDeafened ? 1 : 0}:${p.isStreaming ? 1 : 0}:${p.clipsOptOut ? 1 : 0}:${viewing}`;
+    })
     .sort()
     .join('|');
 }

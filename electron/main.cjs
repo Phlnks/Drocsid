@@ -1954,6 +1954,7 @@ ipcMain.handle('get-desktop-sources', async () => {
 app.on('before-quit', () => {
   isQuitting = true;
   destroyVoiceOverlayWindow();
+  stopWindowStateHelper();
 });
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -2139,6 +2140,8 @@ app.on('will-quit', () => {
   dispose().catch((e) => {
     console.error('[LiveKitAppAudio] dispose error:', e);
   });
+
+  stopWindowStateHelper();
 });
 
 const getWindowPidResolverPath = () => {
@@ -2197,3 +2200,204 @@ const resolvePidFromHwnd = (hwndString) => {
     });
   });
 };
+
+// ─── Native Windows window state check (IsWindow / IsIconic) ─────────────────
+const WINDOW_STATE_IDLE_MS = 15000;
+const WINDOW_STATE_TIMEOUT_MS = 8000;
+const WINDOW_STATE_PS_SCRIPT = [
+  "$ErrorActionPreference='SilentlyContinue'",
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class DrocsidWinState { [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool IsWindow(IntPtr h); }'",
+  "while (($line = [Console]::In.ReadLine()) -ne $null) {",
+  "  $parts = $line.Trim().Split(':')",
+  "  $id = if ($parts.Length -eq 2) { $parts[0] } else { '' }",
+  "  $rawHwnd = if ($parts.Length -eq 2) { $parts[1] } else { '' }",
+  "  $v = 0L",
+  "  if ($id -match '^\\d+$' -and [Int64]::TryParse($rawHwnd, [ref]$v) -and $v -gt 0) {",
+  "    $h = [IntPtr]$v",
+  "    $e = if ([DrocsidWinState]::IsWindow($h)) { 1 } else { 0 }",
+  "    $m = if ($e -eq 1 -and [DrocsidWinState]::IsIconic($h)) { 1 } else { 0 }",
+  "    [Console]::Out.WriteLine(\"${id}:$e,$m\")",
+  "  } elseif ($id -match '^\\d+$') {",
+  "    [Console]::Out.WriteLine(\"${id}:ERR\")",
+  "  }",
+  "  [Console]::Out.Flush()",
+  "}"
+].join('\n');
+
+let windowStateProc = null;
+let windowStateStdoutBuf = '';
+let windowStateIdleTimer = null;
+let windowStateQueue = [];
+let windowStateInFlight = false;
+let windowStateSeq = 0;
+
+function scheduleWindowStateIdleStop() {
+  if (windowStateIdleTimer) clearTimeout(windowStateIdleTimer);
+  windowStateIdleTimer = setTimeout(() => {
+    stopWindowStateHelper();
+  }, WINDOW_STATE_IDLE_MS);
+}
+
+function flushWindowStateQueueError(errorCode) {
+  const pending = windowStateQueue.splice(0);
+  windowStateInFlight = false;
+  for (const item of pending) {
+    if (item.timer) clearTimeout(item.timer);
+    item.resolve({ ok: false, exists: true, minimized: false, error: errorCode });
+  }
+}
+
+function stopWindowStateHelper() {
+  if (windowStateIdleTimer) {
+    clearTimeout(windowStateIdleTimer);
+    windowStateIdleTimer = null;
+  }
+  const proc = windowStateProc;
+  windowStateProc = null;
+  windowStateStdoutBuf = '';
+  if (proc) {
+    try {
+      proc.stdin.end();
+    } catch {}
+    try {
+      proc.kill();
+    } catch {}
+  }
+  flushWindowStateQueueError('helper_stopped');
+}
+
+function pumpWindowStateQueue() {
+  if (windowStateInFlight || windowStateQueue.length === 0) return;
+  const proc = ensureWindowStateHelper();
+  if (!proc || !proc.stdin || proc.stdin.destroyed) {
+    flushWindowStateQueueError('helper_unavailable');
+    return;
+  }
+  const current = windowStateQueue[0];
+  windowStateInFlight = true;
+  current.timer = setTimeout(() => {
+    if (windowStateQueue[0] === current) {
+      windowStateQueue.shift();
+      windowStateInFlight = false;
+      current.resolve({ ok: false, exists: true, minimized: false, error: 'timeout' });
+      pumpWindowStateQueue();
+    }
+  }, WINDOW_STATE_TIMEOUT_MS);
+
+  try {
+    proc.stdin.write(`${current.id}:${current.hwnd}\n`);
+  } catch (err) {
+    if (current.timer) clearTimeout(current.timer);
+    windowStateQueue.shift();
+    windowStateInFlight = false;
+    current.resolve({ ok: false, exists: true, minimized: false, error: 'write_failed' });
+    stopWindowStateHelper();
+  }
+}
+
+function handleWindowStateLine(rawLine) {
+  const line = rawLine.trim();
+  if (!line) return;
+  const current = windowStateQueue[0];
+  if (!current || !windowStateInFlight) return;
+
+  const match = /^(\d+):(ERR|([01]),([01]))$/.exec(line);
+  if (!match) return;
+  if (match[1] !== String(current.id)) return;
+
+  if (current.timer) clearTimeout(current.timer);
+  windowStateQueue.shift();
+  windowStateInFlight = false;
+
+  if (match[2] !== 'ERR') {
+    current.resolve({
+      ok: true,
+      supported: true,
+      exists: match[3] === '1',
+      minimized: match[4] === '1'
+    });
+  } else {
+    current.resolve({ ok: false, exists: true, minimized: false, error: 'parse_error' });
+  }
+
+  scheduleWindowStateIdleStop();
+  pumpWindowStateQueue();
+}
+
+function ensureWindowStateHelper() {
+  if (process.platform !== 'win32') return null;
+  if (windowStateProc && !windowStateProc.killed) return windowStateProc;
+
+  try {
+    const encoded = Buffer.from(WINDOW_STATE_PS_SCRIPT, 'utf16le').toString('base64');
+    const proc = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'ignore']
+      }
+    );
+    windowStateProc = proc;
+    windowStateStdoutBuf = '';
+
+    proc.stdin.on('error', () => {
+      // Ignore EPIPE when helper exits mid-write
+    });
+
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (chunk) => {
+      windowStateStdoutBuf += chunk;
+      const lines = windowStateStdoutBuf.split(/\r?\n/);
+      windowStateStdoutBuf = lines.pop() || '';
+      for (const line of lines) {
+        handleWindowStateLine(line);
+      }
+    });
+
+    proc.on('error', () => {
+      if (windowStateProc === proc) {
+        windowStateProc = null;
+        windowStateStdoutBuf = '';
+        flushWindowStateQueueError('helper_error');
+      }
+    });
+
+    proc.on('exit', () => {
+      if (windowStateProc === proc) {
+        windowStateProc = null;
+        windowStateStdoutBuf = '';
+        flushWindowStateQueueError('helper_exited');
+      }
+    });
+
+    scheduleWindowStateIdleStop();
+    return proc;
+  } catch (err) {
+    console.warn('[WindowState] Failed to start PowerShell helper:', err);
+    windowStateProc = null;
+    return null;
+  }
+}
+
+ipcMain.handle('get-window-state', async (_event, hwndInput) => {
+  if (process.platform !== 'win32') {
+    return { ok: true, supported: false, exists: true, minimized: false };
+  }
+
+  const hwndStr = typeof hwndInput === 'string' ? hwndInput.trim() : String(hwndInput ?? '').trim();
+  if (!/^\d{1,20}$/.test(hwndStr) || hwndStr === '0') {
+    return { ok: false, exists: true, minimized: false, error: 'invalid_hwnd' };
+  }
+
+  scheduleWindowStateIdleStop();
+
+  return new Promise((resolve) => {
+    if (windowStateQueue.length >= 5) {
+      return resolve({ ok: false, exists: true, minimized: false, error: 'queue_full' });
+    }
+    const id = ++windowStateSeq;
+    windowStateQueue.push({ id, hwnd: hwndStr, resolve, timer: null });
+    pumpWindowStateQueue();
+  });
+});

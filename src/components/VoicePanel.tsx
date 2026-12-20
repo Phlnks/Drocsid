@@ -147,6 +147,8 @@ export default function VoicePanel() {
     let lastFrameAt = Date.now();
     let lastTotalFrames = 0;
     let rvfcId: number | null = null;
+    let osMinimized = false;
+    let isPollingWindowState = false;
     let isCurrentlyFrozen = Boolean(videoTrack.muted);
 
     if (isCurrentlyFrozen) {
@@ -162,7 +164,9 @@ export default function VoicePanel() {
     const handleMute = () => setFrozen(true);
     const handleUnmute = () => {
       lastFrameAt = Date.now();
-      setFrozen(false);
+      if (!osMinimized) {
+        setFrozen(false);
+      }
     };
 
     videoTrack.addEventListener('mute', handleMute);
@@ -179,7 +183,9 @@ export default function VoicePanel() {
     const onVideoFrame = () => {
       if (disposed) return;
       lastFrameAt = Date.now();
-      setFrozen(false);
+      if (!osMinimized && !videoTrack.muted) {
+        setFrozen(false);
+      }
       if (videoEl && typeof videoEl.requestVideoFrameCallback === 'function') {
         rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
       }
@@ -189,16 +195,62 @@ export default function VoicePanel() {
       rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
     }
 
+    const sourceHwnd =
+      activeShareSource?.hwnd && /^\d{1,20}$/.test(activeShareSource.hwnd)
+        ? activeShareSource.hwnd
+        : (() => {
+            const match = /^window:(\d{1,20}):\d+$/.exec(activeShareSource?.id || '');
+            return match ? match[1] : null;
+          })();
+
+    const pollWindowState = async () => {
+      if (disposed || isPollingWindowState || !sourceHwnd || !window.electron?.getWindowState) return;
+      isPollingWindowState = true;
+      try {
+        const res = await window.electron.getWindowState(sourceHwnd);
+        if (disposed || !res?.ok || res.supported === false) return;
+        const nextMinimized = Boolean(res.minimized || !res.exists);
+        if (nextMinimized !== osMinimized) {
+          osMinimized = nextMinimized;
+          if (osMinimized) {
+            setFrozen(true);
+          } else {
+            lastFrameAt = Date.now();
+            setFrozen(Boolean(videoTrack.muted));
+          }
+        }
+      } catch {
+        // Ignore transient IPC errors
+      } finally {
+        isPollingWindowState = false;
+      }
+    };
+
+    let windowStateInterval: number | null = null;
+    if (sourceHwnd && window.electron?.getWindowState) {
+      void pollWindowState();
+      windowStateInterval = window.setInterval(() => {
+        void pollWindowState();
+      }, 1500);
+    }
+
     const FROZEN_THRESHOLD_MS = 3000;
     const interval = window.setInterval(() => {
       if (disposed) return;
+
+      if (osMinimized) {
+        setFrozen(true);
+        return;
+      }
 
       if (!useRvfc && videoEl && typeof videoEl.getVideoPlaybackQuality === 'function') {
         const total = videoEl.getVideoPlaybackQuality().totalVideoFrames;
         if (total > lastTotalFrames) {
           lastTotalFrames = total;
           lastFrameAt = Date.now();
-          setFrozen(false);
+          if (!videoTrack.muted) {
+            setFrozen(false);
+          }
           return;
         }
       }
@@ -213,6 +265,9 @@ export default function VoicePanel() {
     return () => {
       disposed = true;
       window.clearInterval(interval);
+      if (windowStateInterval !== null) {
+        window.clearInterval(windowStateInterval);
+      }
       videoTrack.removeEventListener('mute', handleMute);
       videoTrack.removeEventListener('unmute', handleUnmute);
       if (rvfcId !== null && videoEl && typeof videoEl.cancelVideoFrameCallback === 'function') {
@@ -224,7 +279,7 @@ export default function VoicePanel() {
       }
       setIsWindowFrozen(false);
     };
-  }, [isElectron, isScreenSharing, isStreamPaused, activeShareSource?.type, localScreenShareStream]);
+  }, [isElectron, isScreenSharing, isStreamPaused, activeShareSource?.type, activeShareSource?.hwnd, activeShareSource?.id, localScreenShareStream]);
 
   // ─── Infos channel ─────────────────────────────────────────────────────────
   useEffect(() => {

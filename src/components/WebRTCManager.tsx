@@ -1777,6 +1777,7 @@ export default function WebRTCManager() {
               isMuted: useAppStore.getState().isVoiceMuted,
               isDeafened: useAppStore.getState().isDeafened,
               isStreaming: useAppStore.getState().isScreenSharing,
+              viewingStreams: Array.from(useAppStore.getState().viewingScreenShares),
               clipsOptOut: Boolean(useAppStore.getState().voiceSettings.clipsOptOut),
               joinedAt: new Date().toISOString()
             }

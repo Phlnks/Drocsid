@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('electron', {
   startAppAudioCapture: (pid) => ipcRenderer.invoke('start-app-audio', pid),
   stopAppAudioCapture: () => ipcRenderer.invoke('stop-app-audio'),
   getAppAudioCaptureStatus: () => ipcRenderer.invoke('get-app-audio-status'),
+  getWindowState: (hwnd) => ipcRenderer.invoke('get-window-state', hwnd),
 
 
   // Backend Natif Windows (ApplicationLoopback Test)

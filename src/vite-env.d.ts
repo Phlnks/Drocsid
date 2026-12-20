@@ -93,6 +93,13 @@ declare global {
       startAppAudioCapture: (pid: number) => Promise<AppAudioStatusResponse>;
       stopAppAudioCapture: () => Promise<AppAudioStatusResponse>;
       getAppAudioCaptureStatus: () => Promise<AppAudioStatusResponse>;
+      getWindowState?: (hwnd: string) => Promise<{
+        ok: boolean;
+        supported?: boolean;
+        exists: boolean;
+        minimized: boolean;
+        error?: string;
+      }>;
 
       configureLivekitAppAudio: (config: { url: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
 
