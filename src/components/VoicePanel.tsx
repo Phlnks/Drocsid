@@ -1108,16 +1108,46 @@ export default function VoicePanel() {
               onClick={toggleScreenShare}
               disabled={isAfk}
               className={`w-full flex items-center justify-center py-1.5 rounded-md transition-colors ${
-                isScreenSharing
-                  ? (isElectron && isStreamPaused)
-                    ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
-                    : 'bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30'
+                isScreenSharing && isElectron && isStreamPaused
+                  ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
                   : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'
               } ${isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
-              {isScreenSharing
-                ? (isElectron && isStreamPaused) ? <PauseCircle className="w-4 h-4" /> : <MonitorOff className="w-4 h-4" />
-                : <MonitorUp className="w-4 h-4" />}
+              {isScreenSharing ? (
+                isElectron && isStreamPaused ? (
+                  <PauseCircle className="w-4 h-4" />
+                ) : (
+                  <span className="relative inline-flex items-center justify-center w-4 h-4">
+                    <MonitorUp className="w-4 h-4" />
+                    <svg
+                      className="absolute -inset-0.5 w-5 h-5 pointer-events-none"
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                    >
+                      <line
+                        x1="3"
+                        y1="3"
+                        x2="17"
+                        y2="17"
+                        className="stroke-zinc-800"
+                        strokeWidth="3.5"
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1="3"
+                        y1="3"
+                        x2="17"
+                        y2="17"
+                        className="stroke-red-500"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </span>
+                )
+              ) : (
+                <MonitorUp className="w-4 h-4" />
+              )}
             </button>
           </Tooltip>
           {isScreenSharing && streamViewers.length > 0 && (
