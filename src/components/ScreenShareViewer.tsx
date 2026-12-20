@@ -565,10 +565,11 @@ export default function ScreenShareViewer() {
       }
     }
   }
-  const primaryClipRemoteAudio =
-    primaryClipUid && primaryClipUid !== currentUser?.id
-      ? (remoteScreenShareAudioTracks[primaryClipUid] as RemoteAudioTrack | undefined) || null
-      : null;
+  // Include own -appaudio track for video clip recording only;
+  // live playback remains excluded via audibleStreamIds (uid !== currentUser?.id) and muted={isOwnStream}.
+  const primaryClipRemoteAudio = primaryClipUid
+    ? (remoteScreenShareAudioTracks[primaryClipUid] as RemoteAudioTrack | undefined) || null
+    : null;
 
   useEffect(() => {
     if (!isElectron) return;

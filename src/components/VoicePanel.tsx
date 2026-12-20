@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { supabase, getFreshAccessToken } from '../supabase';
 import { useAuthStore } from '../store/authStore';
 import { useAppStore, resolveClipsEnabled } from '../store/appStore';
-import { PhoneOff, Mic, MicOff, SignalHigh, SignalMedium, SignalLow, SignalZero, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, AudioLines, Scissors, Disc, Square } from 'lucide-react';
+import { PhoneOff, Mic, MicOff, SignalHigh, SignalMedium, SignalLow, SignalZero, Headphones, HeadphonesIcon, MonitorUp, MonitorOff, Settings2, Eye, Volume2, PauseCircle, Scissors, Disc, Square } from 'lucide-react';
 import { playDisconnectSound, playMuteSound, playUnmuteSound, playDeafenSound, playUndeafenSound, playScreenShareStartSound, playScreenShareStopSound } from '../lib/sounds';
 import clsx from 'clsx';
 import ScreenSharePickerModal from './ui/ScreenSharePickerModal';
@@ -50,7 +50,6 @@ export default function VoicePanel() {
     setLoopbackError,
     setScreenShareHasAudio,
     voiceSettings,
-    setVoiceSettings,
     voiceNetworkStats,
   } = useAppStore();
 
@@ -64,6 +63,7 @@ export default function VoicePanel() {
   const [pendingQuality, setPendingQuality] = useState<any>(null);
   const [streamViewers, setStreamViewers] = useState<any[]>([]);
   const [isStreamPaused, setIsStreamPaused] = useState(false);
+  const [isWindowFrozen, setIsWindowFrozen] = useState(false);
   
   
 
@@ -123,6 +123,108 @@ export default function VoicePanel() {
       }
     };
   }, [localScreenShareStream]);
+
+  // ─── Détection fenêtre masquée / réduite / figée (Electron window share) ───
+  useEffect(() => {
+    if (
+      !isElectron ||
+      !isScreenSharing ||
+      isStreamPaused ||
+      activeShareSource?.type !== 'window' ||
+      !localScreenShareStream
+    ) {
+      setIsWindowFrozen(false);
+      return;
+    }
+
+    const videoTrack = localScreenShareStream.getVideoTracks()[0];
+    if (!videoTrack) {
+      setIsWindowFrozen(false);
+      return;
+    }
+
+    let disposed = false;
+    let lastFrameAt = Date.now();
+    let lastTotalFrames = 0;
+    let rvfcId: number | null = null;
+    let isCurrentlyFrozen = Boolean(videoTrack.muted);
+
+    if (isCurrentlyFrozen) {
+      setIsWindowFrozen(true);
+    }
+
+    const setFrozen = (next: boolean) => {
+      if (disposed || isCurrentlyFrozen === next) return;
+      isCurrentlyFrozen = next;
+      setIsWindowFrozen(next);
+    };
+
+    const handleMute = () => setFrozen(true);
+    const handleUnmute = () => {
+      lastFrameAt = Date.now();
+      setFrozen(false);
+    };
+
+    videoTrack.addEventListener('mute', handleMute);
+    videoTrack.addEventListener('unmute', handleUnmute);
+
+    const videoEl = localVideoRef.current as (HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+      getVideoPlaybackQuality?: () => { totalVideoFrames: number };
+    }) | null;
+
+    const useRvfc = Boolean(videoEl && typeof videoEl.requestVideoFrameCallback === 'function');
+
+    const onVideoFrame = () => {
+      if (disposed) return;
+      lastFrameAt = Date.now();
+      setFrozen(false);
+      if (videoEl && typeof videoEl.requestVideoFrameCallback === 'function') {
+        rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
+      }
+    };
+
+    if (useRvfc && videoEl && typeof videoEl.requestVideoFrameCallback === 'function') {
+      rvfcId = videoEl.requestVideoFrameCallback(onVideoFrame);
+    }
+
+    const FROZEN_THRESHOLD_MS = 3000;
+    const interval = window.setInterval(() => {
+      if (disposed) return;
+
+      if (!useRvfc && videoEl && typeof videoEl.getVideoPlaybackQuality === 'function') {
+        const total = videoEl.getVideoPlaybackQuality().totalVideoFrames;
+        if (total > lastTotalFrames) {
+          lastTotalFrames = total;
+          lastFrameAt = Date.now();
+          setFrozen(false);
+          return;
+        }
+      }
+
+      if (videoTrack.readyState !== 'live') return;
+
+      if (videoTrack.muted || Date.now() - lastFrameAt >= FROZEN_THRESHOLD_MS) {
+        setFrozen(true);
+      }
+    }, 1000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      videoTrack.removeEventListener('mute', handleMute);
+      videoTrack.removeEventListener('unmute', handleUnmute);
+      if (rvfcId !== null && videoEl && typeof videoEl.cancelVideoFrameCallback === 'function') {
+        try {
+          videoEl.cancelVideoFrameCallback(rvfcId);
+        } catch {
+          // Ignore cancel errors
+        }
+      }
+      setIsWindowFrozen(false);
+    };
+  }, [isElectron, isScreenSharing, isStreamPaused, activeShareSource?.type, localScreenShareStream]);
 
   // ─── Infos channel ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -298,11 +400,6 @@ export default function VoicePanel() {
   const toggleDeafen = () => {
     if (isDeafened) { playUndeafenSound(); setIsDeafened(false); }
     else { playDeafenSound(); setIsDeafened(true); if (!isVoiceMuted) setIsVoiceMuted(true); }
-  };
-
-  const isRnnoiseEnabled = voiceSettings?.rnnoiseEnabled !== false;
-  const toggleRnnoise = () => {
-    setVoiceSettings({ rnnoiseEnabled: !isRnnoiseEnabled });
   };
 
 
@@ -939,6 +1036,16 @@ export default function VoicePanel() {
         </div>
       )}
 
+      {/* Bannière d'avertissement — fenêtre masquée, réduite ou figée */}
+      {isElectron && isScreenSharing && !isStreamPaused && activeShareSource?.type === 'window' && isWindowFrozen && (
+        <div className="px-2">
+          <div className="w-full flex items-center gap-2 px-2.5 py-1.5 bg-amber-500/10 text-amber-300 rounded-md text-xs font-medium border border-amber-500/25">
+            <PauseCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="leading-snug">{t('voice.windowHiddenWarning')}</span>
+          </div>
+        </div>
+      )}
+
       {viewingScreenShares.size > 0 && (
         <div className="px-2">
           <button onClick={stopWatchingAll} className="w-full flex items-center justify-center gap-2 py-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 rounded-md text-xs font-medium transition-colors border border-indigo-500/20">
@@ -1032,31 +1139,6 @@ export default function VoicePanel() {
           className={`flex-1 md:hidden flex items-center justify-center py-1.5 rounded-md transition-colors ${isDeafened ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'} ${isAfk ? 'opacity-50 cursor-not-allowed' : ''}`}>
           {isDeafened ? <HeadphonesIcon className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
         </button>
-
-        <Tooltip
-          content={
-            isRnnoiseEnabled
-              ? t("settings.voiceVideo.rnnoiseTooltipActive", "Réduction de bruit IA (RNNoise) : Active (cliquez pour désactiver)")
-              : t("settings.voiceVideo.rnnoiseTooltipInactive", "Réduction de bruit IA (RNNoise) : Désactivée (cliquez pour activer)")
-          }
-          side="top"
-        >
-          <button
-            type="button"
-            onClick={toggleRnnoise}
-            className={clsx(
-              'relative flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors',
-              isRnnoiseEnabled
-                ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30'
-                : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100'
-            )}
-          >
-            <AudioLines className="w-4 h-4" />
-            {isRnnoiseEnabled && (
-              <span className="absolute top-1 right-1.5 w-1.5 h-1.5 bg-emerald-400 rounded-full" />
-            )}
-          </button>
-        </Tooltip>
 
         <button onClick={() => setShowSoundboard(!showSoundboard)}
           className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors ${showSoundboard ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'}`}>
